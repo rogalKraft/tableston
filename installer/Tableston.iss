@@ -5,7 +5,7 @@
 ;   Tableston.exe          monitor, tray icon; runs without administrator rights and starts the rest
 ;   TablestonHelper        the same exe as a service: switches the virtual monitor, fixed commands only
 ;   tableston-bridge.exe   link to the tablet
-;   phonebox\              the panel
+;   panel\                 the panel: the agent of PhoneBox as tableston-panel.exe, first settings
 ;   tableston_cam.dll      webcam, loaded by Windows' camera service through the CLSID below
 
 #ifndef AppVersion
@@ -38,7 +38,9 @@ Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern dynamic
 WizardImageFile=wizard\large-*.png
+WizardImageFileDynamicDark=wizard\large-*.png
 WizardSmallImageFile=wizard\small-*.png
+WizardSmallImageFileDynamicDark=wizard\small-*.png
 ShowLanguageDialog=auto
 LanguageDetectionMethod=uilanguage
 CloseApplications=no
@@ -100,8 +102,9 @@ Source: "deps\ffmpeg.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "deps\platform-tools\adb.exe"; DestDir: "{app}\platform-tools"; Flags: ignoreversion
 Source: "deps\platform-tools\AdbWin*.dll"; DestDir: "{app}\platform-tools"; Flags: ignoreversion
 Source: "deps\platform-tools\NOTICE.txt"; DestDir: "{app}\platform-tools"; Flags: ignoreversion
-Source: "deps\phonebox\*"; DestDir: "{app}\phonebox"; Excludes: "*.pdb"; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "deps\panel\*"; DestDir: "{app}\panel"; Flags: ignoreversion
+Source: "deps\phonebox\PhoneBoxAgent.exe"; DestDir: "{app}\panel"; DestName: "tableston-panel.exe"; Flags: ignoreversion
+Source: "deps\phonebox\*"; DestDir: "{app}\panel"; Excludes: "*.pdb,PhoneBoxAgent.exe"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "deps\panel\*"; DestDir: "{app}\panel\defaults"; Flags: ignoreversion
 Source: "deps\vdd\*"; DestDir: "{app}\drivers\vdd"; Flags: ignoreversion
 ; the monitor driver reads its settings from this fixed place
 Source: "deps\vdd\vdd_settings.xml"; DestDir: "C:\VirtualDisplayDriver"; Flags: onlyifdoesntexist
@@ -113,6 +116,12 @@ Source: "Tableston*.ico"; DestDir: "{app}"; Flags: ignoreversion
 Source: "Tableston-logo.png"; DestDir: "{app}"; Flags: ignoreversion
 Source: "THIRD-PARTY.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
+
+[InstallDelete]
+; places of 0.6.0
+Type: filesandordirs; Name: "{app}\phonebox"
+Type: files; Name: "{app}\panel\config.json"
+Type: files; Name: "{app}\panel\wallpaper.jpg"
 
 [Icons]
 Name: "{autoprograms}\Tableston"; Filename: "{app}\Tableston.exe"; Parameters: "--show"; IconFilename: "{app}\Tableston.ico"; Comment: "{cm:IconComment}"; AppUserModelID: "Tableston.App"
@@ -130,6 +139,7 @@ Root: HKLM64; Subkey: "Software\Classes\CLSID\{{{#CamClsid}}\InprocServer32"; Va
 Root: HKLM64; Subkey: "Software\Classes\CLSID\{{{#CamClsid}}\InprocServer32"; ValueType: string; ValueName: "ThreadingModel"; ValueData: "Both"
 
 [UninstallRun]
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""Tableston"""; Flags: runhidden; RunOnceId: "RemoveFirewall"
 Filename: "{app}\Tableston.exe"; Parameters: "--uninstall-service"; Flags: runhidden waituntilterminated; RunOnceId: "RemoveService"
 Filename: "{app}\Tableston.exe"; Parameters: "--remove-autostart-tasks"; Flags: runhidden waituntilterminated; RunOnceId: "RemoveAutostart"
 ; the bridge and the panel end with it
@@ -292,7 +302,7 @@ function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   // what ran from the user's folder before this setup existed, and our own running parts
   RunQuiet(ExpandConstant('{sys}\taskkill.exe'), '/F /IM Tableston.exe');
-  RunQuiet(PowerShell, '-NoProfile -Command "Get-Process PhoneBoxAgent -ErrorAction SilentlyContinue | Where-Object Path -like ''*\Tableston\phonebox\*'' | Stop-Process -Force"');
+  RunQuiet(PowerShell, '-NoProfile -Command "Get-Process PhoneBoxAgent,tableston-panel -ErrorAction SilentlyContinue | Where-Object Path -like ''*\Tableston\*'' | Stop-Process -Force"');
   if not ReplaceUsbcd then
   begin
     Result := CustomMessage('UsbcdStays');
@@ -313,6 +323,14 @@ begin
   if IsReparsePoint('C:\VirtualDisplayDriver') then
     RunQuiet(ExpandConstant('{cmd}'), '/c rmdir "C:\VirtualDisplayDriver"');
   Result := '';
+end;
+
+// The tablet reaches the panel through the bridge, from inside the PC. Nobody else needs to, and
+// with a rule in place Windows does not ask about it.
+procedure CloseToNetwork(const Exe: String);
+begin
+  RunQuiet(ExpandConstant('{sys}\netsh.exe'), 'advfirewall firewall add rule name="Tableston" dir=in action=block enable=yes program="' +
+    ExpandConstant(Exe) + '"');
 end;
 
 function VerySilent: Boolean;
@@ -358,6 +376,10 @@ begin
   WizardForm.StatusLabel.Caption := CustomMessage('StatusService');
   if RunQuiet(Host, '--install-service') <> 0 then
     SuppressibleMsgBox(FmtMessage(CustomMessage('ServiceFailed'), [Details]), mbError, MB_OK, IDOK);
+
+  RunQuiet(ExpandConstant('{sys}\netsh.exe'), 'advfirewall firewall delete rule name="Tableston"');
+  CloseToNetwork('{app}\panel\tableston-panel.exe');
+  CloseToNetwork('{app}\platform-tools\adb.exe');
 
   // as the signed-in user, without administrator rights
   if WizardIsTaskSelected('autostart') then

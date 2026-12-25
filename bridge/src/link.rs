@@ -92,6 +92,7 @@ async fn serve() -> Result<()> {
     tokio::spawn(keep_link(sh.clone()));
     crate::cursor::init();
     tokio::spawn(crate::host::run());
+    tokio::spawn(crate::settings::run());
     tokio::spawn(async {
         let mut t = tokio::time::interval(Duration::from_millis(120));
         loop {

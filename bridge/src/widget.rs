@@ -94,7 +94,7 @@ fn install(o: Options) -> Result<String> {
         std::fs::write(out, html)?;
         return Ok(w.about());
     }
-    let config = o.config.unwrap_or_else(|| crate::dir().join("phonebox-config").join("config.json"));
+    let config = o.config.unwrap_or_else(|| crate::dir().join("panel").join("config.json"));
     let text = std::fs::read_to_string(&config).with_context(|| config.display().to_string())?;
     let mut cfg: Value = serde_json::from_str(text.trim_start_matches('\u{feff}'))?;
     add_page(&mut cfg, &w.id, &w.name, html)?;

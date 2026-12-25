@@ -9,10 +9,10 @@ Tableston is a modified version of USBCD (changed since December 2026)
   Copyright (C) 2026 Samuel E. Ramirez
   GNU General Public License v3.0 or later
 
-PhoneBox 0.13.0 (phonebox\, unmodified)
+PhoneBox 0.13.0 (panel\, unmodified; PhoneBoxAgent.exe is installed as tableston-panel.exe)
   https://github.com/ersinkoc/phonebox
   MIT License, Copyright (c) 2026 Ersin KOÇ. Same terms as the MIT License below.
-  Its own components: phonebox\THIRD-PARTY-NOTICES.txt
+  Its own components: panel\THIRD-PARTY-NOTICES.txt
 
 Virtual Display Driver (MttVDD)
   https://github.com/VirtualDrivers/Virtual-Display-Driver

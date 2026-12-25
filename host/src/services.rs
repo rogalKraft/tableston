@@ -1,5 +1,5 @@
-//! Everything Tableston runs besides the monitor: the bridge to the tablet and the PhoneBox
-//! panel. Both start with Tableston, are restarted when they crash and end with it.
+//! Everything Tableston runs besides the monitor: the bridge to the tablet and the panel
+//! (tableston-panel.exe is the agent of PhoneBox under another file name). Both start with Tableston, are restarted when they crash and end with it.
 //! Also prepares their settings on the first start, so that nothing has to be written by hand.
 
 use crate::config::{data_dir, exe_dir};
@@ -10,7 +10,8 @@ use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-pub const PANEL_URL: &str = "http://127.0.0.1:18765/";
+/// Settings of the panel, by way of the bridge (bridge/src/settings.rs)
+pub const PANEL_URL: &str = "http://127.0.0.1:18766/";
 const PANEL_PORT: &str = "18765";
 
 pub fn bridge_exe() -> PathBuf {
@@ -18,10 +19,17 @@ pub fn bridge_exe() -> PathBuf {
 }
 
 fn panel_config() -> PathBuf {
-    data_dir().join("phonebox-config").join("config.json")
+    data_dir().join("panel").join("config.json")
 }
 
 pub fn start() {
+    // folder of the versions before 0.6.1
+    let old = data_dir().join("phonebox-config");
+    if old.is_dir() && !data_dir().join("panel").exists() {
+        if let Err(e) = std::fs::rename(&old, data_dir().join("panel")) {
+            log!("Panel: {e}");
+        }
+    }
     if let Err(e) = prepare_panel(&panel_config()) {
         log!("Panel: {e:#}");
     }
@@ -29,7 +37,7 @@ pub fn start() {
     keep("bridge", bridge_exe(), vec!["bridge".into()]);
     keep(
         "panel",
-        exe_dir().join("phonebox").join("PhoneBoxAgent.exe"),
+        exe_dir().join("panel").join("tableston-panel.exe"),
         vec![
             "--config".into(),
             panel_config().to_string_lossy().into_owned(),
@@ -64,6 +72,9 @@ fn keep(name: &'static str, exe: PathBuf, args: Vec<String>) {
             {
                 Ok(mut child) => {
                     process::bind_to_us(&child);
+                    if name == "panel" {
+                        hide_tray_icon(child.id());
+                    }
                     let end = child.wait();
                     if state::shutdown() || state::windows_ending() {
                         return;
@@ -83,11 +94,49 @@ fn keep(name: &'static str, exe: PathBuf, args: Vec<String>) {
     });
 }
 
+/// PhoneBox puts an icon of its own next to the clock. Ours has everything that is needed, so
+/// the second one goes, also when the Explorer starts anew and all icons come back.
+fn hide_tray_icon(pid: u32) {
+    use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM};
+    use windows_sys::Win32::UI::Shell::{Shell_NotifyIconW, NIM_DELETE, NOTIFYICONDATAW};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{EnumWindows, GetWindowThreadProcessId};
+    /// `l` points to (process id, seen a window of it)
+    unsafe extern "system" fn each(h: HWND, l: LPARAM) -> BOOL {
+        let state = &mut *(l as *mut (u32, bool));
+        let mut pid = 0;
+        GetWindowThreadProcessId(h, &mut pid);
+        if pid == state.0 {
+            state.1 = true;
+            for id in 0..8 {
+                let mut n: NOTIFYICONDATAW = std::mem::zeroed();
+                n.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
+                n.hWnd = h;
+                n.uID = id;
+                Shell_NotifyIconW(NIM_DELETE, &n);
+            }
+        }
+        1
+    }
+    std::thread::spawn(move || {
+        let start = Instant::now();
+        while !state::shutdown() {
+            let mut found = (pid, false);
+            // SAFETY: `found` outlives the call, which ends before the next line
+            unsafe { EnumWindows(Some(each), &mut found as *mut _ as LPARAM) };
+            let young = start.elapsed() < Duration::from_secs(60);
+            if !found.1 && !young {
+                return; // the program is gone, its successor gets a thread of its own
+            }
+            std::thread::sleep(Duration::from_secs(if young { 1 } else { 30 }));
+        }
+    });
+}
+
 /// First start: the panel that comes with the setup. Later: paths and switches that belong to
 /// the installation, everything else is the user's.
 fn prepare_panel(file: &Path) -> Result<()> {
     let run = exe_dir().join("tableston-run.exe").to_string_lossy().into_owned();
-    let bundled = exe_dir().join("panel");
+    let bundled = exe_dir().join("panel").join("defaults");
     let dir = file.parent().context("no folder")?;
     let fresh = !file.exists();
     let text = std::fs::read_to_string(if fresh { bundled.join("config.json") } else { file.to_path_buf() })?;

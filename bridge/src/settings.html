@@ -1,0 +1,39 @@
+<style>
+  /* PhoneBox' own phone link, version and updates: the tablet comes through the bridge, updates with our setup */
+  #phone, #ver, #updTop, #openPhone { display: none !important; }
+  #tableston-credit { margin: 0; padding: 14px 20px; font-size: 12px; opacity: .65; text-align: center; }
+  #tableston-credit a { color: inherit; }
+</style>
+<script>
+(() => {
+  // Texts only. Commands and paths in PRE and CODE have to stay right, and scripts stay untouched.
+  const skip = new Set(['SCRIPT', 'STYLE', 'PRE', 'CODE', 'TEXTAREA']);
+  // «телефон» и «планшет» склоняются одинаково; «телефонный» и подобные не трогаем
+  const name = (s) => s.replace(/PhoneBox/g, 'Tableston').replace(/([Тт])елефон(?!н|и)/g, (all, t) => (t === 'Т' ? 'Планшет' : 'планшет'));
+  const wrong = /PhoneBox|[Тт]елефон/;
+  const fix = (n) => {
+    if (n.nodeType === 3) {
+      if (wrong.test(n.data) && !n.parentElement?.closest('pre,code,textarea,script,style,#tableston-credit') && name(n.data) !== n.data) n.data = name(n.data);
+    } else if (n.nodeType === 1 && !skip.has(n.tagName) && n.id !== 'tableston-credit') {
+      for (const a of ['title', 'aria-label', 'placeholder', 'alt', 'label']) {
+        const v = n.getAttribute(a);
+        if (v && name(v) !== v) n.setAttribute(a, name(v));
+      }
+      n.childNodes.forEach(fix);
+    }
+  };
+  new MutationObserver((all) => {
+    for (const m of all) {
+      if (m.type === 'childList') m.addedNodes.forEach(fix);
+      else fix(m.target);
+    }
+  }).observe(document, { childList: true, characterData: true, subtree: true, attributes: true, attributeFilter: ['title', 'aria-label', 'placeholder', 'alt', 'label'] });
+  addEventListener('DOMContentLoaded', () => {
+    const p = document.createElement('p');
+    p.id = 'tableston-credit';
+    p.innerHTML = (/^ru/.test(navigator.language) ? 'Панель работает на' : 'The panel runs on')
+      + ' <a href="https://github.com/ersinkoc/phonebox" target="_blank" rel="noreferrer">PhoneBox</a> © Ersin KOÇ, MIT';
+    document.body.append(p);
+  });
+})();
+</script>

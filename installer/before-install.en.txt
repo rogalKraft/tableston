@@ -6,7 +6,7 @@ This installs
 • the driver of the virtual monitor (Virtual Display Driver);
 • the virtual speaker VB-CABLE, if you choose it.
 
-ADB, FFmpeg, PhoneBox and Node.js need not be installed separately.
+Nothing else has to be installed separately.
 
 Connecting the tablet for the first time
 1. On the tablet: Settings → About tablet → Software information, tap "Build number" 7 times.

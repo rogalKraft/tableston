@@ -10,6 +10,7 @@ mod cursor;
 mod facts;
 mod host;
 mod link;
+mod settings;
 mod shim;
 mod voice;
 mod widget;
