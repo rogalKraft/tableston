@@ -84,6 +84,14 @@ async fn serve() -> Result<()> {
     log("started");
     tokio::spawn(watch_adb(sh.clone()));
     tokio::spawn(keep_link(sh.clone()));
+    crate::cursor::init();
+    tokio::spawn(async {
+        let mut t = tokio::time::interval(Duration::from_millis(120));
+        loop {
+            t.tick().await;
+            crate::cursor::tick();
+        }
+    });
     let mut pipe = first;
     loop {
         pipe.connect().await?;
@@ -188,7 +196,7 @@ async fn listen(sh: &Arc<Shared>, port: &str) -> Result<()> {
                 let Ok((via, addr)) = found.await else { return };
                 match dial(&sh, addr, kind, 0).await {
                     Ok(remote) => tokio::select! {
-                        () = join(local, remote) => {}
+                        () = join(local, remote, kind == b'V') => {}
                         _ = way.wait_for(|w| w.is_some_and(|w| w != via)) => {}
                     },
                     Err(e) => log(&format!("stream {}: {e:#}", kind as char)),
@@ -200,9 +208,35 @@ async fn listen(sh: &Arc<Shared>, port: &str) -> Result<()> {
     Ok(())
 }
 
-async fn join(mut a: TcpStream, mut b: TlsStream<TcpStream>) {
+/// `touch`: the stream carries touches from the tablet, which the pointer keeper wants to see.
+async fn join(mut a: TcpStream, mut b: TlsStream<TcpStream>, touch: bool) {
     let _ = a.set_nodelay(true);
-    let _ = tokio::io::copy_bidirectional_with_sizes(&mut a, &mut b, 64 * 1024, 64 * 1024).await;
+    if !touch {
+        let _ = tokio::io::copy_bidirectional_with_sizes(&mut a, &mut b, 64 * 1024, 64 * 1024).await;
+        return;
+    }
+    let (mut ar, mut aw) = a.split();
+    let (mut br, mut bw) = tokio::io::split(b);
+    let out = async {
+        let mut buf = vec![0; 64 * 1024];
+        while let Ok(n @ 1..) = ar.read(&mut buf).await {
+            if bw.write_all(&buf[..n]).await.is_err() || bw.flush().await.is_err() {
+                break;
+            }
+        }
+    };
+    let back = async {
+        let mut tap = crate::cursor::Tap::default();
+        let mut buf = vec![0; 64 * 1024];
+        while let Ok(n @ 1..) = br.read(&mut buf).await {
+            tap.see(&buf[..n]);
+            if aw.write_all(&buf[..n]).await.is_err() {
+                break;
+            }
+        }
+    };
+    // one end closed: the whole stream is over
+    tokio::select! { () = out => {} () = back => {} }
 }
 
 // --- Real adb: is the cable there? ------------------------------------------------
@@ -397,7 +431,7 @@ async fn control(sh: &Arc<Shared>, via: Via, addr: SocketAddr) -> Result<()> {
                         let port = lock(&sh.cfg).panel_port;
                         let Ok(local) = TcpStream::connect(("127.0.0.1", port)).await else { return };
                         if let Ok(remote) = dial(&sh, addr, b'P', id).await {
-                            join(local, remote).await;
+                            join(local, remote, false).await;
                         }
                     });
                 }
