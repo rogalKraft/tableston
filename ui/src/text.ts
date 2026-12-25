@@ -8,7 +8,7 @@ const EN: Record<string, string> = {
   'Экран': 'Screen', 'Отдельный': 'Separate', 'Копия ПК': 'Copy of the PC', 'Планшет – ещё один экран для окон': 'The tablet is one more screen for windows', 'Планшет повторяет экран ПК': 'The tablet repeats the PC screen',
   'Колонки ПК': 'PC speakers', 'Звук Windows идёт на планшет': 'Windows plays on the tablet', 'Звук Windows идёт в обычные колонки': 'Windows plays on the usual speakers',
   'Нет виртуального динамика. Установите Tableston ещё раз и отметьте звук.': 'The virtual speaker is missing. Run the Tableston setup again and tick the sound.',
-  'Начать или закончить': 'Start or finish', 'Говорите, текст появится там, где стоит курсор': 'Speak, the text appears where the cursor is', 'Программа Hex не установлена': 'The program Hex is not installed',
+  'Начать или закончить': 'Start or finish', 'Говорите, текст появится там, где стоит курсор': 'Speak, the text appears where the cursor is',
   'Выключить планшет': 'Switch the tablet off', 'Включить планшет': 'Switch the tablet on', 'Показать на планшете': 'Show on the tablet',
   // first connection
   'Подключите планшет': 'Connect the tablet', 'В первый раз нужен кабель. Дальше хватит Wi-Fi.': 'The first time needs a cable. After that Wi-Fi is enough.',
@@ -25,9 +25,19 @@ const EN: Record<string, string> = {
   'Устройства': 'Devices', 'Снятые с галочки планшеты Tableston не трогает.': 'Tableston leaves unticked tablets alone.', 'Настройки экранов Windows': 'Windows display settings',
   // sound
   'Куда идёт звук': 'Where the sound goes', 'Передавать звук на планшет': 'Send sound to the tablet', 'Выключите, если звук на планшете не нужен совсем.': 'Turn off if you never want sound on the tablet.', 'Кнопки громкости планшета': 'Volume keys of the tablet', 'Меняют громкость планшета в Windows.': 'Change the tablet volume in Windows.', 'Настройки звука Windows': 'Windows sound settings',
-  // dictation, panel, widgets: short until their stage
-  'Диктовка с Tableston': 'Dictation with Tableston', 'Запускать и закрывать вместе с Tableston': 'Start and close together with Tableston', 'Проверить': 'Try it', 'Отменить запись': 'Discard the recording',
-  'С планшета: проведите от правого края и нажмите «Диктовка».': 'From the tablet: swipe from the right edge and tap “Dictation”.',
+  // dictation
+  'Включить': 'Turn on', 'Говорите вместо того, чтобы печатать': 'Speak instead of typing',
+  'Речь распознаётся на этом ПК и никуда не отправляется. Работает с микрофоном ПК и с микрофоном планшета. Нужно около 600 МБ на диске.': 'Speech is recognised on this PC and sent nowhere. Works with the microphone of the PC and of the tablet. Needs about 600 MB of disk space.',
+  'Включить диктовку': 'Turn on dictation', 'В этой копии Tableston нет диктовки. Установите Tableston ещё раз.': 'This copy of Tableston came without dictation. Run the Tableston setup again.',
+  'Устанавливаю распознавание речи …': 'Installing speech recognition …', 'Загружаю модель …': 'Downloading the model …', 'МБ': 'MB',
+  'Нажмите «Говорить», скажите что-нибудь и нажмите «Готово».': 'Press “Speak”, say something and press “Done”.', 'Текст появится здесь': 'The text appears here', 'Говорить': 'Speak', 'Готово': 'Done', 'Запустить': 'Start',
+  'Распознавание': 'Recognition', 'Язык': 'Language', 'Определять самой': 'Detect', 'Модель': 'Model', 'Новая модель сначала загрузится, это делается один раз.': 'A new model is downloaded first, only once.',
+  'Убирать оговорки': 'Leave out slips', 'Повторы и слова-паразиты не попадут в текст.': 'Repetitions and filler words stay out of the text.',
+  'Клавиша и микрофон': 'Key and microphone', 'Клавиша': 'Key', 'Левый Alt': 'Left Alt', 'Правый Alt': 'Right Alt', 'Правый Ctrl': 'Right Ctrl', 'Как нажимать': 'How to press', 'Держать, пока говорю': 'Hold while speaking', 'Нажать и нажать': 'Press and press again',
+  'Микрофон ПК': 'Microphone of the PC', 'Как в Windows': 'As in Windows', 'Звук начала и конца': 'Sound at start and end', 'Останавливать видео, пока говорю': 'Pause videos while I speak',
+  'С планшета': 'From the tablet', 'Проведите от правого края и нажмите «Диктовка». Запись идёт с микрофона планшета, текст появляется на ПК там, где стоит курсор.': 'Swipe from the right edge and tap “Dictation”. The tablet records, the text appears on the PC where the cursor is.',
+  'Словарь, правила и история': 'Vocabulary, rules and history', 'Открываются в окне Hex, на котором работает диктовка.': 'They open in the window of Hex, which does the dictation.',
+  'Запускать и закрывать вместе с Tableston': 'Start and close together with Tableston', 'Проверить': 'Try it', 'Отменить запись': 'Discard the recording',
   'Редактор панели': 'Panel editor',
   // program
   'Запускать вместе с Windows': 'Start with Windows', 'Папка настроек и журналов': 'Folder with settings and logs', 'Открыть': 'Open', 'Версия': 'Version', 'приложение на планшете': 'app on the tablet',

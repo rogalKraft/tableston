@@ -77,6 +77,16 @@ class Voice(private val activity: Activity) {
         pcm = out
         recording = true
         show(activity.getString(R.string.voice_listening, "0:00"), buttons = true)
+        Bridge.onVoice = { answer ->
+            activity.runOnUiThread {
+                if (recording && turn == my && answer != "ok") {
+                    recording = false
+                    turn++
+                    message(reason(answer))
+                }
+            }
+        }
+        Bridge.askVoice()
         worker = thread(name = "voice") {
             val buf = ByteArray(RATE / 5) // 0,1 с
             var second = 0
@@ -117,11 +127,10 @@ class Voice(private val activity: Activity) {
             val result = Bridge.transcribe(wav(out.toByteArray()))
             activity.runOnUiThread {
                 if (turn != my) return@runOnUiThread
-                when {
-                    result == null -> message(R.string.voice_failed)
-                    result.isBlank() -> message(R.string.voice_empty)
-                    else -> message(result)
-                }
+                result.fold(
+                    { if (it.isBlank()) message(R.string.voice_empty) else message(it) },
+                    { message(reason((it as? Bridge.NoText)?.reason)) },
+                )
             }
         }
     }
@@ -133,12 +142,19 @@ class Voice(private val activity: Activity) {
         view.visibility = View.GONE
     }
 
+    private fun reason(word: String?) = when (word) {
+        "no-engine" -> R.string.voice_no_engine
+        "no-model" -> R.string.voice_no_model
+        "no-pc" -> R.string.voice_no_pc
+        else -> R.string.voice_failed
+    }
+
     private fun message(res: Int) = message(activity.getString(res))
 
     private fun message(s: String) {
         val my = turn
-        show(if (s.length > 60) s.take(57) + "…" else s, buttons = false)
-        view.postDelayed({ if (turn == my && !recording) view.visibility = View.GONE }, 2500)
+        show(if (s.length > 90) s.take(87) + "…" else s, buttons = false)
+        view.postDelayed({ if (turn == my && !recording) view.visibility = View.GONE }, if (s.length > 40) 5000 else 2500)
     }
 
     private fun show(s: String, buttons: Boolean) {

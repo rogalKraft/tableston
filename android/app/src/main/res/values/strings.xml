@@ -12,6 +12,9 @@
     <string name="voice_thinking">Распознаю…</string>
     <string name="voice_empty">Ничего не расслышал</string>
     <string name="voice_failed">Не удалось распознать на ПК</string>
+    <string name="voice_no_engine">Включите диктовку на ПК: Tableston → «Диктовка»</string>
+    <string name="voice_no_model">На ПК ещё не загружена модель: Tableston → «Диктовка»</string>
+    <string name="voice_no_pc">Нет связи с ПК</string>
     <string name="voice_no_mic">Нет доступа к микрофону</string>
     <string name="apps">Приложения</string>
     <string name="pin">Закрепить экран</string>

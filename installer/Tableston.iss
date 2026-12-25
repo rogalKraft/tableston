@@ -107,6 +107,8 @@ Source: "deps\phonebox\*"; DestDir: "{app}\panel"; Excludes: "*.pdb,PhoneBoxAgen
 Source: "deps\panel\*"; DestDir: "{app}\panel\defaults"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\window\target\release\tableston-window.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "deps\vdd\*"; DestDir: "{app}\drivers\vdd"; Flags: ignoreversion
+; runs only when the user turns dictation on in the window
+Source: "deps\hex-setup.exe"; DestDir: "{app}\dictation"; Flags: ignoreversion nocompression
 ; the monitor driver reads its settings from this fixed place
 Source: "deps\vdd\vdd_settings.xml"; DestDir: "C:\VirtualDisplayDriver"; Flags: onlyifdoesntexist
 Source: "deps\Tableston.apk"; DestDir: "{app}"; Flags: ignoreversion

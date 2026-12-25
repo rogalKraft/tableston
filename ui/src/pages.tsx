@@ -81,8 +81,9 @@ export function Home({ state, host, act }: PageProps) {
           <Choice label={t('Экран')} value={host.screen} disabled={off || !host.screen} onChange={(v) => void act('screen', v)} options={[['extend', t('Отдельный')], ['clone', t('Копия ПК')]]} />
         </Row>
         <SoundRow host={host} act={act} />
-        <Row label={t('Диктовка')} hint={t(state.dictation.installed ? 'Говорите, текст появится там, где стоит курсор' : 'Программа Hex не установлена')}>
-          <button type="button" disabled={!state.dictation.installed} onClick={() => void act('dictate')}>{t('Начать или закончить')}</button>
+        <Row label={t('Диктовка')} hint={t(state.dictation.installed ? 'Говорите, текст появится там, где стоит курсор' : 'Говорите вместо того, чтобы печатать')}>
+          {state.dictation.installed ? <button type="button" disabled={off} onClick={() => void act('dictate')}>{t('Начать или закончить')}</button>
+            : <a className="button" href="#/dictation">{t('Включить')}</a>}
         </Row>
         <Row label={t('Планшет')}>
           {!host.connected && !host.paused && <button type="button" onClick={() => void act('show')}>{t('Показать на планшете')}</button>}
@@ -163,23 +164,6 @@ export function SoundPage({ host, act }: PageProps) {
         <Toggle label={t('Кнопки громкости планшета')} hint={t('Меняют громкость планшета в Windows.')} on={s.volume_keys} disabled={!s.audio} onChange={set(act, 'volume_keys')} />
       </Card>
       <button type="button" onClick={() => void act('windows', 'sound')}>{t('Настройки звука Windows')}</button>
-    </>
-  );
-}
-
-// --- Dictation ------------------------------------------------------------------------------
-
-export function DictationPage({ state, host, act }: PageProps) {
-  const ready = state.dictation.installed;
-  return (
-    <>
-      <h1>{t('Диктовка')}</h1>
-      <Card title={t('Диктовка с Tableston')} note={t(ready ? 'С планшета: проведите от правого края и нажмите «Диктовка».' : 'Программа Hex не установлена')}>
-        <Toggle label={t('Запускать и закрывать вместе с Tableston')} on={host.settings.dictation} disabled={!ready} onChange={set(act, 'dictation')} />
-        <Row label={t('Проверить')} hint={t('Говорите, текст появится там, где стоит курсор')}>
-          <button type="button" disabled={!ready} onClick={() => void act('dictate')}>{t('Начать или закончить')}</button>
-        </Row>
-      </Card>
     </>
   );
 }

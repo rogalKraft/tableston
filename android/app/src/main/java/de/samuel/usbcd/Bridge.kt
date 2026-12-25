@@ -95,16 +95,25 @@ object Bridge {
         thread(name = "bridge-run") { control?.send("run $action") }
     }
 
-    /** Распознаёт запись на ПК и печатает там текст. null = не вышло. Не вызывать в UI-потоке. */
-    fun transcribe(wav: ByteArray): String? {
+    /** Готов ли ПК распознавать: ok или причина (no-engine, no-model). Ответ на [askVoice] */
+    @Volatile var onVoice: ((String) -> Unit)? = null
+
+    fun askVoice() {
+        thread(name = "bridge-voice") { control?.send("voice?") }
+    }
+
+    class NoText(val reason: String) : Exception(reason)
+
+    /** Распознаёт запись на ПК и печатает там текст; ошибка – [NoText] с причиной. Не вызывать в UI-потоке. */
+    fun transcribe(wav: ByteArray): Result<String> {
         val id = nextId.getAndIncrement()
         val answer = java.util.concurrent.SynchronousQueue<String>()
         recordings[id] = wav
         answers[id] = answer
         try {
-            if (control?.send("voice $id") != true) return null
-            val a = answer.poll(70, java.util.concurrent.TimeUnit.SECONDS) ?: return null
-            return if (a.startsWith("+")) a.drop(1) else null
+            if (control?.send("voice $id") != true) return Result.failure(NoText("no-pc"))
+            val a = answer.poll(70, java.util.concurrent.TimeUnit.SECONDS) ?: return Result.failure(NoText(""))
+            return if (a.startsWith("+")) Result.success(a.drop(1)) else Result.failure(NoText(a.drop(1)))
         } finally {
             recordings.remove(id)
             answers.remove(id)
@@ -263,12 +272,13 @@ object Bridge {
                 val line = lines.readLine() ?: break
                 when {
                     line == "ping" -> c.send("pong")
+                    line.startsWith("voice ") -> onVoice?.invoke(line.drop(6))
                     line.startsWith("code ") -> onPanelCode?.invoke(line.drop(5))
                     line.startsWith("mode ") -> onMode?.invoke(line.drop(5))
                     // said <номер> <текст> | unsaid <номер>
                     line.startsWith("said ") || line.startsWith("unsaid ") -> {
                         val p = line.split(' ', limit = 3)
-                        val text = if (p[0] == "said") "+" + p.getOrElse(2) { "" } else "-"
+                        val text = (if (p[0] == "said") "+" else "-") + p.getOrElse(2) { "" }
                         answers[p[1].toIntOrNull() ?: -1]?.offer(text, 1, java.util.concurrent.TimeUnit.SECONDS)
                     }
                     line.startsWith("start ") -> {

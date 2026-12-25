@@ -2,6 +2,7 @@
 //! hands over everything below /tableston/ after it has checked the Host of the request.
 //!
 //!   GET  /tableston/api/state   everything the pages show
+//!   GET  /tableston/api/dictation   for its page only, it asks Hex
 //!   POST /tableston/api/do      {"do": …, "key": …, "value": …}
 //!
 //! Both need the header "X-Tableston: 1". A foreign web page cannot send it without asking us
@@ -57,6 +58,7 @@ pub async fn serve(s: &mut TcpStream, head: &str, rest: &[u8]) -> Result<Answer>
     }
     let r = match (method, call) {
         ("GET", "state") => Ok(state().await),
+        ("GET", "dictation") => Ok(crate::dictation::state().await),
         ("POST", "do") => {
             let n: usize = header("content-length").and_then(|v| v.parse().ok()).filter(|n| *n <= MAX_BODY).context("length")?;
             let mut body = rest.to_vec();
@@ -82,11 +84,14 @@ async fn state() -> Value {
     json!({
         "host": host,
         "tablet": crate::link::tablet(),
-        "dictation": { "installed": crate::actions::command("dictate").is_ok_and(|c| std::path::Path::new(&c[0]).is_file()) },
+        "dictation": { "installed": crate::dictation::installed() },
     })
 }
 
 async fn act(r: &Value) -> Result<Value> {
+    if r["do"] == "dictation" {
+        return crate::dictation::act(r["key"].as_str().unwrap_or(""), &r["value"]).await.map(|()| Value::Null);
+    }
     let run = |name: &str| crate::actions::run(name).map_err(anyhow::Error::msg).map(|()| Value::Null);
     match (r["do"].as_str().unwrap_or(""), r["value"].as_str().unwrap_or("")) {
         ("mode", m @ ("PANEL" | "MONITOR" | "BOTH")) => crate::link::set_mode(m).map(|()| Value::Null),

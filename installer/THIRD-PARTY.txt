@@ -9,6 +9,10 @@ Tableston is a modified version of USBCD (changed since December 2026)
   Copyright (C) 2026 Samuel E. Ramirez
   GNU General Public License v3.0 or later
 
+Hex 3.9.1 (dictation\hex-setup.exe, unmodified; installed when dictation is turned on)
+  https://github.com/anomalyco/hex
+  MIT License, Copyright (c) 2026 Christopher Langton. Same terms as the MIT License below.
+
 PhoneBox 0.13.0 (panel\, unmodified; PhoneBoxAgent.exe is installed as tableston-panel.exe)
   https://github.com/ersinkoc/phonebox
   MIT License, Copyright (c) 2026 Ersin KOÇ. Same terms as the MIT License below.

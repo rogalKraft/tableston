@@ -67,7 +67,10 @@ if (-not (Test-Path "$deps\phonebox")) {
     $d = Get-Archive 'https://github.com/ersinkoc/phonebox/releases/download/v0.13.0/PhoneBoxAgent-0.13.0-win-x64.zip'
     Copy-Item (Get-ChildItem $d -Recurse -Filter PhoneBoxAgent.exe | Select-Object -First 1).DirectoryName "$deps\phonebox" -Recurse
 }
-foreach ($n in 'ffmpeg.exe', 'platform-tools', 'vdd', 'phonebox') { Confirm-Pinned $n }
+if (-not (Test-Path "$deps\hex-setup.exe")) {
+    Invoke-WebRequest 'https://github.com/anomalyco/hex/releases/download/v3.9.1/hex-setup-3.9.1-windows-x64.exe' -OutFile "$deps\hex-setup.exe" -UseBasicParsing
+}
+foreach ($n in 'ffmpeg.exe', 'platform-tools', 'vdd', 'phonebox', 'hex-setup.exe') { Confirm-Pinned $n }
 
 # --- Programs ---------------------------------------------------------------------------
 Write-Step 'PC programs'

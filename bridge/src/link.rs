@@ -578,7 +578,7 @@ async fn control(sh: &Arc<Shared>, via: Via, addr: SocketAddr) -> Result<()> {
                             Ok(text) => format!("said {id} {text}"),
                             Err(e) => {
                                 log(&format!("dictation: {e:#}"));
-                                format!("unsaid {id}")
+                                format!("unsaid {id} {}", crate::dictation::ready().await.err().unwrap_or(""))
                             }
                         };
                         if let Some(tx) = tx {
@@ -587,6 +587,11 @@ async fn control(sh: &Arc<Shared>, via: Via, addr: SocketAddr) -> Result<()> {
                     });
                 } else if let Some(m) = line.strip_prefix("mode ").filter(|m| matches!(*m, "PANEL" | "MONITOR" | "BOTH")) {
                     *lock(&sh.mode) = m.into();
+                } else if line == "voice?" {
+                    // asked when the user starts to speak: better told now than after a minute of talking
+                    if let Some(tx) = lock(&sh.link).as_ref().map(|l| l.tx.clone()) {
+                        tokio::spawn(async move { tx.send(format!("voice {}", crate::dictation::ready().await.err().unwrap_or("ok"))) });
+                    }
                 } else if line == "pair" {
                     // the panel on the tablet is new to PhoneBox and shows its question for a code
                     if let Some(tx) = lock(&sh.link).as_ref().map(|l| l.tx.clone()) {

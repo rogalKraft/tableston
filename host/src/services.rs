@@ -41,6 +41,7 @@ pub fn start() {
     if crate::config::current().dictation {
         dictation(true);
     }
+    watch_dictation();
     keep(
         "panel",
         exe_dir().join("panel").join("tableston-panel.exe"),
@@ -222,11 +223,23 @@ pub fn dictation(on: bool) {
         if on {
             let _ = run(&["start"]);
             let _ = run(&["launch-at-login", "off"]);
-            for pid in process::pids_of("hex.exe") {
-                hide_tray_icon(pid);
-            }
         } else {
             let _ = run(&["quit"]);
+        }
+    });
+}
+
+/// The window of Tableston has everything about dictation, so Hex needs no icon of its own.
+fn watch_dictation() {
+    std::thread::spawn(|| {
+        let mut known = Vec::new();
+        while !state::shutdown() {
+            let now = if crate::config::current().dictation { process::pids_of("hex.exe") } else { Vec::new() };
+            for pid in now.iter().filter(|p| !known.contains(*p)) {
+                hide_tray_icon(*pid);
+            }
+            known = now;
+            std::thread::sleep(Duration::from_secs(2));
         }
     });
 }
