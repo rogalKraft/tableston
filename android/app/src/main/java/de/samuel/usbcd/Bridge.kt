@@ -29,7 +29,7 @@ import kotlin.concurrent.thread
  *
  * ПК всегда звонит сам: TLS на порт [PORT], сертификат планшета ПК запомнил по кабелю.
  * Каждое соединение начинается с ключа (32 байта), типа и номера; ответ – байт 1.
- *   C – управление: строки ping, start <token>; отсюда уходят pong, ok, panel <номер>, run <команда>
+ *   C – управление: строки ping, start <token>; отсюда уходят pong, ok, panel <номер>, host <номер>, run <команда>
  *   V, A – картинка и звук: передаются локальному StreamServer
  *   P – ответ на panel <номер>: труба от WebView к PhoneBox на ПК
  *   R – ответ на voice <номер>: длина (4 байта) и запись WAV; потом строка said или unsaid
@@ -40,6 +40,8 @@ object Bridge {
     const val PORT = 27190
     private const val MAX_APK = 100_000_000L
     private const val PANEL_PORT = 8767
+    /** Служба для виджетов iCUE (bridge/src/host.rs) */
+    private const val HOST_PORT = 8768
     private const val TAG = "Tableston"
     private const val ALIAS = "tableston-bridge"
 
@@ -109,7 +111,8 @@ object Bridge {
         app.getSystemService(WifiManager::class.java).createMulticastLock(TAG).apply { setReferenceCounted(false); acquire() }
         forever("bridge") { listen() }
         forever("bridge-find") { answerSearch() }
-        forever("bridge-panel") { panelServer() }
+        forever("bridge-panel") { outServer(PANEL_PORT, "panel") }
+        forever("bridge-host") { outServer(HOST_PORT, "host") }
     }
 
     private fun forever(name: String, body: () -> Unit) = thread(name = name, isDaemon = true) {
@@ -279,17 +282,18 @@ object Bridge {
 
     // --- Панель --------------------------------------------------------------------
 
-    private fun panelServer() {
+    /** Локальный порт, соединения с которого ПК забирает к себе: PhoneBox или служба виджетов. */
+    private fun outServer(port: Int, name: String) {
         ServerSocket().use { ss ->
             ss.reuseAddress = true
-            ss.bind(InetSocketAddress(LOCAL, PANEL_PORT), 32)
+            ss.bind(InetSocketAddress(LOCAL, port), 32)
             while (true) {
                 val web = ss.accept()
                 web.tcpNoDelay = true
                 val id = nextId.getAndIncrement()
                 waiting[id] = web
                 thread(name = "bridge-panel-wait", isDaemon = true) {
-                    if (control?.send("panel $id") == true) Thread.sleep(5000)
+                    if (control?.send("$name $id") == true) Thread.sleep(5000)
                     // ПК не забрал соединение: пусть WebView попробует снова
                     waiting.remove(id)?.let { runCatching { it.close() } }
                 }

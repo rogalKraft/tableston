@@ -7,6 +7,8 @@
 //!   Wi-Fi tablet are answered by the bridge, all others go to the real adb.
 mod actions;
 mod cursor;
+mod facts;
+mod host;
 mod link;
 mod shim;
 mod voice;

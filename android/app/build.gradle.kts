@@ -11,8 +11,8 @@ android {
         applicationId = "app.tableston"
         minSdk = 29
         targetSdk = 35
-        versionCode = 1012
-        versionName = "0.4.2"
+        versionCode = 1013
+        versionName = "0.5"
     }
 
     // Eigener Release-Schlüssel – legt installer\build-installer.ps1 beim ersten Bauen an

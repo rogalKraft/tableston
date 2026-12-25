@@ -26,7 +26,8 @@ pub fn run(args: &[String]) -> i32 {
             0
         }
         ["track-devices"] => track(&cfg),
-        // not an adb command: tableston-bridge update <file.apk>
+        // not adb commands: dial <index> [long-press], update <file.apk>
+        ["dial", rest @ ..] if !rest.is_empty() => reply(ask(&format!("dial {}", rest.join(" ")))),
         ["update", apk] => match std::path::absolute(apk) {
             Ok(p) => reply(ask(&format!("update {}", p.display()))),
             Err(e) => reply(Some(e.to_string())),

@@ -85,6 +85,7 @@ async fn serve() -> Result<()> {
     tokio::spawn(watch_adb(sh.clone()));
     tokio::spawn(keep_link(sh.clone()));
     crate::cursor::init();
+    tokio::spawn(crate::host::run());
     tokio::spawn(async {
         let mut t = tokio::time::interval(Duration::from_millis(120));
         loop {
@@ -121,6 +122,7 @@ async fn command(sh: &Arc<Shared>, cmd: &str) -> String {
         "hello" => Ok(()),
         "list" => return list(sh),
         "update" => update(sh, arg).await,
+        "dial" => crate::host::dial(arg),
         "cable" if !cable(sh) => Err(anyhow::anyhow!("no cable")),
         "cable" => Ok(()),
         "start" => start_app(sh, arg).await,
@@ -425,10 +427,10 @@ async fn control(sh: &Arc<Shared>, via: Via, addr: SocketAddr) -> Result<()> {
                     if let Err(e) = crate::actions::run(name) {
                         log(&e);
                     }
-                } else if let Some(id) = line.strip_prefix("panel ").and_then(|s| s.parse::<u32>().ok()) {
+                } else if let Some((what, id)) = line.split_once(' ').and_then(|(w, s)| Some((w, s.parse::<u32>().ok()?))).filter(|(w, _)| matches!(*w, "panel" | "host")) {
+                    let port = if what == "panel" { lock(&sh.cfg).panel_port } else { crate::host::PORT };
                     let sh = sh.clone();
                     tokio::spawn(async move {
-                        let port = lock(&sh.cfg).panel_port;
                         let Ok(local) = TcpStream::connect(("127.0.0.1", port)).await else { return };
                         if let Ok(remote) = dial(&sh, addr, b'P', id).await {
                             join(local, remote, false).await;

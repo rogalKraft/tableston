@@ -1,5 +1,6 @@
 // Puts an iCUE widget (folder or .icuewidget) on a page of its own in PhoneBox.
-//   node install.js <widget> [--set name=value ...] [--config <config.json>] [--out <file.html>]
+//   node install.js <widget> [--set name=value ...] [--allow-files] [--config <config.json>] [--out <file.html>]
+// --allow-files grants the file and folder permissions of the manifest; ask the user first.
 // --out only writes the finished page, for a look in a browser. Prints what the widget needs and
 // what of it is available here; nothing of the widget runs during the installation.
 const fs = require('fs'), os = require('os'), path = require('path'), { execFileSync } = require('child_process');
@@ -12,11 +13,17 @@ while (args.length) {
   const a = args.shift();
   if (a === '--set') { const [k, ...v] = args.shift().split('='); opt.set[k] = JSON.parse(/^(-?[\d.]+|true|false|".*"|\{.*|\[.*)$/.test(v.join('=')) ? v.join('=') : JSON.stringify(v.join('='))); }
   else if (a === '--config' || a === '--out') opt[a.slice(2)] = args.shift();
+  else if (a === '--allow-files') opt.files = true;
   else throw new Error('Неизвестный параметр ' + a);
 }
 
 const TYPES = { '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.ico': 'image/x-icon', '.woff': 'font/woff', '.woff2': 'font/woff2', '.ttf': 'font/ttf', '.otf': 'font/otf', '.json': 'application/json', '.css': 'text/css', '.js': 'text/javascript', '.mjs': 'text/javascript', '.webm': 'video/webm', '.mp4': 'video/mp4', '.mp3': 'audio/mpeg', '.ogg': 'audio/ogg', '.wav': 'audio/wav' };
-const KNOWN = { Sensorsdataprovider: 'датчики', Mediadataprovider: 'музыка' };
+const KNOWN = {
+  Sensorsdataprovider: 'датчики', Mediadataprovider: 'музыка', Linkprovider: 'ссылки открываются на ПК',
+  Fpsdataprovider: 'FPS (нужен запущенный RivaTuner Statistics Server)', Notificationsprovider: 'число уведомлений',
+  Filesystemprovider: 'слежение за файлами', Deviceactionprovider: 'кнопки: tableston-bridge dial <номер>',
+};
+const PARTLY = { Streamdeck: 'связи с приложением Stream Deck нет, виджет покажет, что оно недоступно' };
 const MAX = 12 * 1024 * 1024;
 const notes = [];
 
@@ -114,10 +121,23 @@ html = html.replace(/url\(\s*["']?qrc:\/fonts\/([\w-]+)\.\w+["']?\s*\)(\s*format
 const wanted = (manifest.required_plugins || []).map((s) => { const n = String(s).split(':')[0].split('.').pop().toLowerCase(); return n[0].toUpperCase() + n.slice(1); });
 const missing = wanted.filter((n) => !KNOWN[n]);
 
+// Files the widget wants to watch; without --allow-files it does not get them
+const paths = (manifest.permissions || []).filter((p) => (p.type === 'file' || p.type === 'folder') && typeof p.path === 'string').map(({ type, path }) => ({ type, path }));
+
+/** Entry in widgets.json, which the bridge checks. A widget keeps its key when installed again. */
+function grant() {
+  const file = path.join(process.env.LOCALAPPDATA, 'Tableston', 'widgets.json');
+  const all = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {};
+  const key = Object.keys(all).find((k) => all[k].id === manifest.id) || require('crypto').randomBytes(32).toString('hex');
+  all[key] = { id: manifest.id, plugins: wanted.filter((n) => KNOWN[n]), files: opt.files ? paths : [] };
+  fs.writeFileSync(file, JSON.stringify(all, null, 2));
+  return key;
+}
+
 (async () => {
   const state = await (await fetch(PANEL + '/api/state')).json().catch(() => ({}));
   const rest = Object.fromEntries(Object.entries(files).filter(([k]) => !/^(index\.html|manifest\.json)$/.test(k)).map(([k, b]) => [k, { type: type(k), data: b.toString('base64') }]));
-  const widget = { uniqueId: 'tableston-' + manifest.id, language: 'ru', properties, settings: opt.set, translations, modules, files: rest, plugins: wanted, state: { pc: state.pc, media: state.media } };
+  const widget = { uniqueId: 'tableston-' + manifest.id, key: opt.out && !opt.key ? undefined : grant(), language: 'ru', properties, settings: opt.set, translations, modules, files: rest, plugins: wanted, state: { pc: state.pc, media: state.media } };
   const json = JSON.stringify(widget).replace(/</g, '\\u003c').replace(/[\u2028\u2029]/g, (c) => '\\u' + c.charCodeAt(0).toString(16));
   const runtime = fs.readFileSync(path.join(__dirname, 'runtime.js'), 'utf8').replace(/<\/script/gi, '<\\/script').replace('(__WIDGET__)', () => `(${json})`);
   const first = `<script>${runtime}</script>`;
@@ -125,7 +145,8 @@ const missing = wanted.filter((n) => !KNOWN[n]);
 
   const level = missing.length ? 'частично' : 'поддерживается';
   console.log(`${manifest.name} ${manifest.version} (${manifest.author}): ${level}`);
-  for (const n of wanted) console.log(`  ${KNOWN[n] ? 'есть' : 'НЕТ '}  ${n}${KNOWN[n] ? ' – ' + KNOWN[n] : ''}`);
+  for (const n of wanted) console.log(`  ${KNOWN[n] ? 'есть' : PARTLY[n] ? 'часть' : 'НЕТ '}  ${n}${KNOWN[n] || PARTLY[n] ? ' – ' + (KNOWN[n] || PARTLY[n]) : ''}`);
+  if (paths.length) console.log(opt.files ? '  доступ к файлам разрешён' : '  доступ к файлам НЕ разрешён (--allow-files)');
   for (const p of manifest.permissions || []) console.log('  просит доступ: ' + JSON.stringify(p));
   for (const n of new Set(notes)) console.log('  замечание: ' + n);
   console.log('  настройки: ' + (properties.map((p) => `${p.name} (${p.type})`).join(', ') || 'нет'));

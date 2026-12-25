@@ -1,0 +1,466 @@
+//! What iCUE widgets get from the PC beyond PhoneBox's data: links, FPS, the number of
+//! notifications, watched files, dial events, album art and lasting storage.
+//!
+//! The widget side is icue/runtime.js. It connects to 127.0.0.1:8768 (on the tablet the app
+//! carries that port over the bridge) and shows the key that install.js gave this widget. The key
+//! leads to its entry in widgets.json; nothing beyond the plugins and paths named there is served.
+use crate::facts::{self, Facts};
+use anyhow::{bail, Context, Result};
+use futures_util::{SinkExt, StreamExt};
+use serde::Deserialize;
+use serde_json::{json, Map, Value};
+use std::collections::{HashMap, HashSet};
+use std::path::{Component, Path, PathBuf};
+use std::sync::OnceLock;
+use std::time::{Duration, Instant, SystemTime};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::{broadcast, watch};
+use tokio_tungstenite::tungstenite::{protocol::WebSocketConfig, Message};
+
+pub const PORT: u16 = 8768;
+const PANEL: &str = "127.0.0.1:18765";
+const MAX_TEXT: u64 = 1 << 20;
+const MAX_STORE: usize = 5 << 20;
+const MAX_WATCHES: usize = 32;
+
+#[derive(Deserialize, Clone, Default)]
+struct Widget {
+    id: String,
+    #[serde(default)]
+    plugins: HashSet<String>,
+    /// file and folder permissions of the manifest, approved during the installation
+    #[serde(default)]
+    files: Vec<Allowed>,
+}
+
+#[derive(Deserialize, Clone)]
+struct Allowed {
+    #[serde(rename = "type")]
+    kind: String,
+    path: String,
+}
+
+fn dials() -> &'static broadcast::Sender<(String, u32)> {
+    static S: OnceLock<broadcast::Sender<(String, u32)>> = OnceLock::new();
+    S.get_or_init(|| broadcast::channel(16).0)
+}
+
+/// `tableston-bridge dial <index> [press|long-press]`: the tablet has no dials of its own.
+pub fn dial(arg: &str) -> Result<()> {
+    let (index, kind) = arg.split_once(' ').unwrap_or((arg, "press"));
+    if !matches!(kind, "press" | "long-press") {
+        bail!("press or long-press");
+    }
+    dials().send((kind.into(), index.parse()?)).map(|_| ()).map_err(|_| anyhow::anyhow!("no widget listens"))
+}
+
+pub async fn run() {
+    let (tx, rx) = watch::channel(Facts::default());
+    tokio::spawn(facts::sample(tx));
+    loop {
+        match TcpListener::bind(("127.0.0.1", PORT)).await {
+            Ok(l) => {
+                while let Ok((s, _)) = l.accept().await {
+                    let rx = rx.clone();
+                    tokio::spawn(async move {
+                        if let Err(e) = serve(s, rx).await {
+                            crate::link::log(&format!("widget: {e:#}"));
+                        }
+                    });
+                }
+            }
+            Err(e) => crate::link::log(&format!("widget port: {e}")),
+        }
+        tokio::time::sleep(Duration::from_secs(5)).await;
+    }
+}
+
+async fn serve(mut s: TcpStream, rx: watch::Receiver<Facts>) -> Result<()> {
+    let _ = s.set_nodelay(true);
+    let head = tokio::time::timeout(Duration::from_secs(5), head(&s)).await.context("no request")??;
+    let target = head.lines().next().and_then(|l| l.split(' ').nth(1)).unwrap_or("").to_string();
+    let (path, query) = target.split_once('?').unwrap_or((&target, ""));
+    let widget = query.strip_prefix("t=").and_then(find);
+    let Some(widget) = widget else {
+        return answer(&mut s, "403 Forbidden", "{}").await;
+    };
+    if head.to_ascii_lowercase().contains("upgrade: websocket") {
+        let limits = WebSocketConfig::default().max_message_size(Some(MAX_STORE + 4096)).max_frame_size(Some(MAX_STORE + 4096));
+        let ws = tokio_tungstenite::accept_async_with_config(s, Some(limits)).await?;
+        return session(ws, widget, rx).await;
+    }
+    if path != "/state" {
+        return answer(&mut s, "404 Not Found", "{}").await;
+    }
+    let f = rx.borrow().clone();
+    let body = json!({ "storage": load(&widget.id), "facts": shown(&widget, &f) }).to_string();
+    answer(&mut s, "200 OK", &body).await
+}
+
+/// Looks at the request without taking it: the WebSocket library wants to read it itself.
+async fn head(s: &TcpStream) -> Result<String> {
+    let mut buf = vec![0u8; 8192];
+    loop {
+        let n = s.peek(&mut buf).await?;
+        if n == 0 {
+            bail!("closed");
+        }
+        if let Some(end) = buf[..n].windows(4).position(|w| w == b"\r\n\r\n") {
+            return Ok(String::from_utf8_lossy(&buf[..end]).into_owned());
+        }
+        if n == buf.len() {
+            bail!("request too long");
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
+
+async fn answer(s: &mut TcpStream, status: &str, body: &str) -> Result<()> {
+    // take the request off the socket, otherwise closing it would reset the connection
+    let mut buf = [0u8; 8192];
+    let _ = s.try_read(&mut buf);
+    // the frame of a widget has no origin of its own; the key is what protects the answer
+    let text = format!(
+        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nAccess-Control-Allow-Origin: *\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    s.write_all(text.as_bytes()).await?;
+    s.shutdown().await?;
+    Ok(())
+}
+
+fn find(key: &str) -> Option<Widget> {
+    if key.len() != 64 {
+        return None;
+    }
+    let text = std::fs::read_to_string(crate::dir().join("widgets.json")).ok()?;
+    let mut all: HashMap<String, Widget> = serde_json::from_str(text.trim_start_matches('\u{feff}')).ok()?;
+    all.remove(key).filter(|w| w.id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || ".-".contains(c)))
+}
+
+fn shown(w: &Widget, f: &Facts) -> Value {
+    let mut out = Map::new();
+    if w.plugins.contains("Fpsdataprovider") {
+        out.insert("fps".into(), json!(f.fps));
+        out.insert("process".into(), json!(f.process));
+    }
+    if w.plugins.contains("Notificationsprovider") {
+        out.insert("notifications".into(), json!(f.notifications));
+    }
+    Value::Object(out)
+}
+
+async fn session(
+    ws: tokio_tungstenite::WebSocketStream<TcpStream>,
+    w: Widget,
+    mut rx: watch::Receiver<Facts>,
+) -> Result<()> {
+    let (mut out, mut inp) = ws.split();
+    let mut dial = dials().subscribe();
+    let mut files = Watches::new(&w.files);
+    let mut tick = tokio::time::interval(Duration::from_secs(1));
+    let mut last = shown(&w, &rx.borrow_and_update().clone());
+    let mut opened = Instant::now() - Duration::from_secs(10);
+    out.send(Message::text(json!({ "facts": last }).to_string())).await?;
+    loop {
+        let mut answers: Vec<Value> = Vec::new();
+        tokio::select! {
+            m = inp.next() => {
+                let text = match m {
+                    Some(Ok(Message::Text(t))) => t,
+                    Some(Ok(Message::Close(_)) | Err(_)) | None => return Ok(()),
+                    Some(Ok(_)) => continue,
+                };
+                let Ok(Value::Object(m)) = serde_json::from_str(&text) else { continue };
+                for (what, v) in m {
+                    match (what.as_str(), v) {
+                        ("store", Value::Object(changes)) => store(&w.id, changes)?,
+                        ("open", Value::String(url)) if w.plugins.contains("Linkprovider") => {
+                            if opened.elapsed() > Duration::from_secs(1) && facts::open_link(&url) {
+                                opened = Instant::now();
+                            }
+                        }
+                        ("art", Value::Number(id)) if w.plugins.contains("Mediadataprovider") => {
+                            answers.push(json!({ "art": art(&id.to_string()).await.unwrap_or_default(), "artId": id }));
+                        }
+                        ("watch", Value::String(p)) if w.plugins.contains("Filesystemprovider") => {
+                            if !files.add(&p) {
+                                crate::link::log(&format!("widget {}: not allowed to read {p}", w.id));
+                            }
+                        }
+                        ("unwatch", Value::String(p)) => files.remove(&p),
+                        ("clear", _) => files.clear(),
+                        _ => {}
+                    }
+                }
+            }
+            _ = rx.changed() => {
+                let now = shown(&w, &rx.borrow_and_update().clone());
+                if now != last {
+                    answers.push(json!({ "facts": now }));
+                    last = now;
+                }
+            }
+            d = dial.recv() => {
+                if let (Ok((kind, i)), true) = (d, w.plugins.contains("Deviceactionprovider")) {
+                    answers.push(json!({ "dial": [kind, i] }));
+                }
+            }
+            _ = tick.tick() => answers.extend(files.poll()),
+        }
+        for a in answers {
+            out.send(Message::text(a.to_string())).await?;
+        }
+    }
+}
+
+// --- Storage: one file per widget --------------------------------------------------
+
+fn store_path(id: &str) -> PathBuf {
+    crate::dir().join("widget-data").join(format!("{id}.json"))
+}
+
+fn load(id: &str) -> Map<String, Value> {
+    std::fs::read_to_string(store_path(id)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+}
+
+/// `changes`: key -> text, or null for a removed key.
+fn store(id: &str, changes: Map<String, Value>) -> Result<()> {
+    let mut all = load(id);
+    for (k, v) in changes {
+        match v {
+            Value::String(_) => all.insert(k, v),
+            _ => all.remove(&k),
+        };
+    }
+    let text = serde_json::to_string(&all)?;
+    if text.len() > MAX_STORE {
+        bail!("{id}: storage is full");
+    }
+    let p = store_path(id);
+    std::fs::create_dir_all(p.parent().context("no folder")?)?;
+    let tmp = p.with_extension("tmp");
+    std::fs::write(&tmp, text)?;
+    std::fs::rename(tmp, p)?;
+    Ok(())
+}
+
+// --- Album art from PhoneBox ----------------------------------------------------------
+
+async fn art(id: &str) -> Result<String> {
+    if !id.bytes().all(|b| b.is_ascii_digit()) {
+        bail!("bad id");
+    }
+    let mut s = TcpStream::connect(PANEL).await?;
+    s.write_all(format!("GET /api/art?id={id} HTTP/1.0\r\nHost: {PANEL}\r\n\r\n").as_bytes()).await?;
+    let mut all = Vec::new();
+    tokio::time::timeout(Duration::from_secs(5), s.take(4 << 20).read_to_end(&mut all)).await??;
+    let end = all.windows(4).position(|w| w == b"\r\n\r\n").context("no answer")?;
+    let head = String::from_utf8_lossy(&all[..end]).to_ascii_lowercase();
+    let kind = head.lines().find_map(|l| l.strip_prefix("content-type:")).map(str::trim).unwrap_or("");
+    if !head.starts_with("http/1.1 200") && !head.starts_with("http/1.0 200") || !kind.starts_with("image/") {
+        bail!("no picture");
+    }
+    Ok(format!("data:{kind};base64,{}", base64(&all[end + 4..])))
+}
+
+fn base64(b: &[u8]) -> String {
+    const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut s = String::with_capacity(b.len().div_ceil(3) * 4);
+    for c in b.chunks(3) {
+        let n = u32::from(c[0]) << 16 | u32::from(*c.get(1).unwrap_or(&0)) << 8 | u32::from(*c.get(2).unwrap_or(&0));
+        for i in 0..4 {
+            s.push(if i <= c.len() { A[(n >> (18 - 6 * i) & 63) as usize] as char } else { '=' });
+        }
+    }
+    s
+}
+
+// --- Watched files -------------------------------------------------------------------
+
+/// `{Documents}/x` (watchPath) or `<Documents>/x` (manifest) -> real path.
+fn expand(p: &str) -> Option<PathBuf> {
+    let p = p.replace('\\', "/");
+    let close = match p.chars().next()? {
+        '{' => '}',
+        '<' => '>',
+        _ => return Path::new(&p).is_absolute().then(|| PathBuf::from(&p)),
+    };
+    let (name, rest) = p[1..].split_once(close)?;
+    let base = match name {
+        "Home" | "Runtime" => dirs::home_dir(),
+        "Desktop" => dirs::desktop_dir(),
+        "Documents" => dirs::document_dir(),
+        "Downloads" => dirs::download_dir(),
+        "Music" => dirs::audio_dir(),
+        "Pictures" => dirs::picture_dir(),
+        "Movies" => dirs::video_dir(),
+        "Temp" => Some(std::env::temp_dir()),
+        "AppData" => dirs::data_local_dir().map(|d| d.join("Corsair").join("CUE5")),
+        _ => None,
+    }?;
+    Some(base.join(rest.trim_start_matches('/')))
+}
+
+/// The place a path really leads to, links and `..` resolved; the last part may not exist yet.
+fn real(p: &Path) -> Option<PathBuf> {
+    if let Ok(r) = p.canonicalize() {
+        return Some(r);
+    }
+    match p.components().next_back()? {
+        Component::Normal(name) => Some(real(p.parent()?)?.join(name)),
+        _ => None,
+    }
+}
+
+fn lower(p: &Path) -> PathBuf {
+    PathBuf::from(p.to_string_lossy().to_lowercase())
+}
+
+fn permitted(allowed: &[Allowed], p: &Path) -> bool {
+    allowed.iter().any(|a| {
+        let Some(base) = expand(&a.path).as_deref().and_then(real) else { return false };
+        match a.kind.as_str() {
+            "file" => lower(&base) == lower(p),
+            "folder" => lower(p).starts_with(lower(&base)),
+            _ => false,
+        }
+    })
+}
+
+type Stamp = (SystemTime, u64);
+
+enum Seen {
+    File(Option<Stamp>, String),
+    Folder(HashSet<PathBuf>),
+}
+
+struct Watches<'a> {
+    allowed: &'a [Allowed],
+    all: HashMap<PathBuf, Seen>,
+}
+
+impl<'a> Watches<'a> {
+    fn new(allowed: &'a [Allowed]) -> Self {
+        Self { allowed, all: HashMap::new() }
+    }
+
+    fn add(&mut self, path: &str) -> bool {
+        let Some(p) = expand(path).as_deref().and_then(real).filter(|p| permitted(self.allowed, p)) else { return false };
+        if self.all.len() < MAX_WATCHES && !self.all.contains_key(&p) {
+            let seen = if p.is_dir() { Seen::Folder(self.files_in(&p)) } else { Seen::File(stamp(&p), text(&p)) };
+            self.all.insert(p, seen);
+        }
+        true
+    }
+
+    fn remove(&mut self, path: &str) {
+        if let Some(p) = expand(path).as_deref().and_then(real) {
+            self.all.remove(&p);
+        }
+    }
+
+    fn clear(&mut self) {
+        self.all.clear();
+    }
+
+    /// Files directly in the folder. A link in it may lead elsewhere, so each one is checked again.
+    fn files_in(&self, p: &Path) -> HashSet<PathBuf> {
+        let entries = std::fs::read_dir(p).into_iter().flatten().flatten().take(2000);
+        entries.map(|e| e.path()).filter(|f| f.is_file() && real(f).is_some_and(|r| permitted(self.allowed, &r))).collect()
+    }
+
+    fn poll(&mut self) -> Vec<Value> {
+        let mut out = Vec::new();
+        for p in self.all.keys().cloned().collect::<Vec<_>>() {
+            let now = match self.all.get(&p) {
+                Some(Seen::Folder(old)) => {
+                    let new = self.files_in(&p);
+                    out.extend(new.difference(old).map(|f| json!({ "added": [show(f), text(f)] })));
+                    out.extend(old.difference(&new).map(|f| json!({ "removed": show(f) })));
+                    Seen::Folder(new)
+                }
+                Some(Seen::File(at, old)) => {
+                    let s = stamp(&p);
+                    // checked again: the file may have been replaced by a link meanwhile
+                    if s == *at || real(&p).is_none_or(|r| !permitted(self.allowed, &r)) {
+                        continue;
+                    }
+                    let new = text(&p);
+                    if new != *old {
+                        let (a, b): (HashSet<_>, HashSet<_>) = (new.lines().collect(), old.lines().collect());
+                        let plus: Vec<_> = new.lines().filter(|l| !b.contains(l)).collect();
+                        let minus: Vec<_> = old.lines().filter(|l| !a.contains(l)).collect();
+                        out.push(json!({ "file": [show(&p), new, plus, minus] }));
+                    }
+                    Seen::File(s, new)
+                }
+                None => continue,
+            };
+            self.all.insert(p, now);
+        }
+        out
+    }
+}
+
+fn stamp(p: &Path) -> Option<Stamp> {
+    let m = std::fs::metadata(p).ok()?;
+    Some((m.modified().ok()?, m.len()))
+}
+
+fn text(p: &Path) -> String {
+    match std::fs::metadata(p) {
+        Ok(m) if m.is_file() && m.len() <= MAX_TEXT => {
+            std::fs::read(p).map(|b| String::from_utf8_lossy(&b).trim_start_matches('\u{feff}').to_string()).unwrap_or_default()
+        }
+        _ => String::new(),
+    }
+}
+
+/// As iCUE writes paths: C:/Users/…
+fn show(p: &Path) -> String {
+    let s = p.to_string_lossy();
+    s.strip_prefix(r"\\?\").unwrap_or(&s).replace('\\', "/")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn base64_matches_the_standard() {
+        for (a, b) in [("", ""), ("f", "Zg=="), ("fo", "Zm8="), ("foo", "Zm9v"), ("foobar", "Zm9vYmFy")] {
+            assert_eq!(base64(a.as_bytes()), b);
+        }
+    }
+
+    #[test]
+    fn a_widget_reads_only_what_it_may() {
+        let root = std::env::temp_dir().join(format!("tableston-test-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("mine")).unwrap();
+        std::fs::write(root.join("secret.txt"), "no").unwrap();
+        std::fs::write(root.join("mine").join("a.txt"), "one\ntwo").unwrap();
+        let name = root.file_name().unwrap().to_string_lossy().into_owned();
+        let allowed = [Allowed { kind: "folder".into(), path: format!("<Temp>/{name}/mine") }];
+        let mut w = Watches::new(&allowed);
+        assert!(!w.add(&format!("{{Temp}}/{name}/secret.txt")));
+        assert!(!w.add(&format!("{{Temp}}/{name}/mine/../secret.txt")));
+        assert!(!w.add("C:/Windows/win.ini"));
+        assert!(!w.add("mine/a.txt"));
+        assert!(w.add(&format!("{{Temp}}/{name}/MINE/a.txt")));
+        assert!(w.add(&format!("{{Temp}}/{name}/mine")));
+        assert!(w.poll().is_empty());
+
+        std::fs::write(root.join("mine").join("a.txt"), "one\nthree!").unwrap();
+        std::fs::write(root.join("mine").join("b.txt"), "new").unwrap();
+        let seen = w.poll();
+        assert_eq!(seen.len(), 2);
+        let change = seen.iter().find_map(|v| v.get("file")).unwrap();
+        assert_eq!((&change[1], &change[2], &change[3]), (&json!("one\nthree!"), &json!(["three!"]), &json!(["two"])));
+        assert_eq!(seen.iter().find_map(|v| v.get("added")).unwrap()[1], "new");
+        std::fs::remove_file(root.join("mine").join("b.txt")).unwrap();
+        assert!(w.poll()[0]["removed"].as_str().unwrap().ends_with("/mine/b.txt"));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}
