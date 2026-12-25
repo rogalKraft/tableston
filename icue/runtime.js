@@ -269,7 +269,7 @@
         v = first && typeof first === 'object' ? first.key : first;
       } else if (p.type === 'slider') v = Number(evaluate(p.min) ?? 0);
       else if (p.type === 'switch') v = false;
-      else if (p.type === 'textfield') v = '';
+      else if (p.type === 'textfield' || p.type === 'stream-deck-virtual-device') v = '';
       else if (p.type === 'sensors-combobox') v = pick('temperature', '');
     }
     // the default of this control is one sensor, its value a list with colours
@@ -284,6 +284,8 @@
   const handlers = (name) => guard(() => new Function(`return typeof ${name} === 'object' && ${name} || {}`)()) || {};
   const start = () => later(() => {
     window.iCUE_initialized = true;
+    // documented: links are usable from onICUEInitialized on
+    if (ready.includes('Linkprovider')) window.pluginLinkprovider_initialized = true;
     const e = handlers('icueEvents');
     if (e.onICUEInitialized) guard(e.onICUEInitialized);
     if (e.onDataUpdated) guard(e.onDataUpdated);
