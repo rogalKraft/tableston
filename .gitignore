@@ -45,3 +45,7 @@ diagnose.txt
 Thumbs.db
 desktop.ini
 .DS_Store
+
+# Local neighbours of the repo: third-party widgets with their own licences; first drafts of panel/
+/icue-lab/
+/phonebox/
