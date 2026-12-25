@@ -148,6 +148,16 @@ fn prepare_panel(file: &Path) -> Result<()> {
     let dir = file.parent().context("no folder")?;
     let fresh = !file.exists();
     let text = std::fs::read_to_string(if fresh { bundled.join("config.json") } else { file.to_path_buf() })?;
+    // pictures of our keys, also for a panel that lost or never had them
+    if let Ok(icons) = std::fs::read_dir(bundled.join("icons")) {
+        std::fs::create_dir_all(dir.join("icons"))?;
+        for i in icons.flatten() {
+            let to = dir.join("icons").join(i.file_name());
+            if !to.exists() {
+                std::fs::copy(i.path(), to)?;
+            }
+        }
+    }
     let mut cfg: Value = serde_json::from_str(text.trim_start_matches('\u{feff}'))?;
     let before = cfg.clone();
     adapt(&mut cfg, &run);

@@ -29,7 +29,7 @@ import kotlin.concurrent.thread
  *
  * ПК всегда звонит сам: TLS на порт [PORT], сертификат планшета ПК запомнил по кабелю.
  * Каждое соединение начинается с ключа (32 байта), типа и номера; ответ – байт 1.
- *   C – управление: строки ping, start <token>; отсюда уходят app <версия> <устройство>, pong, ok, pair, panel <номер>, host <номер>, run <команда>
+ *   C – управление: строки ping, start <token>, mode <режим>; отсюда уходят app <версия> <устройство>, mode <режим>, pong, ok, pair, panel <номер>, host <номер>, run <команда>
  *   V, A – картинка и звук: передаются локальному StreamServer
  *   P – ответ на panel <номер>: труба от WebView к PhoneBox на ПК
  *   R – ответ на voice <номер>: длина (4 байта) и запись WAV; потом строка said или unsaid
@@ -72,6 +72,15 @@ object Bridge {
     /** Строка для журнала моста на ПК. */
     fun report(text: String) {
         thread(name = "bridge-log") { control?.send("log " + text.replace('\n', ' ').take(300)) }
+    }
+
+    /** Режим планшета (Shell.Mode): ПК показывает его в своём окне и может сменить */
+    @Volatile var onMode: ((String) -> Unit)? = null
+    @Volatile private var mode = ""
+
+    fun reportMode(name: String) {
+        mode = name
+        thread(name = "bridge-mode") { control?.send("mode $name") }
     }
 
     /** Одноразовый код PhoneBox для панели, ответ на [askPanelCode] */
@@ -246,6 +255,7 @@ object Bridge {
         control = c
         runCatching { old?.socket?.close() }
         c.send(whoAmI())
+        if (mode.isNotEmpty()) c.send("mode $mode")
         s.soTimeout = 8000 // ПК шлёт ping каждые 2 с
         try {
             val lines = inp.bufferedReader()
@@ -254,12 +264,14 @@ object Bridge {
                 when {
                     line == "ping" -> c.send("pong")
                     line.startsWith("code ") -> onPanelCode?.invoke(line.drop(5))
+                    line.startsWith("mode ") -> onMode?.invoke(line.drop(5))
                     // said <номер> <текст> | unsaid <номер>
                     line.startsWith("said ") || line.startsWith("unsaid ") -> {
                         val p = line.split(' ', limit = 3)
                         val text = if (p[0] == "said") "+" + p.getOrElse(2) { "" } else "-"
                         answers[p[1].toIntOrNull() ?: -1]?.offer(text, 1, java.util.concurrent.TimeUnit.SECONDS)
-                    }                    line.startsWith("start ") -> {
+                    }
+                    line.startsWith("start ") -> {
                         Auth.set(line.removePrefix("start "))
                         app.startActivity(Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                         c.send("ok")

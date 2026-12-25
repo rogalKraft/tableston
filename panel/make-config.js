@@ -19,3 +19,4 @@ for (const args of [['apply.js', file, 'hearth'], ['add-monitor-page.js', file]]
   execFileSync(process.execPath, [path.join(__dirname, args[0]), ...args.slice(1)], { env, stdio: 'inherit' });
 fs.rmSync(file + '.original', { force: true });
 fs.copyFileSync(path.join(__dirname, 'hearth.jpg'), path.join(out, 'wallpaper.jpg'));
+fs.cpSync(path.join(__dirname, 'icons'), path.join(out, 'icons'), { recursive: true });

@@ -104,7 +104,8 @@ Source: "deps\platform-tools\AdbWin*.dll"; DestDir: "{app}\platform-tools"; Flag
 Source: "deps\platform-tools\NOTICE.txt"; DestDir: "{app}\platform-tools"; Flags: ignoreversion
 Source: "deps\phonebox\PhoneBoxAgent.exe"; DestDir: "{app}\panel"; DestName: "tableston-panel.exe"; Flags: ignoreversion
 Source: "deps\phonebox\*"; DestDir: "{app}\panel"; Excludes: "*.pdb,PhoneBoxAgent.exe"; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "deps\panel\*"; DestDir: "{app}\panel\defaults"; Flags: ignoreversion
+Source: "deps\panel\*"; DestDir: "{app}\panel\defaults"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\window\target\release\tableston-window.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "deps\vdd\*"; DestDir: "{app}\drivers\vdd"; Flags: ignoreversion
 ; the monitor driver reads its settings from this fixed place
 Source: "deps\vdd\vdd_settings.xml"; DestDir: "C:\VirtualDisplayDriver"; Flags: onlyifdoesntexist
@@ -143,7 +144,7 @@ Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=
 Filename: "{app}\Tableston.exe"; Parameters: "--uninstall-service"; Flags: runhidden waituntilterminated; RunOnceId: "RemoveService"
 Filename: "{app}\Tableston.exe"; Parameters: "--remove-autostart-tasks"; Flags: runhidden waituntilterminated; RunOnceId: "RemoveAutostart"
 ; the bridge and the panel end with it
-Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM Tableston.exe"; Flags: runhidden; RunOnceId: "KillHost"
+Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM Tableston.exe /IM tableston-window.exe"; Flags: runhidden; RunOnceId: "KillHost"
 Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM tableston-bridge.exe"; Flags: runhidden; RunOnceId: "KillBridge"
 ; the camera service lets go of tableston_cam.dll (it starts again when needed)
 Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -Command ""Stop-Service -Name FrameServer -Force -ErrorAction SilentlyContinue"""; Flags: runhidden waituntilterminated; RunOnceId: "UnloadCamera"
@@ -301,7 +302,7 @@ end;
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   // what ran from the user's folder before this setup existed, and our own running parts
-  RunQuiet(ExpandConstant('{sys}\taskkill.exe'), '/F /IM Tableston.exe');
+  RunQuiet(ExpandConstant('{sys}\taskkill.exe'), '/F /IM Tableston.exe /IM tableston-window.exe');
   RunQuiet(PowerShell, '-NoProfile -Command "Get-Process PhoneBoxAgent,tableston-panel -ErrorAction SilentlyContinue | Where-Object Path -like ''*\Tableston\*'' | Stop-Process -Force"');
   if not ReplaceUsbcd then
   begin

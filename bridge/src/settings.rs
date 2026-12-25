@@ -48,6 +48,14 @@ async fn serve(mut s: TcpStream) -> Result<()> {
     let Some(r) = translate(&head) else {
         return answer(&mut s, "403 Forbidden", "text/plain", b"").await;
     };
+    if r.path == "/tableston" {
+        s.write_all(b"HTTP/1.1 302 Found\r\nLocation: /tableston/\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await?;
+        return Ok(());
+    }
+    if r.path.starts_with("/tableston/") {
+        let a = crate::ui::serve(&mut s, &head, &got[end + 4..]).await?;
+        return answer(&mut s, a.status, a.kind, &a.body).await;
+    }
     if r.path == "/favicon.ico" {
         return answer(&mut s, "200 OK", "image/x-icon", ICON).await;
     }
@@ -75,7 +83,7 @@ async fn serve(mut s: TcpStream) -> Result<()> {
 
 async fn answer(s: &mut TcpStream, status: &str, kind: &str, body: &[u8]) -> Result<()> {
     let head = format!(
-        "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nX-Frame-Options: DENY\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nX-Frame-Options: SAMEORIGIN\r\nConnection: close\r\n\r\n",
         body.len()
     );
     s.write_all(head.as_bytes()).await?;

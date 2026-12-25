@@ -48,8 +48,34 @@ struct Shared {
     relearn: AtomicBool,
     /// the tablet is on the cable, but its app does not answer: Tableston has to look at it
     trouble: AtomicBool,
+    /// what the tablet shows: PANEL, MONITOR or BOTH; empty while unknown
+    mode: Mutex<String>,
     /// the app told its version (after a connection)
     version: Notify,
+}
+
+static SHARED: std::sync::OnceLock<Arc<Shared>> = std::sync::OnceLock::new();
+
+/// The tablet for the window (ui.rs).
+pub fn tablet() -> serde_json::Value {
+    let Some(sh) = SHARED.get() else { return serde_json::Value::Null };
+    let via = lock(&sh.link).as_ref().map(|l| if l.via == Via::Usb { "usb" } else { "wifi" });
+    let c = lock(&sh.cfg).clone();
+    // a cable with a tablet that does not allow debugging yet shows up as "unauthorized"
+    let cable: Vec<String> = lock(&sh.devices).iter().filter(|(s, _)| !s.contains("_adb-tls-") && !s.contains(':')).map(|(_, st)| st.clone()).collect();
+    serde_json::json!({
+        "paired": !c.pin.is_empty(), "via": via, "cable": cable, "name": c.name, "model": c.model, "app": c.version_code,
+        "mode": Some(lock(&sh.mode).clone()).filter(|m| !m.is_empty() && via.is_some()),
+    })
+}
+
+pub fn set_mode(mode: &str) -> Result<()> {
+    let sh = SHARED.get().context("the bridge is starting")?;
+    match lock(&sh.link).as_ref() {
+        Some(l) => l.tx.send(format!("mode {mode}"))?,
+        None => bail!("tablet not connected"),
+    }
+    Ok(())
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -85,8 +111,10 @@ async fn serve() -> Result<()> {
         started: Notify::new(),
         relearn: AtomicBool::new(false),
         trouble: AtomicBool::new(false),
+        mode: Mutex::default(),
         version: Notify::new(),
     });
+    let _ = SHARED.set(sh.clone());
     log("started");
     tokio::spawn(watch_adb(sh.clone()));
     tokio::spawn(keep_link(sh.clone()));
@@ -557,6 +585,8 @@ async fn control(sh: &Arc<Shared>, via: Via, addr: SocketAddr) -> Result<()> {
                             let _ = tx.send(answer);
                         }
                     });
+                } else if let Some(m) = line.strip_prefix("mode ").filter(|m| matches!(*m, "PANEL" | "MONITOR" | "BOTH")) {
+                    *lock(&sh.mode) = m.into();
                 } else if line == "pair" {
                     // the panel on the tablet is new to PhoneBox and shows its question for a code
                     if let Some(tx) = lock(&sh.link).as_ref().map(|l| l.tx.clone()) {

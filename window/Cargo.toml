@@ -1,0 +1,17 @@
+[package]
+name = "tableston-window"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+description = "The Tableston window: shows the pages of the bridge with the web engine of Windows"
+
+[dependencies]
+tao = { version = "0.38", default-features = false, features = ["rwh_06"] }
+wry = "0.58"
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Security", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true

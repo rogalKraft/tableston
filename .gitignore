@@ -18,6 +18,8 @@ local.properties
 
 # Built
 target/
+ui/node_modules/
+ui/dist/
 android/.gradle/
 android/.kotlin/
 android/build/

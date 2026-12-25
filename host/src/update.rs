@@ -523,18 +523,6 @@ pub fn available() -> Option<Release> {
     AVAILABLE.lock().ok().and_then(|g| g.clone())
 }
 
-/// Menü „Automatisch nach Updates suchen“ eingeschaltet → gleich nachsehen.
-pub fn check_now() {
-    CHECK_NOW.store(true, Ordering::SeqCst);
-}
-
-/// Automatische Suche ausgeschaltet → Hinweis im Menü entfernen.
-pub fn clear() {
-    if let Ok(mut g) = AVAILABLE.lock() {
-        *g = None;
-    }
-}
-
 /// Startet die Update-Prüfung im Hintergrund (`test`: --update-test).
 pub fn start(test: bool) {
     TEST.store(test, Ordering::Relaxed);

@@ -94,6 +94,8 @@ class Shell(private val activity: Activity, private val root: FrameLayout, priva
         }
         layout()
         loadPanel()
+        Bridge.reportMode(mode.name)
+        Bridge.onMode = { name -> Mode.entries.firstOrNull { it.name == name }?.let { root.post { setMode(it) } } }
     }
 
     // --- Режимы -------------------------------------------------------------------
@@ -103,6 +105,7 @@ class Shell(private val activity: Activity, private val root: FrameLayout, priva
         prefs.edit().putString("mode", m.name).apply()
         closeOverlays()
         layout()
+        Bridge.reportMode(m.name)
     }
 
     private fun layout() {
@@ -355,6 +358,7 @@ class Shell(private val activity: Activity, private val root: FrameLayout, priva
         root.removeCallbacks(retry)
         root.removeCallbacks(pair)
         Bridge.onPanelCode = null
+        Bridge.onMode = null
         panel.destroy()
     }
 

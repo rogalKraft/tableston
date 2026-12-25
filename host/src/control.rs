@@ -87,6 +87,7 @@ fn current() -> Value {
         "status": state::status(),
         "connected": crate::session::active_serial().is_some(),
         "paused": state::paused(),
+        "screen": crate::display::find_virtual_display(&c.display_match).map(|d| if crate::display::mirrored(&d) { "clone" } else { "extend" }),
         "sound": crate::audio::output_is_tablet(&c).map(|t| if t { "tablet" } else { "pc" }),
         "pending": pending.iter().map(|(serial, name)| json!({ "serial": serial, "name": name })).collect::<Vec<_>>(),
         "devices": c.devices.iter().map(|(serial, KnownDevice { name, use_as_display, .. })| json!({ "serial": serial, "name": name, "use": use_as_display })).collect::<Vec<_>>(),

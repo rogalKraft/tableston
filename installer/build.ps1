@@ -75,7 +75,10 @@ $cargo = (Get-Command cargo -ErrorAction SilentlyContinue).Source
 if (-not $cargo) { $cargo = "$env:USERPROFILE\.cargo\bin\cargo.exe" }
 # the C runtime is built in (a fresh Windows has no VCRUNTIME140.dll); no user name in the exe
 $env:CARGO_ENCODED_RUSTFLAGS = @('-Ctarget-feature=+crt-static', "--remap-path-prefix=$env:USERPROFILE=~") -join [char]0x1F
-foreach ($d in 'host', 'bridge') {
+Write-Step 'Pages of the window'
+Push-Location "$repo\ui"
+try { Invoke-Tool { npm ci --no-audit --no-fund } 'npm ci'; Invoke-Tool { npm run build } 'npm run build' } finally { Pop-Location }
+foreach ($d in 'host', 'bridge', 'window') {
     Push-Location (Join-Path $repo $d)
     try { Invoke-Tool { & $cargo build --release --locked } "cargo build ($d)" } finally { Pop-Location }
 }

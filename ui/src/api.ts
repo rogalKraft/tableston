@@ -1,0 +1,108 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+
+export type Mode = 'PANEL' | 'MONITOR' | 'BOTH';
+
+export interface Settings {
+  quality: 'low' | 'auto' | 'high' | 'max';
+  lossless_stills: boolean;
+  brightness: number;
+  input: boolean;
+  pen_pressure: 'soft' | 'linear' | 'hard';
+  pen_button: 'right_click' | 'eraser';
+  stats: boolean;
+  follow_pc_power: boolean;
+  dnd: boolean;
+  audio: boolean;
+  volume_keys: boolean;
+  webcam: boolean;
+  camera: string | null;
+  autostart: boolean;
+  dictation: boolean;
+}
+
+export interface Host {
+  version: string;
+  status: string;
+  connected: boolean;
+  paused: boolean;
+  screen: 'extend' | 'clone' | null;
+  sound: 'tablet' | 'pc' | null;
+  pending: { serial: string; name: string }[];
+  devices: { serial: string; name: string; use: boolean }[];
+  cameras: { id: string; label: string }[];
+  settings: Settings;
+}
+
+export interface Tablet {
+  paired: boolean;
+  via: 'usb' | 'wifi' | null;
+  cable: string[];
+  name: string;
+  model: string;
+  app: number;
+  mode: Mode | null;
+}
+
+export interface State {
+  host: Host | null;
+  tablet: Tablet | null;
+  dictation: { installed: boolean };
+}
+
+export type Act = (what: string, value?: unknown, key?: string) => Promise<void>;
+
+const HEADERS = { 'X-Tableston': '1' };
+
+/** Asks again every 1.5 seconds while the window is visible. */
+export function useTableston() {
+  const [state, setState] = useState<State | null>(null);
+  const [lost, setLost] = useState(false);
+  const [error, setError] = useState('');
+  // answers that were on their way before a click must not undo what the click shows
+  const round = useRef(0);
+
+  const load = useCallback(async () => {
+    const mine = ++round.current;
+    try {
+      const r = await fetch('api/state', { headers: HEADERS, cache: 'no-store' });
+      const s = (await r.json()) as State;
+      if (mine !== round.current) return;
+      setState(s);
+      setLost(!s.host);
+    } catch {
+      if (mine === round.current) setLost(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    const tick = () => { if (!document.hidden) void load(); };
+    tick();
+    const timer = setInterval(tick, 1500);
+    document.addEventListener('visibilitychange', tick);
+    return () => { clearInterval(timer); document.removeEventListener('visibilitychange', tick); };
+  }, [load]);
+
+  const act: Act = useCallback(async (what, value, key) => {
+    round.current++;
+    // show the new value at once, the next answer confirms it
+    setState((s) => {
+      if (!s?.host) return s;
+      if (what === 'set' && key) return { ...s, host: { ...s.host, settings: { ...s.host.settings, [key]: value } } };
+      if (what === 'screen' || what === 'sound') return { ...s, host: { ...s.host, [what]: value } };
+      if (what === 'pause') return { ...s, host: { ...s.host, paused: value as boolean } };
+      if (what === 'device') return { ...s, host: { ...s.host, pending: s.host.pending.filter((p) => p.serial !== key), devices: s.host.devices.map((d) => (d.serial === key ? { ...d, use: value as boolean } : d)) } };
+      if (what === 'mode' && s.tablet) return { ...s, tablet: { ...s.tablet, mode: value as Mode } };
+      return s;
+    });
+    try {
+      const r = await fetch('api/do', { method: 'POST', headers: { ...HEADERS, 'Content-Type': 'application/json' }, body: JSON.stringify({ do: what, value, key }) });
+      setError(r.ok ? '' : ((await r.json()) as { error: string }).error);
+    } catch {
+      setLost(true);
+    }
+    // changes of screen and sound take Windows a moment
+    setTimeout(load, 900);
+  }, [load]);
+
+  return { state, lost, error, clearError: () => setError(''), act };
+}

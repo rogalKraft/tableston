@@ -41,11 +41,6 @@ pub fn command_line() -> String {
 
 // --- öffentliche Schnittstelle ---
 
-/// Ist der Autostart eingerichtet (Aufgabe oder Run-Eintrag) und nicht abgeschaltet?
-pub fn enabled() -> bool {
-    task_enabled() || run_enabled()
-}
-
 pub fn enable() -> Result<()> {
     match create_task() {
         Ok(()) => {

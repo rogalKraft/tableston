@@ -20,11 +20,11 @@ pub fn run(args: &[String]) -> i32 {
     match a.as_slice() {
         ["start-server"] => {
             let code = real(&cfg, &a);
-            ensure_bridge();
+            wait_for_bridge();
             code
         }
         ["devices"] => {
-            ensure_bridge();
+            wait_for_bridge();
             print!("List of devices attached\n{}\n", list(&cfg));
             0
         }
@@ -71,7 +71,7 @@ fn list(cfg: &Config) -> String {
 fn track(cfg: &Config) -> i32 {
     let mut last: Option<String> = None;
     loop {
-        ensure_bridge();
+        wait_for_bridge();
         let now = list(cfg);
         if last.as_ref() != Some(&now) {
             let mut out = std::io::stdout().lock();
@@ -174,39 +174,15 @@ fn ask(cmd: &str) -> Option<String> {
     Some(String::from_utf8_lossy(&out).into_owned())
 }
 
-fn ensure_bridge() {
+/// Tableston.exe starts the bridge and starts it again after a crash; both take a moment.
+fn wait_for_bridge() {
     if ask("hello").is_some() {
         return;
     }
-    let Ok(exe) = std::env::current_exe() else { return };
-    keep_std_handles_private();
-    const DETACHED: u32 = 0x0000_0008;
-    let _ = Command::new(exe)
-        .arg("bridge")
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .creation_flags(DETACHED)
-        .spawn();
     for _ in 0..30 {
         std::thread::sleep(Duration::from_millis(100));
         if ask("hello").is_some() {
             return;
-        }
-    }
-}
-
-/// Tableston reads our output until every holder of the pipe is gone. The bridge outlives us, so it
-/// must not inherit our standard handles.
-fn keep_std_handles_private() {
-    extern "system" {
-        fn GetStdHandle(n: u32) -> isize;
-        fn SetHandleInformation(h: isize, mask: u32, flags: u32) -> i32;
-    }
-    for n in [-10i32, -11, -12] {
-        // SAFETY: plain Win32 calls; an invalid handle only makes them fail
-        unsafe {
-            SetHandleInformation(GetStdHandle(n as u32), 1, 0);
         }
     }
 }
