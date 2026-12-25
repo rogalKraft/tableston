@@ -141,6 +141,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         val aud = AudioPlayer(this)
         decoder = dec
         audio = aud
+        Bridge.onNewAudio = { aud.release() }
         val appVersion = try {
             packageManager.getPackageInfo(packageName, 0).longVersionCode
         } catch (e: Exception) {
