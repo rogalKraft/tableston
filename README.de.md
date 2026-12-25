@@ -4,7 +4,7 @@
 
 # USBCD – Android-Tablet als zweiter Monitor mit Lautsprechern und Webcam (USB-C, Windows 11)
 
-*English version: [README.md](README.md)*
+*English version: [README.usbcd.md](README.usbcd.md)*
 
 <p align="center">
   <a href="https://buymeacoffee.com/unusual_paper97"><img src="https://img.shields.io/badge/Buy%20me%20a%20coffee-FFDD00?style=for-the-badge&logo=buymeacoffee&logoColor=black" height="44" alt="Kaffee spendieren"></a>
