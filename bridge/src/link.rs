@@ -94,7 +94,8 @@ async fn serve() -> Result<()> {
             let mut r = BufReader::new(client);
             let mut line = String::new();
             if timeout(Duration::from_secs(5), r.read_line(&mut line)).await.is_ok() {
-                let answer = command(&sh, line.trim()).await;
+                // the zero byte ends the answer: the client need not wait for the pipe to close
+                let answer = command(&sh, line.trim()).await + "\0";
                 let _ = r.write_all(answer.as_bytes()).await;
                 let _ = r.flush().await;
                 // waits until the client has read everything

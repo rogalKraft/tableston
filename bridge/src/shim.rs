@@ -151,7 +151,14 @@ fn ask(cmd: &str) -> Option<String> {
     };
     pipe.write_all(format!("{cmd}\n").as_bytes()).ok()?;
     let mut out = Vec::new();
-    let _ = pipe.read_to_end(&mut out); // ends with "pipe closed", which std may report as an error
+    let mut buf = [0u8; 1024];
+    while out.last() != Some(&0) {
+        match pipe.read(&mut buf) {
+            Ok(n) if n > 0 => out.extend_from_slice(&buf[..n]),
+            _ => return None,
+        }
+    }
+    out.pop();
     Some(String::from_utf8_lossy(&out).into_owned())
 }
 
