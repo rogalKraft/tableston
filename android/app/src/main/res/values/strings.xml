@@ -6,6 +6,13 @@
     <string name="mode_monitor">Монитор</string>
     <string name="mode_both">Вместе</string>
     <string name="dictate">Диктовка</string>
+    <string name="voice_listening">Говорите… %1$s</string>
+    <string name="voice_done">Готово</string>
+    <string name="voice_cancel">Отмена</string>
+    <string name="voice_thinking">Распознаю…</string>
+    <string name="voice_empty">Ничего не расслышал</string>
+    <string name="voice_failed">Не удалось распознать на ПК</string>
+    <string name="voice_no_mic">Нет доступа к микрофону</string>
     <string name="apps">Приложения</string>
     <string name="pin">Закрепить экран</string>
     <string name="unpin">Открепить экран</string>

@@ -32,6 +32,7 @@ import kotlin.concurrent.thread
  *   C – управление: строки ping, start <token>; отсюда уходят pong, ok, panel <номер>, run <команда>
  *   V, A – картинка и звук: передаются локальному StreamServer
  *   P – ответ на panel <номер>: труба от WebView к PhoneBox на ПК
+ *   R – ответ на voice <номер>: длина (4 байта) и запись WAV; потом строка said или unsaid
  * Ключ приходит только через ".Connect", который может открыть лишь adb-shell.
  */
 object Bridge {
@@ -54,12 +55,31 @@ object Bridge {
     @Volatile private var control: Control? = null
     private val waiting = ConcurrentHashMap<Int, Socket>()
     private val nextId = AtomicInteger(1)
+    /** Записи, которые ПК ещё не забрал, и ответы на них */
+    private val recordings = ConcurrentHashMap<Int, ByteArray>()
+    private val answers = ConcurrentHashMap<Int, java.util.concurrent.SynchronousQueue<String>>()
 
     private val prefs get() = app.getSharedPreferences("bridge", Context.MODE_PRIVATE)
 
     /** Команда на ПК по имени; что она делает, записано там (actions.json). */
     fun run(action: String) {
         thread(name = "bridge-run") { control?.send("run $action") }
+    }
+
+    /** Распознаёт запись на ПК и печатает там текст. null = не вышло. Не вызывать в UI-потоке. */
+    fun transcribe(wav: ByteArray): String? {
+        val id = nextId.getAndIncrement()
+        val answer = java.util.concurrent.SynchronousQueue<String>()
+        recordings[id] = wav
+        answers[id] = answer
+        try {
+            if (control?.send("voice $id") != true) return null
+            val a = answer.poll(70, java.util.concurrent.TimeUnit.SECONDS) ?: return null
+            return if (a.startsWith("+")) a.drop(1) else null
+        } finally {
+            recordings.remove(id)
+            answers.remove(id)
+        }
     }
 
     fun takeKey(intent: Intent?) {
@@ -155,6 +175,14 @@ object Bridge {
                 s.soTimeout = 0
                 pipe(s, inp, out, local)
             }
+            'R' -> recordings.remove(id)?.let { wav ->
+                accept(out)
+                out.write(java.nio.ByteBuffer.allocate(4).putInt(wav.size).array())
+                out.write(wav)
+                out.flush()
+                s.soTimeout = 5000
+                inp.read() // ПК закроет соединение, когда всё прочитает
+            }
             'P' -> waiting.remove(id)?.use { web ->
                 accept(out)
                 s.soTimeout = 0
@@ -180,7 +208,12 @@ object Bridge {
                 val line = lines.readLine() ?: break
                 when {
                     line == "ping" -> c.send("pong")
-                    line.startsWith("start ") -> {
+                    // said <номер> <текст> | unsaid <номер>
+                    line.startsWith("said ") || line.startsWith("unsaid ") -> {
+                        val p = line.split(' ', limit = 3)
+                        val text = if (p[0] == "said") "+" + p.getOrElse(2) { "" } else "-"
+                        answers[p[1].toIntOrNull() ?: -1]?.offer(text, 1, java.util.concurrent.TimeUnit.SECONDS)
+                    }                    line.startsWith("start ") -> {
                         Auth.set(line.removePrefix("start "))
                         app.startActivity(Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                         c.send("ok")

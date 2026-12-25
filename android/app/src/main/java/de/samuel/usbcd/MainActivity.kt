@@ -417,6 +417,9 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == Voice.REQUEST) {
+            shell.voice.onPermission(grantResults.firstOrNull() == android.content.pm.PackageManager.PERMISSION_GRANTED)
+        }
         if (requestCode == REQ_CAMERA) {
             camera?.onPermissionResult(grantResults.firstOrNull() == android.content.pm.PackageManager.PERMISSION_GRANTED)
         }
@@ -431,6 +434,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     override fun onStop() {
         // im Hintergrund sperrt Android die Kamera – sauber beenden
         camera?.setForeground(false)
+        shell.voice.stop()
         if (wifiLock.isHeld) wifiLock.release()
         super.onStop()
     }

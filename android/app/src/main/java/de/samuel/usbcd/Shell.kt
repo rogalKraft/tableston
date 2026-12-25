@@ -52,6 +52,7 @@ class Shell(private val activity: Activity, private val root: FrameLayout, priva
     private val scrim = FrameLayout(activity).apply { setBackgroundColor(Color.argb(120, 0, 0, 0)); visibility = View.GONE }
     private val drawer = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
     private var apps = emptyList<App>()
+    val voice = Voice(activity)
     private var panelFailed = false
 
     // до init: setupDrawer() уже использует адаптер
@@ -87,6 +88,7 @@ class Shell(private val activity: Activity, private val root: FrameLayout, priva
 
         setupDrawer()
         root.addView(drawer, FrameLayout.LayoutParams(-1, -1))
+        root.addView(voice.view, FrameLayout.LayoutParams(-2, dp(56), Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = dp(36) })
         root.addOnLayoutChangeListener { _, l, t, r, b, ol, ot, or, ob ->
             if (r - l != or - ol || b - t != ob - ot) root.post { layout() }
         }
@@ -124,6 +126,7 @@ class Shell(private val activity: Activity, private val root: FrameLayout, priva
     /** Точка (в координатах окна) принадлежит картинке ПК, а не оболочке. */
     fun stageTakes(x: Float, y: Float): Boolean {
         if (mode == Mode.PANEL || scrim.visibility == View.VISIBLE || drawer.visibility == View.VISIBLE) return false
+        if (voice.view.visibility == View.VISIBLE && hit(voice.view, x, y)) return false
         return hit(stage, x, y)
     }
 
@@ -180,7 +183,7 @@ class Shell(private val activity: Activity, private val root: FrameLayout, priva
         menu.addView(View(activity).apply { setBackgroundColor(LINE) }, LinearLayout.LayoutParams(-1, dp(1)).apply {
             topMargin = dp(8); bottomMargin = dp(8)
         })
-        item(R.string.dictate, false) { closeOverlays(); Bridge.run("dictate") }
+        item(R.string.dictate, false) { closeOverlays(); voice.start() }
         item(R.string.apps, false) { openDrawer() }
         item(if (pinned()) R.string.unpin else R.string.pin, pinned()) {
             closeOverlays()

@@ -346,6 +346,20 @@ async fn control(sh: &Arc<Shared>, via: Via, addr: SocketAddr) -> Result<()> {
                 }
                 if line == "ok" {
                     sh.started.notify_waiters();
+                } else if let Some(id) = line.strip_prefix("voice ").and_then(|s| s.parse::<u32>().ok()) {
+                    let (sh, tx) = (sh.clone(), lock(&sh.link).as_ref().map(|l| l.tx.clone()));
+                    tokio::spawn(async move {
+                        let answer = match dictation(&sh, addr, id).await {
+                            Ok(text) => format!("said {id} {text}"),
+                            Err(e) => {
+                                log(&format!("dictation: {e:#}"));
+                                format!("unsaid {id}")
+                            }
+                        };
+                        if let Some(tx) = tx {
+                            let _ = tx.send(answer);
+                        }
+                    });
                 } else if let Some(name) = line.strip_prefix("run ") {
                     if let Err(e) = crate::actions::run(name) {
                         log(&e);
@@ -364,6 +378,28 @@ async fn control(sh: &Arc<Shared>, via: Via, addr: SocketAddr) -> Result<()> {
         }
         w.flush().await?;
     }
+}
+
+/// Fetches a recording from the tablet, lets Hex read it and types the result.
+async fn dictation(sh: &Shared, addr: SocketAddr, id: u32) -> Result<String> {
+    let mut s = dial(sh, addr, b'R', id).await?;
+    let wav = timeout(Duration::from_secs(20), async {
+        let n = s.read_u32().await? as usize;
+        if n > 20_000_000 {
+            bail!("recording too long");
+        }
+        let mut wav = vec![0; n];
+        s.read_exact(&mut wav).await?;
+        Ok(wav)
+    })
+    .await
+    .context("recording did not arrive")??;
+    let text = crate::voice::transcribe(&wav).await?;
+    if !text.is_empty() {
+        let typed = format!("{text} ");
+        tokio::task::spawn_blocking(move || crate::voice::type_text(&typed)).await??;
+    }
+    Ok(text)
 }
 
 fn remember_ip(sh: &Shared, ip: String) {

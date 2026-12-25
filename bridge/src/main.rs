@@ -8,6 +8,7 @@
 mod actions;
 mod link;
 mod shim;
+mod voice;
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
