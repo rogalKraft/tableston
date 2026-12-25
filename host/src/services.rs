@@ -162,6 +162,13 @@ fn prepare_panel(file: &Path) -> Result<()> {
     let mut cfg: Value = serde_json::from_str(text.trim_start_matches('\u{feff}'))?;
     let before = cfg.clone();
     adapt(&mut cfg, &run);
+    // a key that newer versions bring: once, so that the user may remove it
+    let given = dir.join("keyboard-key-added");
+    if !given.exists() {
+        std::fs::create_dir_all(dir)?;
+        add_keyboard_key(&mut cfg, &run);
+        std::fs::write(&given, "")?;
+    }
     if fresh || cfg != before {
         std::fs::create_dir_all(dir)?;
         if fresh {
@@ -174,6 +181,28 @@ fn prepare_panel(file: &Path) -> Result<()> {
         std::fs::rename(tmp, file)?;
     }
     Ok(())
+}
+
+/// Under "Диктовка" on the page "Монитор" (panel/add-monitor-page.js has it for new panels).
+fn add_keyboard_key(cfg: &mut Value, run: &str) {
+    const ID: &str = "mon-keyboard";
+    let Some(keys) = cfg["shortcuts"].as_array_mut() else { return };
+    let Some(mut key) = keys.iter().find(|k| k["id"] == "mon-dictate").cloned() else { return };
+    if keys.iter().any(|k| k["id"] == ID) {
+        return;
+    }
+    for (name, value) in [("id", ID), ("label", "Клавиатура"), ("icon", "⌨️"), ("color", "#c08a5a"), ("cmd", run), ("args", "keyboard")] {
+        key[name] = value.into();
+    }
+    keys.push(key);
+    for page in cfg["pages"].as_array_mut().into_iter().flatten().filter(|p| p["id"] == "monitor") {
+        for w in page["widgets"].as_array_mut().into_iter().flatten() {
+            if let Some(ids) = w["options"]["ids"].as_array_mut() {
+                let at = ids.iter().position(|i| i == "mon-dictate").map_or(ids.len(), |i| (i + 2).min(ids.len()));
+                ids.insert(at, ID.into());
+            }
+        }
+    }
 }
 
 fn adapt(cfg: &mut Value, run: &str) {
@@ -255,6 +284,20 @@ pub fn stop() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_keyboard_key_comes_under_dictation() {
+        let mut c = serde_json::json!({
+            "shortcuts": [{ "id": "mon-dictate", "label": "D", "iconStyle": "tile", "args": "dictate" }],
+            "pages": [{ "id": "monitor", "widgets": [{ "options": { "columns": 2, "ids": ["mon-dictate", "mon-cancel", "mon-extend"] } }] }]
+        });
+        super::add_keyboard_key(&mut c, "run.exe");
+        super::add_keyboard_key(&mut c, "run.exe");
+        assert_eq!(c["pages"][0]["widgets"][0]["options"]["ids"], serde_json::json!(["mon-dictate", "mon-cancel", "mon-keyboard", "mon-extend"]));
+        assert_eq!(c["shortcuts"][1]["args"], "keyboard");
+        assert_eq!(c["shortcuts"][1]["iconStyle"], "tile");
+        assert_eq!(c["shortcuts"].as_array().unwrap().len(), 2);
+    }
+
     #[test]
     fn keeps_the_users_keys() {
         let mut c = serde_json::json!({

@@ -29,6 +29,7 @@
 | 🖥️ **Монитор** | Отдельный экран Windows или копия основного: касания, перо с нажимом, звук |
 | 🏠 **Панель** | Часы, погода, музыка, датчики, кнопки и лимиты ИИ рядом с монитором или вместо него |
 | 🎙️ **Диктовка** | Говорите в микрофон ПК или планшета, текст появится там, где стоит курсор. Распознаёт ваш ПК |
+| ⌨️ **Клавиатура** | Экранная клавиатура на планшете печатает на ПК: русская и английская, с Ctrl, Alt, Win и стрелками |
 | 🧩 **Виджеты iCUE** | Перетащите файл `.icuewidget` в окно, и виджет станет страницей на планшете. Сам iCUE не нужен |
 | 📱 **Домашний экран** | Приложение может заменить лаунчер и запускать другие приложения |
 | 📶 **Кабель или Wi-Fi** | Переход происходит сам, монитор в Windows при этом не пропадает |
@@ -60,7 +61,7 @@
 
 Кабель можно вынимать, дальше всё работает по Wi-Fi. Окно открывается щелчком по значку Tableston возле часов.
 
-**На планшете** проведите пальцем от правого края: там режимы «Панель», «Монитор» и «Вместе», диктовка и приложения.
+**На планшете** проведите пальцем от правого края: там режимы «Панель», «Монитор» и «Вместе», диктовка, клавиатура и приложения.
 
 ## Если не работает
 
@@ -125,6 +126,7 @@ Tableston turns an Android tablet into a second touch screen and a desk panel fo
 - **Monitor:** a separate Windows display or a copy of the main one, with touch, pen and sound.
 - **Panel:** clock, weather, music, sensors, keys and iCUE widgets next to the monitor or instead of it.
 - **Dictation:** speak into the PC or the tablet, the text appears at the cursor. Recognition runs on your PC.
+- **Keyboard:** an on-screen keyboard on the tablet types on the PC, English and Russian.
 
 There is no ready-made download yet: one command builds the setup, see [docs/build.md](docs/build.md) (in Russian). Run the setup, turn on USB debugging on the tablet, plug in the cable once and press “Use as a screen”. The interface is in English and Russian, switch it under Program → Language.
 

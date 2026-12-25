@@ -52,6 +52,7 @@ struct Shared {
     mode: Mutex<String>,
     /// the app told its version (after a connection)
     version: Notify,
+    last_stream_error: Mutex<String>,
 }
 
 static SHARED: std::sync::OnceLock<Arc<Shared>> = std::sync::OnceLock::new();
@@ -120,6 +121,7 @@ async fn serve() -> Result<()> {
         trouble: AtomicBool::new(false),
         mode: Mutex::default(),
         version: Notify::new(),
+        last_stream_error: Mutex::default(),
     });
     let _ = SHARED.set(sh.clone());
     log("started");
@@ -168,6 +170,10 @@ async fn command(sh: &Arc<Shared>, cmd: &str) -> String {
         "adopt" => adopt(sh, arg).await,
         "install" => install(sh, arg).await,
         "dial" => crate::host::dial(arg),
+        "keyboard" => match lock(&sh.link).as_ref() {
+            Some(l) => l.tx.send("keyboard".into()).map_err(Into::into),
+            None => Err(anyhow::anyhow!("tablet not connected")),
+        },
         "cable" if !cable(sh) => Err(anyhow::anyhow!("no cable")),
         "cable" => Ok(()),
         "start" => start_app(sh, arg).await,
@@ -347,7 +353,15 @@ async fn listen(sh: &Arc<Shared>, port: &str) -> Result<()> {
                         () = join(local, remote, kind == b'V') => {}
                         _ = way.wait_for(|w| w.is_some_and(|w| w != via)) => {}
                     },
-                    Err(e) => log(&format!("stream {}: {e:#}", kind as char)),
+                    Err(e) => {
+                        // Tableston.exe tries again all the time: say it once
+                        let e = format!("stream {}: {e:#}", kind as char);
+                        let mut last = lock(&sh.last_stream_error);
+                        if *last != e {
+                            log(&e);
+                            *last = e;
+                        }
+                    }
                 }
             });
         }
@@ -599,6 +613,10 @@ async fn control(sh: &Arc<Shared>, via: Via, addr: SocketAddr) -> Result<()> {
                     });
                 } else if let Some(m) = line.strip_prefix("mode ").filter(|m| matches!(*m, "PANEL" | "MONITOR" | "BOTH")) {
                     *lock(&sh.mode) = m.into();
+                } else if let Some(k) = line.strip_prefix("key ") {
+                    if let Err(e) = crate::keys::press(k) {
+                        log(&format!("keyboard: {e:#}"));
+                    }
                 } else if line == "voice?" {
                     // asked when the user starts to speak: better told now than after a minute of talking
                     if let Some(tx) = lock(&sh.link).as_ref().map(|l| l.tx.clone()) {

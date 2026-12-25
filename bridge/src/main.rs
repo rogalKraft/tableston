@@ -10,6 +10,7 @@ mod cursor;
 mod dictation;
 mod facts;
 mod host;
+mod keys;
 mod language;
 mod link;
 mod settings;
@@ -17,6 +18,7 @@ mod shim;
 mod theme;
 mod ui;
 mod voice;
+mod web;
 mod widget;
 
 use anyhow::{Context, Result};

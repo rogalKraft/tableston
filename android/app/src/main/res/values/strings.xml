@@ -7,6 +7,7 @@
     <string name="mode_monitor">Monitor</string>
     <string name="mode_both">Both</string>
     <string name="dictate">Dictation</string>
+    <string name="keyboard">Keyboard</string>
     <string name="voice_listening">Speak… %1$s</string>
     <string name="voice_done">Done</string>
     <string name="voice_cancel">Cancel</string>

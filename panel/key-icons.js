@@ -1,7 +1,7 @@
 // Рисует значки кнопок страницы «Монитор» и загружает их в PhoneBox.
 // Нужен браузер, запущенный с --headless=new --remote-debugging-port=9333.
 const PANEL = 'http://127.0.0.1:18765';
-const ICONS = { 'mon-dictate': 'mic', 'mon-cancel': 'x', 'mon-extend': 'monitor', 'mon-clone': 'image',
+const ICONS = { 'mon-dictate': 'mic', 'mon-keyboard': 'keyboard', 'mon-cancel': 'x', 'mon-extend': 'monitor', 'mon-clone': 'image',
   'mon-speakers': 'volume-2', 'mon-tablet': 'smartphone', 'mon-paste': 'notebook-pen', 'mon-settings': 'settings' };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 

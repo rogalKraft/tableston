@@ -29,6 +29,7 @@ const NAMES: &[(&str, &str)] = &[
     ("Заблокировать", "Lock"),
     ("Диктовка", "Dictation"),
     ("Отменить запись", "Cancel recording"),
+    ("Клавиатура", "Keyboard"),
     ("Расширить", "Extend"),
     ("Дублировать", "Duplicate"),
     ("Звук: колонки", "Sound: speakers"),

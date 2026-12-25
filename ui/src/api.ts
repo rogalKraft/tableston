@@ -55,7 +55,7 @@ export interface State {
   dictation: { installed: boolean };
 }
 
-export type Act = (what: string, value?: unknown, key?: string) => Promise<void>;
+export type Act = (what: string, value?: unknown, key?: string) => Promise<unknown>;
 
 const HEADERS = { 'X-Tableston': '1' };
 
@@ -95,6 +95,7 @@ export function useTableston() {
 
   const act: Act = useCallback(async (what, value, key) => {
     round.current++;
+    let done: unknown = null;
     // show the new value at once, the next answer confirms it
     if (what === 'theme') {
       const now = known.current?.theme.all.find((x) => x.id === value);
@@ -112,12 +113,15 @@ export function useTableston() {
     });
     try {
       const r = await fetch('api/do', { method: 'POST', headers: { ...HEADERS, 'Content-Type': 'application/json' }, body: JSON.stringify({ do: what, value, key }) });
-      setError(r.ok ? '' : ((await r.json()) as { error: string }).error);
+      const answer = (await r.json()) as unknown;
+      setError(r.ok ? '' : (answer as { error: string }).error);
+      if (r.ok) done = answer;
     } catch {
       setLost(true);
     }
     // changes of screen and sound take Windows a moment
     setTimeout(load, 900);
+    return done;
   }, [load]);
 
   return { state, lost, error, clearError: () => setError(''), act };

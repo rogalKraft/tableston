@@ -10,6 +10,7 @@ const NO_WINDOW: u32 = 0x0800_0000;
 fn builtin(name: &str) -> Option<Vec<String>> {
     let hex = || std::path::PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join(r"hex\bin\hex.com");
     let own = || std::env::current_exe().ok().map(|p| p.with_file_name("Tableston.exe"));
+    let bridge = || std::env::current_exe().ok().map(|p| p.with_file_name("tableston-bridge.exe"));
     let (exe, args): (std::path::PathBuf, &[&str]) = match name {
         "dictate" => (hex(), &["dictation", "toggle"]),
         "dictate-cancel" => (hex(), &["dictation", "cancel"]),
@@ -17,6 +18,7 @@ fn builtin(name: &str) -> Option<Vec<String>> {
         "transcribe" => (hex(), &["transcribe"]),
         "tablet-sound" => (own()?, &["--sound", "tablet"]),
         "speakers" => (own()?, &["--sound", "pc"]),
+        "keyboard" => (bridge()?, &["keyboard"]),
         "extend" => ("DisplaySwitch.exe".into(), &["3"]),
         "clone" => ("DisplaySwitch.exe".into(), &["2"]),
         _ => return None,

@@ -132,7 +132,8 @@ fn drop_waiting() {
     }
 }
 
-fn widget(what: &str, key: &str, value: &Value) -> Result<()> {
+/// What the window learns from it: the page of a widget just installed.
+fn widget(what: &str, key: &str, value: &Value) -> Result<Value> {
     let on = || value.as_bool().context("true or false");
     match what {
         "install" => {
@@ -140,13 +141,14 @@ fn widget(what: &str, key: &str, value: &Value) -> Result<()> {
             let file = waiting().as_ref().filter(|(t, _)| t == key).map(|(_, f)| f.clone()).context("choose the file again")?;
             let r = crate::widget::put(&file, allow);
             drop_waiting();
-            r
+            return Ok(json!({ "page": r? }));
         }
-        "show" => crate::widget::show(key, on()?),
-        "set" => crate::widget::set(key, value["name"].as_str().unwrap_or(""), &value["value"]),
-        "remove" => crate::widget::remove(key),
+        "show" => crate::widget::show(key, on()?)?,
+        "set" => crate::widget::set(key, value["name"].as_str().unwrap_or(""), &value["value"])?,
+        "remove" => crate::widget::remove(key)?,
         _ => bail!("unknown request"),
     }
+    Ok(Value::Null)
 }
 
 async fn state() -> Value {
@@ -166,7 +168,7 @@ async fn act(r: &Value) -> Result<Value> {
     }
     if let Some(what) = r["do"].as_str().and_then(|d| d.strip_prefix("widget-")) {
         let (what, key, value) = (what.to_string(), r["key"].as_str().unwrap_or("").to_string(), r["value"].clone());
-        return blocking(move || widget(&what, &key, &value)).await.map(|()| Value::Null);
+        return blocking(move || widget(&what, &key, &value)).await;
     }
     if r["do"] == "theme" {
         return crate::theme::set(r["value"].as_str().unwrap_or("")).await.map(|()| Value::Null);

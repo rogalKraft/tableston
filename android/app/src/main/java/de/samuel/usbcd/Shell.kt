@@ -53,6 +53,7 @@ class Shell(private val activity: Activity, private val root: FrameLayout, priva
     private val drawer = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
     private var apps = emptyList<App>()
     val voice = Voice(activity)
+    private val keyboard = Keyboard(activity) { showKeyboard(false) }
     private var panelFailed = false
 
     // до init: setupDrawer() уже использует адаптер
@@ -79,6 +80,8 @@ class Shell(private val activity: Activity, private val root: FrameLayout, priva
         setupPanel()
         root.addView(panelBox)
 
+        root.addView(keyboard.view, FrameLayout.LayoutParams(-1, dp(Keyboard.HEIGHT), Gravity.BOTTOM))
+
         scrim.setOnClickListener { closeOverlays() }
         menu.background = round(Look.card, 26)
         menu.setPadding(dp(12), dp(12), dp(12), dp(12))
@@ -95,6 +98,7 @@ class Shell(private val activity: Activity, private val root: FrameLayout, priva
         layout()
         loadPanel()
         Look.onChange = { root.post { restyle() } }
+        Bridge.onKeyboard = { root.post { showKeyboard(keyboard.view.visibility != View.VISIBLE) } }
         Bridge.reportMode(mode.name)
         Bridge.onMode = { name -> Mode.entries.firstOrNull { it.name == name }?.let { root.post { setMode(it) } } }
     }
@@ -109,19 +113,28 @@ class Shell(private val activity: Activity, private val root: FrameLayout, priva
         Bridge.reportMode(m.name)
     }
 
+    /** Картинка ПК и панель уступают клавиатуре место: поле, в которое печатают, должно быть видно. */
+    private fun showKeyboard(on: Boolean) {
+        closeOverlays()
+        keyboard.show(on)
+        layout()
+    }
+
     private fun layout() {
         val w = root.width
         val h = root.height
         if (w == 0 || h == 0) return
+        val taken = if (keyboard.view.visibility == View.VISIBLE) dp(Keyboard.HEIGHT) else 0
+        val free = h - taken
         // «Вместе»: картинка ПК слева с сохранением пропорций, панель – колонкой справа
         val side = if (mode == Mode.BOTH) w * 3 / 10 else 0
-        val sw = w - side
-        val sh = if (side > 0) h * sw / w else h
-        stage.layoutParams = FrameLayout.LayoutParams(sw, sh, Gravity.CENTER_VERTICAL or Gravity.START)
-        panelBox.layoutParams = when (mode) {
-            Mode.BOTH -> FrameLayout.LayoutParams(side, -1, Gravity.END)
-            else -> FrameLayout.LayoutParams(-1, -1)
+        val sh = minOf(h * (w - side) / w, free)
+        val sw = if (sh == h) w else w * sh / h
+        stage.layoutParams = FrameLayout.LayoutParams(sw, sh, Gravity.TOP or Gravity.START).apply {
+            topMargin = (free - sh) / 2
+            leftMargin = (w - side - sw) / 2
         }
+        panelBox.layoutParams = FrameLayout.LayoutParams(if (mode == Mode.BOTH) side else -1, free, Gravity.TOP or Gravity.END)
         val shown = mode != Mode.MONITOR
         panelBox.visibility = if (shown) View.VISIBLE else View.GONE
         if (shown) panel.onResume() else panel.onPause()
@@ -131,6 +144,7 @@ class Shell(private val activity: Activity, private val root: FrameLayout, priva
     fun stageTakes(x: Float, y: Float): Boolean {
         if (mode == Mode.PANEL || scrim.visibility == View.VISIBLE || drawer.visibility == View.VISIBLE) return false
         if (voice.view.visibility == View.VISIBLE && hit(voice.view, x, y)) return false
+        if (keyboard.view.visibility == View.VISIBLE && hit(keyboard.view, x, y)) return false
         return hit(stage, x, y)
     }
 
@@ -156,6 +170,7 @@ class Shell(private val activity: Activity, private val root: FrameLayout, priva
     fun edgeAt(x: Float, y: Float): Edge? = when {
         scrim.visibility == View.VISIBLE || drawer.visibility == View.VISIBLE -> null
         x >= root.width - dp(16) -> Edge.RIGHT
+        keyboard.view.visibility == View.VISIBLE && hit(keyboard.view, x, y) -> null // быстрый набор не ждёт
         y < dp(24) -> Edge.TOP // столько же берёт себе Android
         y >= root.height - dp(24) -> Edge.BOTTOM
         else -> null
@@ -188,6 +203,7 @@ class Shell(private val activity: Activity, private val root: FrameLayout, priva
             topMargin = dp(8); bottomMargin = dp(8)
         })
         item(R.string.dictate, false) { closeOverlays(); voice.start() }
+        item(R.string.keyboard, keyboard.view.visibility == View.VISIBLE) { showKeyboard(keyboard.view.visibility != View.VISIBLE) }
         item(R.string.apps, false) { openDrawer() }
         item(if (pinned()) R.string.unpin else R.string.pin, pinned()) {
             closeOverlays()
@@ -224,6 +240,7 @@ class Shell(private val activity: Activity, private val root: FrameLayout, priva
         drawer.removeAllViews()
         setupDrawer()
         voice.restyle()
+        keyboard.restyle()
     }
 
     // --- Приложения Android --------------------------------------------------------
@@ -373,6 +390,7 @@ class Shell(private val activity: Activity, private val root: FrameLayout, priva
         root.removeCallbacks(pair)
         Bridge.onPanelCode = null
         Bridge.onMode = null
+        Bridge.onKeyboard = null
         Look.onChange = null
         panel.destroy()
     }

@@ -1,6 +1,6 @@
 // The iCUE side of the widget API (docs.elgato.com/icue/widgets), on top of PhoneBox's
 // `window.phonebox`. bridge/src/widget.rs puts this in front of the widget's own scripts and fills in
-// __WIDGET__: { uniqueId, key, language, properties, settings, translations, modules, files, plugins, state }.
+// __WIDGET__: { uniqueId, key, language, properties, settings, translations, modules, groups, files, plugins, state }.
 //
 // Only what is really there is announced: a plugin that is missing keeps its *_initialized flag
 // unset, so a widget can tell.
@@ -75,16 +75,71 @@
   addEventListener('pagehide', () => host.save());
   // --- Files of the widget: scripts may ask for them by relative path -----------------
   const urls = new Map();
-  const local = (path) => {
-    if (typeof path !== 'string' || /^([a-z][\w+.-]*:|\/\/|#)/i.test(path)) return null;
+  const HOME = 'https://widget.invalid/'; // what import.meta.url of our modules starts with
+  const bytes = (key) => Uint8Array.from(atob(W.files[key].data), (c) => c.charCodeAt(0));
+  const fileOf = (path) => {
+    if (path instanceof URL) path = path.href;
+    if (typeof path !== 'string') return null;
+    if (path.startsWith(HOME)) path = path.slice(HOME.length);
+    if (/^([a-z][\w+.-]*:|\/\/|#)/i.test(path)) return null;
     const key = decodeURI(path.split(/[?#]/)[0]).replace(/^(\.\/|\/)+/, '');
-    const f = W.files[key];
-    if (!f) return null;
-    if (!urls.has(key)) urls.set(key, URL.createObjectURL(new Blob([Uint8Array.from(atob(f.data), (c) => c.charCodeAt(0))], { type: f.type })));
+    return Object.prototype.hasOwnProperty.call(W.files, key) ? key : null;
+  };
+  const local = (path) => {
+    const key = fileOf(path);
+    if (key === null) return null;
+    if (!urls.has(key)) urls.set(key, URL.createObjectURL(new Blob([bytes(key)], { type: W.files[key].type })));
     return urls.get(key);
   };
+  // Modules that import each other: every file becomes an address of its own, the ones it needs
+  // first, and the names in its imports are replaced by their addresses.
+  // In a worker they have to carry their code in the address (data:): a frame without an origin
+  // may not start module workers from blob: addresses.
+  const inPage = new Map(), inWorker = new Map();
+  const moduleUrl = (key, modules = inPage) => {
+    if (modules.has(key)) return modules.get(key);
+    modules.set(key, null); // a circle: that import stays as it is and fails by itself
+    const swap = (all, before, quote, name) => {
+      if (!/^\.{0,2}\//.test(name)) return all;
+      const to = fileOf(new URL(name, HOME + key).href);
+      const url = to === null ? null : moduleUrl(to, modules);
+      return url ? before + quote + url + quote : all;
+    };
+    const code = new TextDecoder().decode(bytes(key))
+      .replace(/((?:^|[;}\n])\s*(?:import|export)\b[^'"();]*?\bfrom\s*|(?:^|[;}\n])\s*import\s*|\bimport\s*\(\s*)(["'])([^"'\n]+)\2/g, swap)
+      .replace(/\bimport\.meta\.url\b/g, () => JSON.stringify(HOME + key));
+    modules.set(key, modules === inWorker ? 'data:text/javascript;charset=utf-8,' + encodeURIComponent(code).replace(/'/g, '%27') : URL.createObjectURL(new Blob([code], { type: 'text/javascript' })));
+    return modules.get(key);
+  };
+  // widget.rs starts such a module with it
+  Object.defineProperty(window, '__tablestonModule', { value: (key) => moduleUrl(key) });
+  if (window.Worker) {
+    const Real = window.Worker;
+    window.Worker = class Worker extends Real {
+      constructor(url, options) {
+        const key = fileOf(url instanceof URL ? url : String(url));
+        super(key === null ? url : options?.type === 'module' ? moduleUrl(key, inWorker) : local(key), options);
+      }
+    };
+  }
   const realFetch = window.fetch;
-  window.fetch = (input, init) => realFetch(local(typeof input === 'string' ? input : input?.url) ?? input, init);
+  // iCUE lets widgets read any site, a page may only when the site agrees. When it does not, the PC
+  // fetches it, within the permissions of the widget (bridge/src/web.rs).
+  const byThePc = async (input, init, failed) => {
+    const method = String(init?.method ?? input?.method ?? 'GET').toUpperCase();
+    const signal = init?.signal ?? input?.signal;
+    let url;
+    try { url = new URL(input instanceof Request ? input.url : String(input)); } catch { throw failed; }
+    if (!W.key || method !== 'GET' || url.protocol !== 'https:' || signal?.aborted) throw failed;
+    url.hash = '';
+    const r = await realFetch(`http://${HOST}/fetch?t=${W.key}&u=${encodeURIComponent(url.href)}`, { signal, cache: 'no-store' });
+    if (r.status === 599) { console.warn(url.host, await r.text()); throw failed; }
+    return r;
+  };
+  window.fetch = (input, init) => {
+    const own = local(typeof input === 'string' ? input : input?.url);
+    return own ? realFetch(own, init) : realFetch(input, init).catch((e) => byThePc(input, init, e));
+  };
   const realOpen = XMLHttpRequest.prototype.open;
   XMLHttpRequest.prototype.open = function (method, url, ...rest) { return realOpen.call(this, method, local(String(url)) ?? url, ...rest); };
   for (const [type, attr] of [[HTMLImageElement, 'src'], [HTMLMediaElement, 'src'], [HTMLScriptElement, 'src'], [HTMLLinkElement, 'href']]) {

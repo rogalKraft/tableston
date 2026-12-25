@@ -117,8 +117,14 @@ pub fn look(file: &Path) -> Result<Value> {
     Ok(json!({ "about": about.join("\n"), "files": !w.paths().is_empty() }))
 }
 
-pub fn put(file: &Path, allow_files: bool) -> Result<()> {
-    install(Options { source: file.into(), files: allow_files, ..Options::default() }).map(|_| ())
+/// Installs or renews a widget; what the user has set stays. Returns its page.
+pub fn put(file: &Path, allow_files: bool) -> Result<String> {
+    let w = Widget::new(read(file)?)?;
+    let page = page_id(&w.id);
+    let old = all()?.as_array().into_iter().flatten().find(|o| o["page"] == page.as_str()).map(|o| o["settings"].clone());
+    let set = old.and_then(|s| s.as_object().cloned()).unwrap_or_default();
+    install(Options { source: file.into(), files: allow_files, set, ..Options::default() })?;
+    Ok(page)
 }
 
 /// The data that runtime.js of a finished page gets, and where it stands in the page.
@@ -149,7 +155,7 @@ pub fn all() -> Result<Value> {
         let Some((_, d)) = html_of(p).and_then(|h| data_of(h.as_str()?)) else { continue };
         out.push(json!({
             "page": p["id"], "title": p["title"], "enabled": p["enabled"], "properties": d["properties"], "settings": d["settings"],
-            "translations": d["translations"], "modules": d["modules"],
+            "translations": d["translations"], "modules": d["modules"], "groups": d["groups"],
         }));
     }
     Ok(out.into())
@@ -515,7 +521,11 @@ impl Widget {
             let a = attributes(&c[1]);
             match a.get("src").and_then(|s| self.find(s, "")) {
                 Some(k) => {
-                    let kind = if a.get("type").is_some_and(|t| t == "module") { " type=\"module\"" } else { "" };
+                    let module = a.get("type").is_some_and(|t| t == "module");
+                    if module && rx(r"\bimport\b").is_match(&self.text(&k)) {
+                        return start_module(&k);
+                    }
+                    let kind = if module { " type=\"module\"" } else { "" };
                     format!("<script{kind}>{}</script>", harmless(&self.text(&k)))
                 }
                 None => c[0].to_string(),
@@ -553,7 +563,7 @@ impl Widget {
         let translations = self.files.get("translation.json").and_then(|b| serde_json::from_str::<Value>(&text(b)).ok()).unwrap_or(json!({}));
         let mut w = json!({
             "uniqueId": format!("tableston-{}", self.id), "language": language, "properties": properties, "settings": set,
-            "translations": translations, "modules": self.modules(), "files": files, "plugins": self.wanted,
+            "translations": translations, "modules": self.modules(), "groups": self.groups(&self.text("index.html")), "files": files, "plugins": self.wanted,
             "state": { "pc": state["pc"], "media": state["media"] },
         });
         if let Some(k) = key {
@@ -579,6 +589,20 @@ impl Widget {
         self.permissions().filter(named).map(|p| json!({ "type": p["type"], "path": p["path"] })).collect()
     }
 
+    /// Domains the widget wants to read (web.rs)
+    fn sites(&self) -> Vec<&str> {
+        self.permissions().filter(|p| p["type"] == "url").filter_map(|p| p["domain"].as_str()).collect()
+    }
+
+    /// The author's order of the settings: [{ title, info, properties }]
+    fn groups(&self, html: &str) -> Value {
+        rx(r#"(?is)<script\b[^>]*\bid\s*=\s*["']x-icue-groups["'][^>]*>(.*?)</script"#)
+            .captures(html)
+            .and_then(|c| serde_json::from_str::<Value>(&c[1]).ok())
+            .filter(Value::is_array)
+            .unwrap_or_else(|| json!([]))
+    }
+
     /// Entry in widgets.json, which the bridge checks. A widget keeps its key when installed again.
     fn grant(&self, file: &Path, files: bool) -> Result<String> {
         let mut all: Map<String, Value> = match std::fs::read_to_string(file) {
@@ -594,7 +618,7 @@ impl Widget {
             }
         };
         let plugins: Vec<&String> = self.wanted.iter().filter(|n| KNOWN.contains(&n.as_str())).collect();
-        all.insert(key.clone(), json!({ "id": self.id, "plugins": plugins, "files": if files { self.paths() } else { Vec::new() } }));
+        all.insert(key.clone(), json!({ "id": self.id, "plugins": plugins, "files": if files { self.paths() } else { Vec::new() }, "sites": self.sites() }));
         std::fs::write(file, serde_json::to_string_pretty(&all)?)?;
         Ok(key)
     }
@@ -627,6 +651,13 @@ fn text(b: &[u8]) -> String {
     String::from_utf8_lossy(b).trim_start_matches('\u{feff}').to_string()
 }
 
+/// A module that imports others: runtime.js gives them addresses, and written like this the page
+/// treats it as if it had stood here from the beginning.
+fn start_module(key: &str) -> String {
+    let key = script_json(&key.into());
+    format!(r#"<script>document.write('<script type="module" src="' + __tablestonModule({key}) + '"><\/script>')</script>"#)
+}
+
 fn harmless(script: &str) -> String {
     rx("(?i)</script").replace_all(script, r"<\/script").into_owned()
 }
@@ -642,6 +673,10 @@ fn state() -> Option<Value> {
     serde_json::from_slice(&all[at..]).ok()
 }
 
+fn page_id(id: &str) -> String {
+    format!("icue-{}", rx("[^a-z0-9]+").replace_all(id, "-").chars().take(40).collect::<String>())
+}
+
 fn add_page(cfg: &mut Value, id: &str, name: &str, html: String) -> Result<()> {
     let keys = cfg["shortcuts"].as_array_mut().context("config.json: shortcuts")?;
     for (id, label, icon, key) in [
@@ -653,7 +688,7 @@ fn add_page(cfg: &mut Value, id: &str, name: &str, html: String) -> Result<()> {
             keys.push(json!({ "id": id, "label": label, "icon": icon, "cmd": "builtin:keys", "args": key, "toggle": false, "subPageHold": false }));
         }
     }
-    let page_id: String = format!("icue-{}", rx("[^a-z0-9]+").replace_all(id, "-").chars().take(40).collect::<String>());
+    let page_id = page_id(id);
     let pages = cfg["pages"].as_array_mut().context("config.json: pages")?;
     let at = pages.iter().position(|p| p["id"] == page_id.as_str()).unwrap_or_else(|| {
         let title: String = name.chars().take(30).collect();
@@ -680,7 +715,7 @@ mod tests {
             "required_plugins":["widgetbuilder.linkprovider:Url:1.0","widgetbuilder.streamdeck:StreamDeck:1.2","x.other:Y:1"],
             "permissions":[{"type":"file","path":"<Temp>/x"},{"type":"url","domain":"any"}]}"#);
         put("index.html", r#"<!DOCTYPE html><HTML><head><link rel="stylesheet" href="css/a.css"><link rel="icon" href="i.svg">
-            <meta name="x-icue-property" content="color" data-type="color" data-default="&#39;#fff&#39;"></head>
+            <meta name="x-icue-property" content="color" data-type="color" data-default="&#39;#fff&#39;"><script id="x-icue-groups" type="application/json">[{"title":"tr('A')","properties":["color"]}]</script></head>
             <body><img src='img/p.png'><script>x.src = "img/p.png"</script><script src="js/a.js"></script><a href="https://a.b/">a</a></body>"#);
         put("css/a.css", "@import 'b.css'; a { background: url(../img/p.png) } b { src: url(\"qrc:/fonts/OpenSans-Bold.ttf\") }");
         put("css/b.css", "i { color: red }");
@@ -720,11 +755,21 @@ mod tests {
         let w = sample();
         let key = w.grant(&file, false).unwrap();
         let entry = |k: &str| serde_json::from_str::<Value>(&std::fs::read_to_string(&file).unwrap()).unwrap()[k].clone();
-        assert_eq!(entry(&key), json!({ "id": "a.b", "plugins": ["Linkprovider"], "files": [] }));
+        assert_eq!(entry(&key), json!({ "id": "a.b", "plugins": ["Linkprovider"], "files": [], "sites": ["any"] }));
         assert_eq!(w.grant(&file, true).unwrap(), key, "the key stays");
         assert_eq!(entry(&key)["files"], json!([{ "type": "file", "path": "<Temp>/x" }]));
         std::fs::remove_file(&file).unwrap();
         assert!(w.about().lines().any(|l| l.starts_with("files: ") && l.ends_with("<Temp>/x")));
+    }
+
+    #[test]
+    fn modules_that_import_others_start_through_the_runtime() {
+        let mut w = sample();
+        w.files.insert("js/main.mjs".into(), b"import { a } from './b.mjs';".to_vec());
+        w.files.insert("index.html".into(), br#"<head></head><script type="module" src="js/main.mjs"></script><script type="module" src="js/a.js"></script>"#.to_vec());
+        let h = w.page(None, &Map::new(), &Value::Null, "ru");
+        assert!(h.contains(r#"__tablestonModule("js/main.mjs") + '"><\/script>')</script>"#));
+        assert!(h.contains(r#"<script type="module">let s"#), "others stay inside of the page");
     }
 
     #[test]
@@ -747,6 +792,7 @@ mod tests {
         let after = html_of(page).unwrap().as_str().unwrap().to_string();
         let (place, d) = data_of(&after).unwrap();
         assert_eq!(d["settings"], json!({ "color": "</script><b>" }));
+        assert_eq!(d["groups"], json!([{ "title": "tr('A')", "properties": ["color"] }]));
         assert!(!after[place.clone()].contains("</script"), "cannot leave the script");
         let (old, was) = data_of(&before).unwrap();
         assert_eq!((&before[..old.start], &before[old.end..], &was["files"]), (&after[..place.start], &after[place.end..], &d["files"]));

@@ -29,7 +29,7 @@ import kotlin.concurrent.thread
  *
  * ПК всегда звонит сам: TLS на порт [PORT], сертификат планшета ПК запомнил по кабелю.
  * Каждое соединение начинается с ключа (32 байта), типа и номера; ответ – байт 1.
- *   C – управление: строки ping, start <token>, mode <режим>, theme <цвета>, lang <ru|en>; отсюда уходят app <версия> <устройство>, mode <режим>, pong, ok, pair, panel <номер>, host <номер>, run <команда>
+ *   C – управление: строки ping, start <token>, mode <режим>, theme <цвета>, lang <ru|en>, keyboard; отсюда уходят app <версия> <устройство>, mode <режим>, pong, ok, pair, panel <номер>, host <номер>, run <команда>, key <Ctrl…> <клавиша> <символ>
  *   V, A – картинка и звук: передаются локальному StreamServer
  *   P – ответ на panel <номер>: труба от WebView к PhoneBox на ПК
  *   R – ответ на voice <номер>: длина (4 байта) и запись WAV; потом строка said или unsaid
@@ -61,7 +61,7 @@ object Bridge {
     @Volatile var onNewAudio: (() -> Unit)? = null
     private val waiting = ConcurrentHashMap<Int, Socket>()
     /** Действующие потоки картинки и звука */
-    private val streams = ConcurrentHashMap<Char, Socket>()
+    private val streams = ConcurrentHashMap<Char, Pair<Socket, Socket>>()
     private val nextId = AtomicInteger(1)
     /** Записи, которые ПК ещё не забрал, и ответы на них */
     private val recordings = ConcurrentHashMap<Int, ByteArray>()
@@ -94,6 +94,17 @@ object Bridge {
     fun run(action: String) {
         thread(name = "bridge-run") { control?.send("run $action") }
     }
+
+    /** Клавиши уходят строго по порядку */
+    private val keys = java.util.concurrent.Executors.newSingleThreadExecutor()
+
+    /** Клавиша экранной клавиатуры, см. bridge/src/keys.rs */
+    fun key(mods: String, vk: Int, char: Int) {
+        keys.execute { control?.send("key $mods $vk $char") }
+    }
+
+    /** Кнопка на панели: показать или спрятать экранную клавиатуру */
+    @Volatile var onKeyboard: (() -> Unit)? = null
 
     /** Готов ли ПК распознавать: ok или причина (no-engine, no-model). Ответ на [askVoice] */
     @Volatile var onVoice: ((String) -> Unit)? = null
@@ -211,7 +222,12 @@ object Bridge {
                 // выдернутый кабель и пропавший Wi-Fi старое соединение не закрывают, а StreamServer
                 // обслуживает только одно: новое вытесняет старое
                 // (закрытие в стороне: у мёртвого TLS-соединения оно само может зависнуть)
-                streams.put(type, s)?.let { old -> thread(name = "bridge-drop") { runCatching { old.close() } } }
+                // Местную половину закрываем сразу и первой: без этого поток звука, у которого, в отличие
+                // от картинки, нет своего сторожа, вечно ждал данных от пропавшего соединения
+                streams.put(type, s to local)?.let { (remote, near) ->
+                    runCatching { near.close() }
+                    thread(name = "bridge-drop") { runCatching { remote.close() } }
+                }
                 // после сна планшета поток звука может навсегда застрять в записи в AudioTrack;
                 // сброс плеера её обрывает, и StreamServer снова принимает соединения
                 if (type == 'A') onNewAudio?.invoke()
@@ -274,6 +290,7 @@ object Bridge {
                     line == "ping" -> c.send("pong")
                     line.startsWith("voice ") -> onVoice?.invoke(line.drop(6))
                     line.startsWith("code ") -> onPanelCode?.invoke(line.drop(5))
+                    line == "keyboard" -> onKeyboard?.invoke()
                     line.startsWith("theme ") -> Look.take(line.drop(6))
                     line.startsWith("lang ") -> Words.take(line.drop(5))
                     line.startsWith("mode ") -> onMode?.invoke(line.drop(5))

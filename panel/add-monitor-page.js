@@ -10,6 +10,7 @@ const EXE = process.env.TABLESTON_RUN || path.join(process.env.ProgramFiles, 'Ta
 const keys = [
   ['mon-dictate', 'Диктовка', '🎙️', '#e8935a', EXE, 'dictate'],
   ['mon-cancel', 'Отменить запись', '🔇', '#8f5f4a', EXE, 'dictate-cancel'],
+  ['mon-keyboard', 'Клавиатура', '⌨️', '#c08a5a', EXE, 'keyboard'],
   ['mon-extend', 'Расширить', '🖥️', '#d9a35f', EXE, 'extend'],
   ['mon-clone', 'Дублировать', '🖼️', '#a8875f', EXE, 'clone'],
   ['mon-speakers', 'Звук: колонки', '🔊', '#9cb380', EXE, 'speakers'],

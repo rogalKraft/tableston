@@ -32,6 +32,9 @@ struct Widget {
     /// file and folder permissions of the manifest, approved during the installation
     #[serde(default)]
     files: Vec<Allowed>,
+    /// domains the widget may read through us
+    #[serde(default)]
+    sites: Vec<String>,
 }
 
 #[derive(Deserialize, Clone)]
@@ -81,7 +84,8 @@ async fn serve(mut s: TcpStream, rx: watch::Receiver<Facts>) -> Result<()> {
     let head = tokio::time::timeout(Duration::from_secs(5), head(&s)).await.context("no request")??;
     let target = head.lines().next().and_then(|l| l.split(' ').nth(1)).unwrap_or("").to_string();
     let (path, query) = target.split_once('?').unwrap_or((&target, ""));
-    let widget = query.strip_prefix("t=").and_then(find);
+    let (key, rest) = query.split_once('&').unwrap_or((query, ""));
+    let widget = key.strip_prefix("t=").and_then(find);
     let Some(widget) = widget else {
         return answer(&mut s, "403 Forbidden", "{}").await;
     };
@@ -89,6 +93,17 @@ async fn serve(mut s: TcpStream, rx: watch::Receiver<Facts>) -> Result<()> {
         let limits = WebSocketConfig::default().max_message_size(Some(MAX_STORE + 4096)).max_frame_size(Some(MAX_STORE + 4096));
         let ws = tokio_tungstenite::accept_async_with_config(s, Some(limits)).await?;
         return session(ws, widget, rx).await;
+    }
+    if path == "/fetch" && head.starts_with("GET ") {
+        let page = match rest.strip_prefix("u=").and_then(decode) {
+            Some(u) => crate::web::get(&u, &widget.sites).await,
+            None => Err(anyhow::anyhow!("no address")),
+        };
+        return match page {
+            Ok(p) => reply(&mut s, &format!("{} Answer", p.status), &p.kind, &p.body).await,
+            // 599: not an answer of the site; runtime.js shows its own error then
+            Err(e) => reply(&mut s, "599 Not Fetched", "text/plain", format!("{e:#}").as_bytes()).await,
+        };
     }
     if path != "/state" {
         return answer(&mut s, "404 Not Found", "{}").await;
@@ -116,16 +131,36 @@ async fn head(s: &TcpStream) -> Result<String> {
     }
 }
 
+/// %xx of a query back into text
+fn decode(s: &str) -> Option<String> {
+    let (b, mut out, mut i) = (s.as_bytes(), Vec::new(), 0);
+    while i < b.len() {
+        if b[i] == b'%' {
+            out.push(u8::from_str_radix(std::str::from_utf8(b.get(i + 1..i + 3)?).ok()?, 16).ok()?);
+            i += 3;
+        } else {
+            out.push(b[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
 async fn answer(s: &mut TcpStream, status: &str, body: &str) -> Result<()> {
+    reply(s, status, "application/json", body.as_bytes()).await
+}
+
+async fn reply(s: &mut TcpStream, status: &str, kind: &str, body: &[u8]) -> Result<()> {
     // take the request off the socket, otherwise closing it would reset the connection
     let mut buf = [0u8; 8192];
     let _ = s.try_read(&mut buf);
     // the frame of a widget has no origin of its own; the key is what protects the answer
     let text = format!(
-        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nAccess-Control-Allow-Origin: *\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n{body}",
+        "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nAccess-Control-Allow-Origin: *\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
         body.len()
     );
     s.write_all(text.as_bytes()).await?;
+    s.write_all(body).await?;
     s.shutdown().await?;
     Ok(())
 }
@@ -465,6 +500,12 @@ fn show(p: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn addresses_come_through() {
+        assert_eq!(decode("https%3A%2F%2Fa.b%2F%D1%8F%2523").as_deref(), Some("https://a.b/я%23"));
+        assert!(decode("%2").is_none() && decode("%zz").is_none() && decode("%ff").is_none());
+    }
 
     #[test]
     fn base64_matches_the_standard() {

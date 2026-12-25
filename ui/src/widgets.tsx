@@ -12,6 +12,7 @@ interface Widget {
   settings: Record<string, unknown>;
   translations: unknown;
   modules: { name: string; code: string }[];
+  groups?: { title?: string; info?: string; properties?: string[] }[] | null;
 }
 interface Known { label: string; value: unknown; options: { key: string; value: string }[]; min: number; max: number; step: number }
 interface Question { token: string; about: string; files: boolean }
@@ -38,6 +39,8 @@ addEventListener('message', (e) => {
     const num = (s, or) => { const n = Number(run(s)); return s == null || !isFinite(n) ? or : n; };
     out[p.name] = { label: text(run(p.label) ?? p.name), value: run(p.default) ?? options[0]?.key, options, min: num(p.min, 0), max: num(p.max, 100), step: num(p.step, 1) };
   }
+  // names of groups cannot be names of settings: those have no colon
+  (widget.groups || []).forEach((g, i) => { out['group:' + i] = { label: g.title ? text(run(g.title)) : '', value: g.info ? text(run(g.info)) : '', options: [], min: 0, max: 0, step: 0 }; });
   e.source.postMessage(JSON.parse(JSON.stringify(out)), '*');
 });
 parent.postMessage('ready', '*');
@@ -66,16 +69,14 @@ const SENSORS: [string, string][] = [
 
 function Settings({ widget, change }: { widget: Widget; change: (name: string, value: unknown) => void }) {
   const { known, frame } = useEvaluated(widget);
-  return (
-    <div className="settings">
-      {frame}
-      {known && widget.properties.map((p) => {
-        const k = known[p.name];
-        if (!k) return null;
-        const value = p.name in widget.settings ? widget.settings[p.name] : k.value;
-        const set = (v: unknown) => change(p.name, v);
-        const id = `${widget.page}-${p.name}`;
-        switch (p.type) {
+  const row = (p: Property) => {
+    if (!known) return null;
+    const k = known[p.name];
+    if (!k) return null;
+    const value = p.name in widget.settings ? widget.settings[p.name] : k.value;
+    const set = (v: unknown) => change(p.name, v);
+    const id = `${widget.page}-${p.name}`;
+    switch (p.type) {
           case 'switch':
             return <Toggle key={p.name} label={k.label} on={value === true} onChange={set} />;
           case 'slider':
@@ -83,7 +84,7 @@ function Settings({ widget, change }: { widget: Widget; change: (name: string, v
           case 'color':
             return <Row key={p.name} label={k.label} labelFor={id}><Colour id={id} value={String(value ?? '#ffffff')} onChange={set} /></Row>;
           case 'textfield':
-            return <Row key={p.name} label={k.label} labelFor={id}><TextField id={id} value={String(value ?? '')} onChange={set} /></Row>;
+            return <Row key={p.name} label={k.label} labelFor={id}><TextField id={id} wide={/url|link|key|адрес|ссылк|ключ/i.test(`${p.name} ${k.label}`)} value={String(value ?? '')} onChange={set} /></Row>;
           case 'tab-buttons':
             return <Row key={p.name} label={k.label}><Choice label={k.label} value={String(value)} options={k.options.map((o) => [o.key, o.value])} onChange={set} /></Row>;
           case 'combobox':
@@ -93,8 +94,22 @@ function Settings({ widget, change }: { widget: Widget; change: (name: string, v
             return <Row key={p.name} label={k.label} labelFor={id}><select id={id} value={String(value)} onChange={(e) => set(e.target.value)}>{SENSORS.map(([s, n]) => <option key={s} value={s}>{t(n)}</option>)}</select></Row>;
           default:
             return <Row key={p.name} label={k.label} hint={t('Пока не настраивается')}>{null}</Row>;
-        }
-      })}
+    }
+  };
+  // the author's groups first, then whatever they left out
+  const groups = (widget.groups ?? []).map((g, i) => ({ ...known?.[`group:${i}`], rows: (g.properties ?? []).flatMap((n) => widget.properties.filter((p) => p.name === n)) })).filter((g) => g.rows.length);
+  const rest = widget.properties.filter((p) => !groups.some((g) => g.rows.includes(p)));
+  return (
+    <div className="settings">
+      {frame}
+      {known && groups.map((g, i) => (
+        <details key={i} open={groups.length < 3 || i === 0}>
+          <summary>{g.label || t('Настройки')}</summary>
+          {g.value ? <p className="note">{String(g.value)}</p> : null}
+          {g.rows.map(row)}
+        </details>
+      ))}
+      {known && rest.map(row)}
       {widget.properties.length === 0 && <p className="note">{t('У этого виджета нет настроек.')}</p>}
     </div>
   );
@@ -112,11 +127,11 @@ function Colour({ id, value, onChange }: { id: string; value: string; onChange: 
   return <input id={id} type="color" value={/^#[0-9a-f]{6}/i.test(now) ? now.slice(0, 7) : '#ffffff'} onChange={(e) => setNow(e.target.value)} />;
 }
 
-function TextField({ id, value, onChange }: { id: string; value: string; onChange: (v: string) => void }) {
+function TextField({ id, wide, value, onChange }: { id: string; wide: boolean; value: string; onChange: (v: string) => void }) {
   const [now, setNow] = useState(value);
   useEffect(() => setNow(value), [value]);
   const send = () => { if (now !== value) onChange(now); };
-  return <input id={id} type="text" value={now} maxLength={500} onChange={(e) => setNow(e.target.value)} onBlur={send} onKeyDown={(e) => { if (e.key === 'Enter') send(); }} />;
+  return <input id={id} type="text" value={now} maxLength={2000} onChange={(e) => setNow(e.target.value)} spellCheck={false} className={wide || value.length > 24 ? 'long' : undefined} onBlur={send} onKeyDown={(e) => { if (e.key === 'Enter') send(); }} />;
 }
 
 export function WidgetsPage({ act }: PageProps) {
@@ -152,8 +167,10 @@ export function WidgetsPage({ act }: PageProps) {
     const token = question!.token;
     setQuestion(null);
     setBusy(true);
-    await act('widget-install', allow, token);
+    const done = (await act('widget-install', allow, token)) as { page?: string } | null;
     await load();
+    // most widgets need to be told something first
+    if (done?.page) setOpen(done.page);
     setBusy(false);
   };
   const change = async (w: Widget, name: string, value: unknown) => {

@@ -33,6 +33,8 @@ pub fn run(args: &[String]) -> i32 {
         ["adopt", serial] => reply(ask(&format!("adopt {serial}"))),
         // not adb commands: dial <index> [long-press], update <file.apk>
         ["dial", rest @ ..] if !rest.is_empty() => reply(ask(&format!("dial {}", rest.join(" ")))),
+        // key of the panel
+        ["keyboard"] => reply(ask("keyboard")),
         ["update", apk] => match std::path::absolute(apk) {
             Ok(p) => reply(ask(&format!("update {}", p.display()))),
             Err(e) => reply(Some(e.to_string())),

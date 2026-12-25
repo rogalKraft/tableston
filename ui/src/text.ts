@@ -43,7 +43,7 @@ const EN: Record<string, string> = {
   'Минуту …': 'One moment …', 'Добавить виджет iCUE': 'Add an iCUE widget', 'Выберите файл .icuewidget или перетащите его сюда. Виджет станет отдельной страницей на планшете.': 'Choose an .icuewidget file or drop it here. The widget becomes a page of its own on the tablet.',
   'Установить этот виджет?': 'Install this widget?', 'Виджеты – это чужие программы. Ставьте только те, которым доверяете.': 'Widgets are programs by other people. Only install those you trust.', 'Установить': 'Install', 'Отмена': 'Cancel',
   'Установить без доступа к файлам': 'Install without access to files', 'Установить и разрешить файлы': 'Install and allow the files', 'Пока ни одного виджета.': 'No widgets yet.', 'Страница на планшете': 'A page on the tablet', 'Спрятан': 'Hidden',
-  'Настроить': 'Settings', 'Показывать на планшете': 'Show on the tablet', 'Удалить вместе с его данными?': 'Remove it together with its data?', 'Удалить': 'Remove', 'Удалить виджет': 'Remove widget',
+  'Настроить': 'Settings', 'Настройки': 'Settings', 'Показывать на планшете': 'Show on the tablet', 'Удалить вместе с его данными?': 'Remove it together with its data?', 'Удалить': 'Remove', 'Удалить виджет': 'Remove widget',
   'Пока не настраивается': 'Cannot be set yet', 'У этого виджета нет настроек.': 'This widget has no settings.',
   'Процессор, загрузка': 'Processor, load', 'Процессор, температура': 'Processor, temperature', 'Процессор, мощность': 'Processor, power', 'Видеокарта, загрузка': 'Graphics, load', 'Видеокарта, температура': 'Graphics, temperature', 'Видеокарта, мощность': 'Graphics, power', 'Видеокарта, вентилятор': 'Graphics, fan', 'Видеокарта, память': 'Graphics, memory', 'Память': 'Memory',
   // program

@@ -99,6 +99,9 @@ progress:indeterminate { border-radius: 3px; background: linear-gradient(90deg, 
 .about { margin: 10px 0; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }
 .answers { margin-top: 14px; }
 .settings { border-top: 1px solid var(--line); margin-top: 6px; }
+.settings summary { padding: 16px 0 8px; font-weight: 600; cursor: pointer; }
+.settings details + details { border-top: 1px solid var(--line); }
+input[type="text"].long { width: 440px; }
 button.danger { background: #8c3a26; color: #fdece6; }
 .themes { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 12px; }
 .themes label { position: relative; display: grid; gap: 8px; cursor: pointer; }
