@@ -18,7 +18,10 @@
   // --- iCUE, device, tr -----------------------------------------------------------
   window.uniqueId = W.uniqueId;
   window.device = { deviceId: W.uniqueId };
-  window.iCUE = { iCUELanguage: W.language, fpsLimit: 30, isPreview: false, defaultTemperatureUnit: () => '\u00B0C' };
+  window.iCUE = { iCUELanguage: W.language, fpsLimit: 30, isPreview: false, defaultTemperatureUnit: () => '\u00B0C',
+    // not in the documentation, but published widgets rely on them
+    default24HourFormat: () => '24h', defaultTimeZone: () => Intl.DateTimeFormat().resolvedOptions().timeZone,
+    allTimeZones: () => Intl.supportedValuesOf('timeZone').map((z) => ({ key: z, value: z })) };
   const text = (key) => W.translations[W.language]?.translation?.[key] ?? W.translations.en?.translation?.[key] ?? key;
   window.tr = (key) => Promise.resolve(text(key));
 
