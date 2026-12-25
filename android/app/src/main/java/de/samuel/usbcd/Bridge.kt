@@ -54,6 +54,8 @@ object Bridge {
     @Volatile private var started = false
     @Volatile private var control: Control? = null
     private val waiting = ConcurrentHashMap<Int, Socket>()
+    /** Действующие потоки картинки и звука */
+    private val streams = ConcurrentHashMap<Char, Socket>()
     private val nextId = AtomicInteger(1)
     /** Записи, которые ПК ещё не забрал, и ответы на них */
     private val recordings = ConcurrentHashMap<Int, ByteArray>()
@@ -169,6 +171,9 @@ object Bridge {
                 runControl(s, inp, out)
             }
             'V', 'A' -> Socket().use { local ->
+                // выдернутый кабель и пропавший Wi-Fi старое соединение не закрывают, а StreamServer
+                // обслуживает только одно: новое вытесняет старое
+                streams.put(type, s)?.let { runCatching { it.close() } }
                 local.tcpNoDelay = true
                 local.connect(InetSocketAddress(LOCAL, if (type == 'V') Proto.VIDEO_PORT else Proto.AUDIO_PORT), 2000)
                 accept(out)

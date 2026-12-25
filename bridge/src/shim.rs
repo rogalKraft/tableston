@@ -91,10 +91,13 @@ fn wifi(cfg: &Config, args: &[&str]) -> i32 {
             }
             0
         }
-        ["shell", "settings", "get", ..] => say("Galaxy Tab S6 (Wi-Fi)"),
+        ["shell", "settings", "get", ..] => say("Galaxy Tab S6"),
         ["shell", "getprop", "ro.product.model"] => say("SM-T865"),
         ["shell", "getprop", "ro.product.manufacturer"] => say("samsung"),
-        // the display of the tablet cannot be switched from here; not an error for USBCD
+        // display on/off: needs the cable; without it not an error for USBCD
+        ["shell", "input", ..] if ask("cable").as_deref() == Some("ok") => {
+            real(cfg, &[&["-s", cfg.serial.as_str()], args].concat())
+        }
         ["shell", "input", ..] => 0,
         _ => {
             eprintln!("tableston: not available over Wi-Fi: {args:?}");

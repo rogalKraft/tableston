@@ -5,11 +5,12 @@ use anyhow::{bail, Context, Result};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
-use tokio::sync::{mpsc, Notify};
+use tokio::sync::{mpsc, watch, Notify};
 use tokio::time::timeout;
 use tokio_rustls::client::TlsStream;
 use tokio_rustls::rustls;
@@ -18,7 +19,7 @@ const PORT: u16 = 27190;
 /// local end of `adb forward` to the tablet's bridge port
 const USB_PORT: u16 = 27192;
 const VIDEO_PORT: u16 = 27183;
-/// Wi-Fi hiccups shorter than this do not make the tablet disappear for USBCD
+/// Interruptions shorter than this (Wi-Fi hiccup, cable plugged or pulled) do not make the tablet disappear for USBCD
 const GRACE: Duration = Duration::from_secs(10);
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -38,9 +39,13 @@ struct Shared {
     /// `serial, state` from the real adb
     devices: Mutex<Vec<(String, String)>>,
     link: Mutex<Option<Link>>,
-    wifi_seen: Mutex<Option<Instant>>,
+    seen: Mutex<Option<Instant>>,
+    /// the way in use; streams on the other way end when it changes, USBCD then reconnects at once
+    way: watch::Sender<Option<Via>>,
     listeners: Mutex<HashMap<u16, tokio::task::JoinHandle<()>>>,
     started: Notify,
+    /// app reinstalled: learn its certificate anew, over the cable only
+    relearn: AtomicBool,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -70,9 +75,11 @@ async fn serve() -> Result<()> {
         cfg: Mutex::new(Config::load()?),
         devices: Mutex::default(),
         link: Mutex::default(),
-        wifi_seen: Mutex::default(),
+        seen: Mutex::default(),
+        way: watch::Sender::new(None),
         listeners: Mutex::default(),
         started: Notify::new(),
+        relearn: AtomicBool::new(false),
     });
     log("started");
     tokio::spawn(watch_adb(sh.clone()));
@@ -104,6 +111,8 @@ async fn command(sh: &Arc<Shared>, cmd: &str) -> String {
     let r = match name {
         "hello" => Ok(()),
         "list" => return list(sh),
+        "cable" if !cable(sh) => Err(anyhow::anyhow!("no cable")),
+        "cable" => Ok(()),
         "start" => start_app(sh, arg).await,
         "listen" => listen(sh, arg).await,
         "unlisten" => {
@@ -123,15 +132,16 @@ fn cable(sh: &Shared) -> bool {
     lock(&sh.devices).iter().any(|(s, st)| *s == serial && st == "device")
 }
 
+/// The tablet is always the same device for USBCD, whichever way it is reached: otherwise the
+/// monitor would be removed and added again on every plugging, and the windows on it moved away.
 fn list(sh: &Shared) -> String {
+    let own = lock(&sh.cfg).serial.clone();
     let mut out: String = lock(&sh.devices)
         .iter()
-        .filter(|(s, _)| !s.contains("_adb-tls-"))
+        .filter(|(s, _)| !s.contains("_adb-tls-") && *s != own)
         .map(|(s, st)| format!("{s}\t{st}\n"))
         .collect();
-    let wifi = lock(&sh.link).as_ref().is_some_and(|l| l.via == Via::Wifi)
-        || lock(&sh.wifi_seen).is_some_and(|t| t.elapsed() < GRACE);
-    if wifi && !cable(sh) {
+    if lock(&sh.link).is_some() || lock(&sh.seen).is_some_and(|t| t.elapsed() < GRACE) {
         out += &format!("{WIFI_SERIAL}\tdevice\n");
     }
     out
@@ -162,10 +172,23 @@ async fn listen(sh: &Arc<Shared>, port: &str) -> Result<()> {
         while let Ok((local, _)) = l.accept().await {
             let sh = s.clone();
             tokio::spawn(async move {
-                let addr = lock(&sh.link).as_ref().map(|l| l.addr);
-                let Some(addr) = addr else { return };
+                // between two ways there is no link for a moment: wait instead of hanging up
+                let mut way = sh.way.subscribe();
+                let found = timeout(Duration::from_secs(6), async {
+                    loop {
+                        let link = lock(&sh.link).as_ref().map(|l| (l.via, l.addr));
+                        match link {
+                            Some(l) => return l,
+                            None => tokio::time::sleep(Duration::from_millis(50)).await,
+                        }
+                    }
+                });
+                let Ok((via, addr)) = found.await else { return };
                 match dial(&sh, addr, kind, 0).await {
-                    Ok(remote) => join(local, remote).await,
+                    Ok(remote) => tokio::select! {
+                        () = join(local, remote) => {}
+                        _ = way.wait_for(|w| w.is_some_and(|w| w != via)) => {}
+                    },
                     Err(e) => log(&format!("stream {}: {e:#}", kind as char)),
                 }
             });
@@ -250,7 +273,7 @@ async fn keep_link(sh: Arc<Shared>) {
         } else {
             last_error.clear();
         }
-        tokio::time::sleep(Duration::from_millis(700)).await;
+        tokio::time::sleep(Duration::from_millis(300)).await;
     }
 }
 
@@ -261,7 +284,6 @@ async fn usb(sh: &Arc<Shared>, provisioned: &mut Option<Instant>) -> Result<()> 
         // first time, app reinstalled or not running: hand over the key again
         *provisioned = Some(Instant::now());
         let c = lock(&sh.cfg).clone();
-        lock(&sh.cfg).pin.clear();
         let activity = format!("{}/{}.Connect", c.package, c.package);
         adb_run(
             sh,
@@ -271,7 +293,8 @@ async fn usb(sh: &Arc<Shared>, provisioned: &mut Option<Instant>) -> Result<()> 
             ],
         )
         .await?;
-        log("tablet paired over the cable");
+        sh.relearn.store(true, SeqCst);
+        log("key handed to the tablet over the cable");
     }
     r
 }
@@ -315,6 +338,7 @@ async fn control(sh: &Arc<Shared>, via: Via, addr: SocketAddr) -> Result<()> {
     let mut lines = BufReader::new(r).lines();
     let (tx, mut rx) = mpsc::unbounded_channel::<String>();
     *lock(&sh.link) = Some(Link { via, addr, tx });
+    sh.way.send_replace(Some(via));
     log(&format!("connected: {via:?} {addr}"));
     if via == Via::Wifi {
         remember_ip(sh, addr.ip().to_string());
@@ -341,9 +365,8 @@ async fn control(sh: &Arc<Shared>, via: Via, addr: SocketAddr) -> Result<()> {
             line = lines.next_line() => {
                 let Some(line) = line? else { bail!("tablet closed the connection") };
                 heard = Instant::now();
-                if via == Via::Wifi {
-                    *lock(&sh.wifi_seen) = Some(heard);
-                }
+                *lock(&sh.seen) = Some(heard);
+
                 if line == "ok" {
                     sh.started.notify_waiters();
                 } else if let Some(id) = line.strip_prefix("voice ").and_then(|s| s.parse::<u32>().ok()) {
@@ -413,7 +436,8 @@ fn remember_ip(sh: &Shared, ip: String) {
 async fn dial(sh: &Shared, addr: SocketAddr, kind: u8, id: u32) -> Result<TlsStream<TcpStream>> {
     let (key, pin) = {
         let c = lock(&sh.cfg);
-        (unhex(&c.key).context("bad key")?, unhex(&c.pin))
+        let anew = addr.ip().is_loopback() && sh.relearn.load(SeqCst);
+        (unhex(&c.key).context("bad key")?, unhex(&c.pin).filter(|_| !anew))
     };
     if pin.is_none() && !addr.ip().is_loopback() {
         bail!("not paired");
@@ -447,6 +471,7 @@ async fn dial(sh: &Shared, addr: SocketAddr, kind: u8, id: u32) -> Result<TlsStr
             let mut c = lock(&sh.cfg);
             c.pin = hex(&p);
             c.save()?;
+            sh.relearn.store(false, SeqCst);
         }
     }
     Ok(s)

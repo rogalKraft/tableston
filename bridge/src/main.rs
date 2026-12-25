@@ -14,7 +14,8 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
-/// Serial under which USBCD sees the tablet when it is reached over Wi-Fi.
+/// Serial under which USBCD sees the tablet, over Wi-Fi and over the cable alike. (The name is
+/// older than the second half of that; it stays because USBCD remembers its settings by it.)
 pub const WIFI_SERIAL: &str = "tableston-wifi";
 pub const PIPE: &str = r"\\.\pipe\tableston-bridge";
 pub const NO_WINDOW: u32 = 0x0800_0000;
