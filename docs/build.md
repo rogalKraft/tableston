@@ -14,6 +14,24 @@ powershell -ExecutionPolicy Bypass -File installer\build.ps1
 
 APK подписывается отладочным ключом того ПК, на котором собран. Обновить приложение можно только сборкой с тем же ключом, поэтому `%USERPROFILE%\.android\debug.keystore` стоит сохранить.
 
+## Выпуск на GitHub
+
+`.github/workflows/release.yml` собирает установщик на серверах GitHub.
+
+1. Поднимите версию в `host/Cargo.toml` и опишите её в `CHANGELOG.md` под заголовком `## <версия>`: этот текст станет описанием выпуска.
+2. Отправьте тег `v<версия>`. Через некоторое время в Releases появится черновик с установщиком и его контрольной суммой.
+3. Проверьте установщик и опубликуйте черновик кнопкой «Publish release».
+
+Кнопка «Run workflow» в Actions собирает установщик без выпуска, файл лежит в результатах запуска.
+
+Приложение подписывается ключом из секрета `ANDROID_KEYSTORE` (Settings → Secrets and variables → Actions). Это `debug.keystore` в base64, скопировать его в буфер обмена можно так:
+
+```powershell
+[Convert]::ToBase64String([IO.File]::ReadAllBytes("$env:USERPROFILE\.android\debug.keystore")) | Set-Clipboard
+```
+
+Сборка сверяет отпечаток ключа и останавливается, если он другой: такое обновление планшеты не примут.
+
 ## Отдельные части
 
 ```powershell

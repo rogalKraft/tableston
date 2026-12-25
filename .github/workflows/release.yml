@@ -1,0 +1,110 @@
+# Builds the setup. A tag "v<version>" also makes a draft release with it; the draft is looked at
+# and published by hand. Started by hand ("Run workflow"), it only builds: the setup is then
+# among the artifacts of the run.
+#
+# Secret ANDROID_KEYSTORE: the keystore that signs the tablet app, as base64. It has to stay the
+# same for ever, or tablets refuse the update. See docs/build.md.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+
+jobs:
+  setup:
+    name: Setup
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Tag and version agree
+        if: github.ref_type == 'tag'
+        run: |
+          $version = [regex]::Match((Get-Content host\Cargo.toml -Raw), '(?m)^version\s*=\s*"([^"]+)"').Groups[1].Value
+          if ($env:GITHUB_REF_NAME -ne "v$version") { throw "tag $env:GITHUB_REF_NAME, but host\Cargo.toml says $version" }
+          if (-not (Select-String -Path CHANGELOG.md -SimpleMatch "## $version" -Quiet)) { throw "CHANGELOG.md says nothing about $version" }
+
+      - name: Inno Setup
+        run: |
+          $exe = "$env:RUNNER_TEMP\innosetup.exe"
+          $ProgressPreference = 'SilentlyContinue'
+          Invoke-WebRequest 'https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe' -OutFile $exe -UseBasicParsing
+          if ((Get-FileHash $exe).Hash -ne 'a549929319f9120716677c685535ca4671e4b937b5fdc87e2585f32d8eb30e8c') { throw 'Inno Setup: wrong checksum' }
+          # over the older one the machine may already have
+          $p = Start-Process $exe -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /ALLUSERS /DIR="C:\Program Files (x86)\Inno Setup 6"' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Inno Setup: $($p.ExitCode)" }
+
+      - name: Build
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE }}
+          USBCD_KEYSTORE_PASSWORD: android
+          USBCD_KEY_ALIAS: androiddebugkey
+        run: |
+          if (-not $env:KEYSTORE_BASE64) { throw 'The secret ANDROID_KEYSTORE is missing, see docs/build.md' }
+          $env:USBCD_KEYSTORE = "$env:RUNNER_TEMP\app.keystore"
+          [IO.File]::WriteAllBytes($env:USBCD_KEYSTORE, [Convert]::FromBase64String($env:KEYSTORE_BASE64))
+          $env:KEYSTORE_BASE64 = ''
+          try { & .\installer\build.ps1 } finally { Remove-Item $env:USBCD_KEYSTORE }
+
+      - name: The app has the known signature
+        run: |
+          $signer = Get-ChildItem "$env:ANDROID_HOME\build-tools\*\apksigner.bat" | Select-Object -Last 1
+          $out = & $signer.FullName verify --print-certs installer\deps\Tableston.apk
+          if ($LASTEXITCODE -ne 0) { throw 'the app is not signed' }
+          if (-not ($out -match 'c3ec1df9c60d1dfe623842bb2c18246f044d1d840aa1229e7d4b5b5806722e30')) { throw "signed with another key: tablets would refuse the update`n$out" }
+
+      - name: Checksum
+        run: |
+          $setup = Get-Item installer\Output\Tableston-Setup-*.exe
+          "$((Get-FileHash $setup).Hash.ToLower())  $($setup.Name)" | Set-Content "$($setup.FullName).sha256" -Encoding ASCII
+          Get-Content "$($setup.FullName).sha256"
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: setup
+          path: installer/Output/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+  draft:
+    name: Draft release
+    if: github.ref_type == 'tag'
+    needs: setup
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: setup
+          path: setup
+      - name: Draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          awk -v head="## $version" '{ sub(/\r$/, "") } /^## / { on = ($0 == head); next } on' CHANGELOG.md > notes.md
+          test -s notes.md
+          gh release create "$GITHUB_REF_NAME" setup/* --draft --verify-tag --title "Tableston $version" --notes-file notes.md
