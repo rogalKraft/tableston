@@ -191,11 +191,42 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     private fun forward(ev: MotionEvent): Boolean {
         if (!showingVideo) return false
         // «Вместе»: картинка занимает только часть окна
+        Latency.touched(ev, surfaceView.holder.surface)
         val e = MotionEvent.obtain(ev)
         e.offsetLocation(-stage.x, -stage.y)
         val taken = input?.handle(e, stage.width, stage.height) == true
-        e.recycle()
+        if (taken && e.getToolType(0) != MotionEvent.TOOL_TYPE_FINGER) watchPen(e) else e.recycle()
         return taken
+    }
+
+    /** Последнее событие пера, которое видел ПК, пока перо у экрана (уже в координатах картинки) */
+    private var penNear: MotionEvent? = null
+
+    /**
+     * Пока перо у экрана, ПК не принимает пальцы (ладонь при рисовании). Если «перо ушло» потеряется
+     * (открылось меню, экран сменился), пальцы не работали бы до переподключения. Поэтому: перо
+     * поднято и секунду молчит – сообщить об уходе самим. Живое перо шлёт события постоянно.
+     */
+    private fun watchPen(e: MotionEvent) {
+        ui.removeCallbacks(penGone)
+        penNear?.recycle()
+        penNear = null
+        when (e.actionMasked) {
+            MotionEvent.ACTION_HOVER_EXIT, MotionEvent.ACTION_CANCEL -> e.recycle()
+            else -> {
+                penNear = e
+                val lifted = e.actionMasked in setOf(MotionEvent.ACTION_UP, MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_MOVE)
+                if (lifted) ui.postDelayed(penGone, 1000)
+            }
+        }
+    }
+
+    private val penGone = Runnable {
+        val e = penNear ?: return@Runnable
+        penNear = null
+        e.action = MotionEvent.ACTION_HOVER_EXIT
+        input?.handle(e, stage.width, stage.height)
+        e.recycle()
     }
 
     /** Жест целиком принадлежит тому, на чём начался: картинке ПК или оболочке. */
@@ -532,6 +563,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
 
     override fun onDestroy() {
         if (live === this) live = null
+        ui.removeCallbacks(penGone)
         ui.removeCallbacks(statsTick)
         ui.removeCallbacks(hidePill)
         dnd.release()
