@@ -228,6 +228,8 @@ class StreamServer(
     @Suppress("UNUSED_PARAMETER")
     private fun handleAudio(s: Socket, inp: DataInputStream, out: DataOutputStream) {
         var buf = ByteArray(64 shl 10)
+        var perSecond = 192_000
+        val catchUp = CatchUp()
         try {
             while (running) {
                 val (type, len) = Proto.readHeader(inp)
@@ -237,11 +239,12 @@ class StreamServer(
                         inp.readFully(b)
                         val f = JSONObject(String(b))
                         audio.configure(f.getInt("rate"), f.getInt("channels"))
+                        perSecond = f.getInt("rate") * f.getInt("channels").coerceIn(1, 2) * 2
                     }
                     Proto.T_PCM -> {
                         if (buf.size < len) buf = ByteArray(len)
                         inp.readFully(buf, 0, len)
-                        audio.write(buf, len)
+                        if (!catchUp.skip(inp.available(), perSecond)) audio.write(buf, len)
                     }
                     else -> Proto.skip(inp, len)
                 }
