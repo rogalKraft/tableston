@@ -89,6 +89,27 @@ html = html.replace(/<script\b((?:[^>"']|"[^"]*"|'[^']*')*)>([\s\S]*?)<\/script>
 html = html.split(/(<script\b[\s\S]*?<\/script>|<style\b[\s\S]*?<\/style>)/i).map((part, i) => (i % 2 ? part
   : part.replace(/\b(src|href|poster)\s*=\s*(["'])([^"']+)\2/gi, (all, n, q, p) => { const k = !outside(p) && find(p); return k ? `${n}=${q}${dataUrl(k)}${q}` : all; }))).join('');
 
+// Modules listed in the manifest are visible to the settings expressions under their file name
+// (modules/Timezones.mjs -> Timezones.something()). They become plain functions here.
+const modules = [];
+for (const file of manifest.modules || []) {
+  const key = find(file);
+  if (!key) continue;
+  let code = text(key);
+  if (/^\s*import\b/m.test(code)) { notes.push(`модуль ${key} подключает другие модули: не поддерживается`); continue; }
+  const names = {};
+  code = code.replace(/^(\s*)export\s+default\s+/gm, (all, s) => { names.default = '__default'; return s + 'const __default = '; })
+    .replace(/^(\s*)export\s+((?:async\s+)?function\*?|class|const|let|var)\s+([\w$]+)/gm, (all, s, kind, n) => { names[n] = n; return `${s}${kind} ${n}`; })
+    .replace(/^\s*export\s*\{([^}]*)\}\s*;?/gm, (all, list) => {
+      for (const part of list.split(',')) { const [a, b] = part.trim().split(/\s+as\s+/); if (a) names[b || a] = a; }
+      return '';
+    });
+  modules.push({ name: path.posix.basename(key).replace(/\.\w+$/, ''), code: `${code}\nreturn { ${Object.entries(names).map(([k, v]) => `${JSON.stringify(k)}: ${v}`).join(', ')} };` });
+}
+
+// fonts that are built into iCUE itself: take the nearest one of the tablet
+html = html.replace(/url\(\s*["']?qrc:\/fonts\/([\w-]+)\.\w+["']?\s*\)(\s*format\([^)]*\))?/g, (all, n) => (/bold/i.test(n) ? 'local("Open Sans Bold"), local("Roboto Bold"), local("Roboto-Bold")' : 'local("Open Sans"), local("Roboto"), local("Roboto-Regular")'));
+
 // --- Plugins and permissions ------------------------------------------------------------------
 const wanted = (manifest.required_plugins || []).map((s) => { const n = String(s).split(':')[0].split('.').pop().toLowerCase(); return n[0].toUpperCase() + n.slice(1); });
 const missing = wanted.filter((n) => !KNOWN[n]);
@@ -96,7 +117,7 @@ const missing = wanted.filter((n) => !KNOWN[n]);
 (async () => {
   const state = await (await fetch(PANEL + '/api/state')).json().catch(() => ({}));
   const rest = Object.fromEntries(Object.entries(files).filter(([k]) => !/^(index\.html|manifest\.json)$/.test(k)).map(([k, b]) => [k, { type: type(k), data: b.toString('base64') }]));
-  const widget = { uniqueId: 'tableston-' + manifest.id, language: 'ru', properties, settings: opt.set, translations, files: rest, plugins: wanted, state: { pc: state.pc, media: state.media } };
+  const widget = { uniqueId: 'tableston-' + manifest.id, language: 'ru', properties, settings: opt.set, translations, modules, files: rest, plugins: wanted, state: { pc: state.pc, media: state.media } };
   const json = JSON.stringify(widget).replace(/</g, '\\u003c').replace(/[\u2028\u2029]/g, (c) => '\\u' + c.charCodeAt(0).toString(16));
   const runtime = fs.readFileSync(path.join(__dirname, 'runtime.js'), 'utf8').replace(/<\/script/gi, '<\\/script').replace('(__WIDGET__)', () => `(${json})`);
   const first = `<script>${runtime}</script>`;

@@ -1,6 +1,6 @@
 // The iCUE side of the widget API (docs.elgato.com/icue/widgets), on top of PhoneBox's
 // `window.phonebox`. install.js puts this in front of the widget's own scripts and fills in
-// __WIDGET__: { uniqueId, language, properties, settings, translations, files, plugins, state }.
+// __WIDGET__: { uniqueId, language, properties, settings, translations, modules, files, plugins, state }.
 //
 // Only what is really there is announced: a plugin that is missing keeps its *_initialized flag
 // unset, so a widget can tell.
@@ -137,6 +137,8 @@
     window[`plugin${n}_initialized`] = false;
     window[`plugin${n}Events`] = {};
   }
+
+  for (const m of W.modules || []) guard(() => { window[m.name] = new Function('tr', m.code)(text); });
 
   // --- Settings become global variables -----------------------------------------------
   const evaluate = (source) => {
