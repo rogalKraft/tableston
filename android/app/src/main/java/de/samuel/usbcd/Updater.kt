@@ -19,6 +19,8 @@ object Updater {
     /** Принимает APK ровно в [size] байт и отдаёт его системе; ошибка – исключение. */
     fun install(context: Context, inp: InputStream, size: Long) {
         val installer = context.packageManager.packageInstaller
+        // прежние попытки, которые так и ждут ответа, мешают новой
+        installer.mySessions.forEach { runCatching { installer.abandonSession(it.sessionId) } }
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
             setAppPackageName(context.packageName)
             setSize(size)
