@@ -14,6 +14,10 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/rogalKraft/tableston/releases"><img src="https://img.shields.io/badge/%D0%A1%D0%BA%D0%B0%D1%87%D0%B0%D1%82%D1%8C-%D0%B4%D0%BB%D1%8F%20Windows%2011-f0a060?style=for-the-badge" alt="Скачать для Windows 11"></a>
+</p>
+
+<p align="center">
   <a href="#что-умеет">Что умеет</a> ·
   <a href="#установка">Установка</a> ·
   <a href="#если-не-работает">Если не работает</a> ·
@@ -103,6 +107,7 @@ flowchart LR
 | [Сборка, настройки и журналы](docs/build.md) | собрать установщик, где лежат файлы |
 | [Устройство](docs/architecture.md) | части проекта, протокол, первое подключение |
 | [Виджеты iCUE](docs/widgets.md) | что поддерживается, безопасность, командная строка |
+| [Что нового](CHANGELOG.md) | изменения по версиям |
 
 ## На чём построен
 
@@ -130,7 +135,7 @@ Tableston turns an Android tablet into a second touch screen and a desk panel fo
 - **Dictation:** speak into the PC or the tablet, the text appears at the cursor. Recognition runs on your PC.
 - **Keyboard:** an on-screen keyboard on the tablet types on the PC, English and Russian.
 
-There is no ready-made download yet: one command builds the setup, see [docs/build.md](docs/build.md) (in Russian). Run the setup, turn on USB debugging on the tablet, plug in the cable once and press “Use as a screen”. The interface is in English and Russian, switch it under Program → Language.
+**[Download the setup](https://github.com/rogalKraft/tableston/releases).** It is built on GitHub from this repository and has no publisher signature yet, so Windows may show “Windows protected your PC”: choose More info → Run anyway. Run the setup, turn on USB debugging on the tablet, plug in the cable once and press “Use as a screen”. The interface is in English and Russian, switch it under Program → Language.
 
 Tested with a Galaxy Tab S6 (Android 12) and an NVIDIA graphics card only.
 
