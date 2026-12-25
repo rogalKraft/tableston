@@ -26,6 +26,11 @@ pub fn run(args: &[String]) -> i32 {
             0
         }
         ["track-devices"] => track(&cfg),
+        // not an adb command: tableston-bridge update <file.apk>
+        ["update", apk] => match std::path::absolute(apk) {
+            Ok(p) => reply(ask(&format!("update {}", p.display()))),
+            Err(e) => reply(Some(e.to_string())),
+        },
         ["-s", serial, rest @ ..] if *serial == WIFI_SERIAL => wifi(&cfg, rest),
         ["-s", _, "forward", port, ..] if port.starts_with("tcp:") => {
             // the cable takes over: free the port the bridge may still be listening on

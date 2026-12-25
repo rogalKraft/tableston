@@ -33,10 +33,12 @@ import kotlin.concurrent.thread
  *   V, A – картинка и звук: передаются локальному StreamServer
  *   P – ответ на panel <номер>: труба от WebView к PhoneBox на ПК
  *   R – ответ на voice <номер>: длина (4 байта) и запись WAV; потом строка said или unsaid
+ *   U – новая версия приложения: длина (4 байта) и APK; второй байт 1 – принято (см. Updater)
  * Ключ приходит только через ".Connect", который может открыть лишь adb-shell.
  */
 object Bridge {
     const val PORT = 27190
+    private const val MAX_APK = 100_000_000L
     private const val PANEL_PORT = 8767
     private const val TAG = "Tableston"
     private const val ALIAS = "tableston-bridge"
@@ -64,6 +66,11 @@ object Bridge {
     private val answers = ConcurrentHashMap<Int, java.util.concurrent.SynchronousQueue<String>>()
 
     private val prefs get() = app.getSharedPreferences("bridge", Context.MODE_PRIVATE)
+
+    /** Строка для журнала моста на ПК. */
+    fun report(text: String) {
+        thread(name = "bridge-log") { control?.send("log " + text.replace('\n', ' ').take(300)) }
+    }
 
     /** Команда на ПК по имени; что она делает, записано там (actions.json). */
     fun run(action: String) {
@@ -193,6 +200,14 @@ object Bridge {
                 out.flush()
                 s.soTimeout = 5000
                 inp.read() // ПК закроет соединение, когда всё прочитает
+            }
+            'U' -> {
+                accept(out)
+                s.soTimeout = 15000
+                val size = inp.readInt().toLong()
+                if (size !in 1..MAX_APK) return
+                Updater.install(app, inp, size)
+                accept(out) // принято целиком; дальше решает система
             }
             'P' -> waiting.remove(id)?.use { web ->
                 accept(out)

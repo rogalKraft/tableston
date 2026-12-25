@@ -112,6 +112,7 @@ async fn command(sh: &Arc<Shared>, cmd: &str) -> String {
     let r = match name {
         "hello" => Ok(()),
         "list" => return list(sh),
+        "update" => update(sh, arg).await,
         "cable" if !cable(sh) => Err(anyhow::anyhow!("no cable")),
         "cable" => Ok(()),
         "start" => start_app(sh, arg).await,
@@ -384,6 +385,8 @@ async fn control(sh: &Arc<Shared>, via: Via, addr: SocketAddr) -> Result<()> {
                             let _ = tx.send(answer);
                         }
                     });
+                } else if let Some(text) = line.strip_prefix("log ") {
+                    log(&format!("tablet: {text}"));
                 } else if let Some(name) = line.strip_prefix("run ") {
                     if let Err(e) = crate::actions::run(name) {
                         log(&e);
@@ -402,6 +405,20 @@ async fn control(sh: &Arc<Shared>, via: Via, addr: SocketAddr) -> Result<()> {
         }
         w.flush().await?;
     }
+}
+
+/// Sends a new version of the app. Android only accepts it when it is signed like the old one.
+async fn update(sh: &Shared, path: &str) -> Result<()> {
+    let apk = std::fs::read(path).with_context(|| path.to_string())?;
+    let addr = lock(&sh.link).as_ref().map(|l| l.addr).context("tablet not connected")?;
+    let mut s = dial(sh, addr, b'U', 0).await?;
+    s.write_u32(u32::try_from(apk.len())?).await?;
+    s.write_all(&apk).await?;
+    s.flush().await?;
+    let mut ok = [0u8; 1];
+    timeout(Duration::from_secs(60), s.read_exact(&mut ok)).await.context("no answer")?.context("tablet refused the update")?;
+    log(&format!("update sent: {} bytes", apk.len()));
+    Ok(())
 }
 
 /// Fetches a recording from the tablet, lets Hex read it and types the result.
