@@ -61,6 +61,12 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     /** Картинка ПК и всё, что лежит прямо на ней */
     private lateinit var stage: FrameLayout
     private lateinit var shell: Shell
+    /** Без него Wi-Fi планшета засыпает между кадрами и задержка скачет */
+    private val wifiLock by lazy {
+        applicationContext.getSystemService(android.net.wifi.WifiManager::class.java)
+            .createWifiLock(android.net.wifi.WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "Tableston")
+            .apply { setReferenceCounted(false) }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -68,6 +74,8 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         live?.takeIf { it !== this }?.let { it.server?.stop(); it.finishAndRemoveTask() }
         live = this
         CrashLog.install(this)
+        Bridge.start(this)
+        Bridge.takeKey(intent)
         Auth.takeFrom(intent)
         // Rest eines abgebrochenen Laufs zurücknehmen; der PC schaltet bei Bedarf neu ein
         dnd = TabletDnd(this).also { it.release() }
@@ -413,18 +421,21 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
 
     override fun onStart() {
         super.onStart()
+        wifiLock.acquire()
         camera?.setForeground(true)
     }
 
     override fun onStop() {
         // im Hintergrund sperrt Android die Kamera – sauber beenden
         camera?.setForeground(false)
+        if (wifiLock.isHeld) wifiLock.release()
         super.onStop()
     }
 
     /** Vom PC erneut gestartet (App lief schon): neues Sitzungsgeheimnis übernehmen. */
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
+        Bridge.takeKey(intent)
         Auth.takeFrom(intent)
         shell.takeConfig(intent)
         shell.closeOverlays()

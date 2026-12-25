@@ -1,0 +1,461 @@
+//! The bridge role: finds the tablet, keeps the control connection, carries the streams.
+//! The tablet's half and the wire format: android/…/Bridge.kt.
+use crate::{hex, unhex, Config, NO_WINDOW, PIPE, WIFI_SERIAL};
+use anyhow::{bail, Context, Result};
+use sha2::{Digest, Sha256};
+use std::collections::HashMap;
+use std::net::SocketAddr;
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::net::{TcpListener, TcpStream, UdpSocket};
+use tokio::sync::{mpsc, Notify};
+use tokio::time::timeout;
+use tokio_rustls::client::TlsStream;
+use tokio_rustls::rustls;
+
+const PORT: u16 = 27190;
+/// local end of `adb forward` to the tablet's bridge port
+const USB_PORT: u16 = 27192;
+const VIDEO_PORT: u16 = 27183;
+/// Wi-Fi hiccups shorter than this do not make the tablet disappear for USBCD
+const GRACE: Duration = Duration::from_secs(10);
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Via {
+    Usb,
+    Wifi,
+}
+
+struct Link {
+    via: Via,
+    addr: SocketAddr,
+    tx: mpsc::UnboundedSender<String>,
+}
+
+struct Shared {
+    cfg: Mutex<Config>,
+    /// `serial, state` from the real adb
+    devices: Mutex<Vec<(String, String)>>,
+    link: Mutex<Option<Link>>,
+    wifi_seen: Mutex<Option<Instant>>,
+    listeners: Mutex<HashMap<u16, tokio::task::JoinHandle<()>>>,
+    started: Notify,
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+pub fn log(msg: &str) {
+    use std::io::Write;
+    let p = crate::dir().join("bridge.log");
+    if std::fs::metadata(&p).is_ok_and(|m| m.len() > 1_000_000) {
+        let _ = std::fs::rename(&p, p.with_extension("old.log"));
+    }
+    let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(p) {
+        let _ = writeln!(f, "{t} {msg}");
+    }
+}
+
+pub fn run() -> Result<()> {
+    tokio::runtime::Builder::new_multi_thread().worker_threads(3).enable_all().build()?.block_on(serve())
+}
+
+async fn serve() -> Result<()> {
+    // only one bridge: the first instance of the pipe belongs to exactly one process
+    let first = tokio::net::windows::named_pipe::ServerOptions::new().first_pipe_instance(true).create(PIPE)?;
+    let sh = Arc::new(Shared {
+        cfg: Mutex::new(Config::load()?),
+        devices: Mutex::default(),
+        link: Mutex::default(),
+        wifi_seen: Mutex::default(),
+        listeners: Mutex::default(),
+        started: Notify::new(),
+    });
+    log("started");
+    tokio::spawn(watch_adb(sh.clone()));
+    tokio::spawn(keep_link(sh.clone()));
+    let mut pipe = first;
+    loop {
+        pipe.connect().await?;
+        let client = pipe;
+        pipe = tokio::net::windows::named_pipe::ServerOptions::new().create(PIPE)?;
+        let sh = sh.clone();
+        tokio::spawn(async move {
+            let mut r = BufReader::new(client);
+            let mut line = String::new();
+            if timeout(Duration::from_secs(5), r.read_line(&mut line)).await.is_ok() {
+                let answer = command(&sh, line.trim()).await;
+                let _ = r.write_all(answer.as_bytes()).await;
+                let _ = r.flush().await;
+                // waits until the client has read everything
+                let _ = timeout(Duration::from_secs(2), r.read_line(&mut line)).await;
+            }
+        });
+    }
+}
+
+// --- Commands from the adb role -------------------------------------------------
+
+async fn command(sh: &Arc<Shared>, cmd: &str) -> String {
+    let (name, arg) = cmd.split_once(' ').unwrap_or((cmd, ""));
+    let r = match name {
+        "hello" => Ok(()),
+        "list" => return list(sh),
+        "start" => start_app(sh, arg).await,
+        "listen" => listen(sh, arg).await,
+        "unlisten" => {
+            if let Some(t) = arg.parse().ok().and_then(|p: u16| lock(&sh.listeners).remove(&p)) {
+                t.abort();
+                let _ = t.await; // the port is free only after this
+            }
+            Ok(())
+        }
+        _ => Err(anyhow::anyhow!("unknown command")),
+    };
+    r.map_or_else(|e| format!("{e:#}"), |()| "ok".into())
+}
+
+fn cable(sh: &Shared) -> bool {
+    let serial = lock(&sh.cfg).serial.clone();
+    lock(&sh.devices).iter().any(|(s, st)| *s == serial && st == "device")
+}
+
+fn list(sh: &Shared) -> String {
+    let mut out: String = lock(&sh.devices)
+        .iter()
+        .filter(|(s, _)| !s.contains("_adb-tls-"))
+        .map(|(s, st)| format!("{s}\t{st}\n"))
+        .collect();
+    let wifi = lock(&sh.link).as_ref().is_some_and(|l| l.via == Via::Wifi)
+        || lock(&sh.wifi_seen).is_some_and(|t| t.elapsed() < GRACE);
+    if wifi && !cable(sh) {
+        out += &format!("{WIFI_SERIAL}\tdevice\n");
+    }
+    out
+}
+
+async fn start_app(sh: &Shared, token: &str) -> Result<()> {
+    if unhex(token).is_none() {
+        bail!("bad token");
+    }
+    let done = sh.started.notified();
+    match lock(&sh.link).as_ref() {
+        Some(l) => l.tx.send(format!("start {token}"))?,
+        None => bail!("tablet not connected"),
+    }
+    timeout(Duration::from_secs(8), done).await.context("tablet did not answer")
+}
+
+/// Stands in for `adb forward tcp:port tcp:port`.
+async fn listen(sh: &Arc<Shared>, port: &str) -> Result<()> {
+    let port: u16 = port.parse()?;
+    if lock(&sh.listeners).get(&port).is_some_and(|t| !t.is_finished()) {
+        return Ok(());
+    }
+    let l = TcpListener::bind(("127.0.0.1", port)).await?;
+    let kind = if port == VIDEO_PORT { b'V' } else { b'A' };
+    let s = sh.clone();
+    let task = tokio::spawn(async move {
+        while let Ok((local, _)) = l.accept().await {
+            let sh = s.clone();
+            tokio::spawn(async move {
+                let addr = lock(&sh.link).as_ref().map(|l| l.addr);
+                let Some(addr) = addr else { return };
+                match dial(&sh, addr, kind, 0).await {
+                    Ok(remote) => join(local, remote).await,
+                    Err(e) => log(&format!("stream {}: {e:#}", kind as char)),
+                }
+            });
+        }
+    });
+    lock(&sh.listeners).insert(port, task);
+    Ok(())
+}
+
+async fn join(mut a: TcpStream, mut b: TlsStream<TcpStream>) {
+    let _ = a.set_nodelay(true);
+    let _ = tokio::io::copy_bidirectional_with_sizes(&mut a, &mut b, 64 * 1024, 64 * 1024).await;
+}
+
+// --- Real adb: is the cable there? ------------------------------------------------
+
+fn adb(sh: &Shared) -> tokio::process::Command {
+    let mut c = tokio::process::Command::new(&lock(&sh.cfg).adb);
+    c.creation_flags(NO_WINDOW).kill_on_drop(true).stdin(std::process::Stdio::null());
+    c
+}
+
+async fn adb_run(sh: &Shared, args: &[&str]) -> Result<String> {
+    let serial = lock(&sh.cfg).serial.clone();
+    let out = timeout(Duration::from_secs(10), adb(sh).args(["-s", &serial]).args(args).output())
+        .await
+        .context("adb does not answer")??;
+    if !out.status.success() {
+        bail!("adb {}: {}", args[0], String::from_utf8_lossy(&out.stderr).trim());
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+async fn watch_adb(sh: Arc<Shared>) {
+    loop {
+        if let Err(e) = track(&sh).await {
+            log(&format!("adb: {e:#}"));
+        }
+        lock(&sh.devices).clear();
+        tokio::time::sleep(Duration::from_secs(2)).await;
+    }
+}
+
+async fn track(sh: &Shared) -> Result<()> {
+    let mut child = adb(sh)
+        .arg("track-devices")
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()?;
+    let mut out = child.stdout.take().context("no output")?;
+    loop {
+        let mut n = [0u8; 4];
+        out.read_exact(&mut n).await?;
+        let mut body = vec![0; usize::from_str_radix(std::str::from_utf8(&n)?, 16)?];
+        out.read_exact(&mut body).await?;
+        *lock(&sh.devices) = String::from_utf8_lossy(&body)
+            .lines()
+            .filter_map(|l| l.split_once('\t'))
+            .map(|(s, st)| (s.to_string(), st.trim().to_string()))
+            .collect();
+    }
+}
+
+// --- Link ------------------------------------------------------------------------
+
+async fn keep_link(sh: Arc<Shared>) {
+    let mut provisioned: Option<Instant> = None;
+    let mut last_error = String::new();
+    loop {
+        let via = if cable(&sh) { Via::Usb } else { Via::Wifi };
+        let r = match via {
+            Via::Usb => usb(&sh, &mut provisioned).await,
+            Via::Wifi => wifi(&sh).await,
+        };
+        *lock(&sh.link) = None;
+        if let Err(e) = r {
+            let e = format!("{via:?}: {e:#}");
+            if e != last_error {
+                log(&e);
+                last_error = e;
+            }
+        } else {
+            last_error.clear();
+        }
+        tokio::time::sleep(Duration::from_millis(700)).await;
+    }
+}
+
+async fn usb(sh: &Arc<Shared>, provisioned: &mut Option<Instant>) -> Result<()> {
+    adb_run(sh, &["forward", &format!("tcp:{USB_PORT}"), &format!("tcp:{PORT}")]).await?;
+    let r = control(sh, Via::Usb, SocketAddr::from(([127, 0, 0, 1], USB_PORT))).await;
+    if r.is_err() && provisioned.is_none_or(|t| t.elapsed() > Duration::from_secs(30)) {
+        // first time, app reinstalled or not running: hand over the key again
+        *provisioned = Some(Instant::now());
+        let c = lock(&sh.cfg).clone();
+        lock(&sh.cfg).pin.clear();
+        let activity = format!("{}/{}.Connect", c.package, c.package);
+        adb_run(
+            sh,
+            &[
+                "shell", "am", "start", "-n", &activity, "--es", "bridge_key", &c.key, "--es", "panel_url",
+                "https://127.0.0.1:8767/panel/", "--es", "panel_pin", &c.panel_pin,
+            ],
+        )
+        .await?;
+        log("tablet paired over the cable");
+    }
+    r
+}
+
+async fn wifi(sh: &Arc<Shared>) -> Result<()> {
+    if unhex(&lock(&sh.cfg).pin).is_none() {
+        bail!("not paired yet: plug in the cable once");
+    }
+    let ip = lock(&sh.cfg).ip.clone();
+    let first = match ip.parse() {
+        Ok(ip) => control(sh, Via::Wifi, SocketAddr::new(ip, PORT)).await,
+        Err(_) => Err(anyhow::anyhow!("address unknown")),
+    };
+    let Err(e) = first else { return Ok(()) };
+    let found = search().await.with_context(|| format!("{e:#}"))?;
+    if found.ip().to_string() == ip {
+        return Err(e);
+    }
+    control(sh, Via::Wifi, found).await?;
+    Ok(())
+}
+
+/// Asks the local network where the tablet is. Whoever answers still has to prove itself
+/// with the pinned certificate.
+async fn search() -> Result<SocketAddr> {
+    let u = UdpSocket::bind("0.0.0.0:0").await?;
+    u.set_broadcast(true)?;
+    u.send_to(b"tableston?", ("255.255.255.255", PORT)).await?;
+    let mut buf = [0u8; 64];
+    let (n, from) = timeout(Duration::from_secs(2), u.recv_from(&mut buf)).await.context("tablet not found")??;
+    if &buf[..n] != b"tableston!" {
+        bail!("strange answer from {from}");
+    }
+    Ok(SocketAddr::new(from.ip(), PORT))
+}
+
+/// Holds the control connection until it breaks or the other way (cable / Wi-Fi) is wanted.
+async fn control(sh: &Arc<Shared>, via: Via, addr: SocketAddr) -> Result<()> {
+    let stream = dial(sh, addr, b'C', 0).await?;
+    let (r, mut w) = tokio::io::split(stream);
+    let mut lines = BufReader::new(r).lines();
+    let (tx, mut rx) = mpsc::unbounded_channel::<String>();
+    *lock(&sh.link) = Some(Link { via, addr, tx });
+    log(&format!("connected: {via:?} {addr}"));
+    if via == Via::Wifi {
+        remember_ip(sh, addr.ip().to_string());
+    } else if let Ok(o) = adb_run(sh, &["shell", "ip", "-f", "inet", "addr", "show", "wlan0"]).await {
+        if let Some(ip) = o.split("inet ").nth(1).and_then(|s| s.split('/').next()) {
+            remember_ip(sh, ip.trim().to_string());
+        }
+    }
+    let mut tick = tokio::time::interval(Duration::from_secs(2));
+    let mut heard = Instant::now();
+    loop {
+        tokio::select! {
+            _ = tick.tick() => {
+                if cable(sh) != (via == Via::Usb) {
+                    log("switching between cable and Wi-Fi");
+                    return Ok(());
+                }
+                if heard.elapsed() > Duration::from_secs(7) {
+                    bail!("tablet went silent");
+                }
+                w.write_all(b"ping\n").await?;
+            }
+            Some(line) = rx.recv() => w.write_all(format!("{line}\n").as_bytes()).await?,
+            line = lines.next_line() => {
+                let Some(line) = line? else { bail!("tablet closed the connection") };
+                heard = Instant::now();
+                if via == Via::Wifi {
+                    *lock(&sh.wifi_seen) = Some(heard);
+                }
+                if line == "ok" {
+                    sh.started.notify_waiters();
+                } else if let Some(id) = line.strip_prefix("panel ").and_then(|s| s.parse::<u32>().ok()) {
+                    let sh = sh.clone();
+                    tokio::spawn(async move {
+                        let port = lock(&sh.cfg).panel_port;
+                        let Ok(local) = TcpStream::connect(("127.0.0.1", port)).await else { return };
+                        if let Ok(remote) = dial(&sh, addr, b'P', id).await {
+                            join(local, remote).await;
+                        }
+                    });
+                }
+            }
+        }
+        w.flush().await?;
+    }
+}
+
+fn remember_ip(sh: &Shared, ip: String) {
+    let mut c = lock(&sh.cfg);
+    if c.ip != ip && ip.parse::<std::net::IpAddr>().is_ok() {
+        c.ip = ip;
+        let _ = c.save();
+    }
+}
+
+async fn dial(sh: &Shared, addr: SocketAddr, kind: u8, id: u32) -> Result<TlsStream<TcpStream>> {
+    let (key, pin) = {
+        let c = lock(&sh.cfg);
+        (unhex(&c.key).context("bad key")?, unhex(&c.pin))
+    };
+    if pin.is_none() && !addr.ip().is_loopback() {
+        bail!("not paired");
+    }
+    let tcp = timeout(Duration::from_secs(3), TcpStream::connect(addr)).await.context("no connection")??;
+    tcp.set_nodelay(true)?;
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let check = Arc::new(Pinned { pin, seen: Mutex::default(), provider: provider.clone() });
+    let tls = rustls::ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()?
+        .dangerous()
+        .with_custom_certificate_verifier(check.clone())
+        .with_no_client_auth();
+    let name = rustls::pki_types::ServerName::try_from("tableston.local")?;
+    let connector = tokio_rustls::TlsConnector::from(Arc::new(tls));
+    let mut s = timeout(Duration::from_secs(5), connector.connect(name, tcp)).await.context("TLS timeout")??;
+    let mut head = Vec::from(key);
+    head.push(kind);
+    head.extend(id.to_be_bytes());
+    s.write_all(&head).await?;
+    s.flush().await?;
+    let mut ok = [0u8; 1];
+    timeout(Duration::from_secs(5), s.read_exact(&mut ok)).await.context("no answer")??;
+    if ok[0] != 1 {
+        bail!("tablet rejects the key");
+    }
+    if pin.is_none() {
+        // reached through the cable, which USB debugging already authenticates: trust and remember
+        let seen = *lock(&check.seen);
+        if let Some(p) = seen {
+            let mut c = lock(&sh.cfg);
+            c.pin = hex(&p);
+            c.save()?;
+        }
+    }
+    Ok(s)
+}
+
+/// Accepts exactly the tablet's certificate, whatever its name or dates say.
+#[derive(Debug)]
+struct Pinned {
+    pin: Option<[u8; 32]>,
+    seen: Mutex<Option<[u8; 32]>>,
+    provider: Arc<rustls::crypto::CryptoProvider>,
+}
+
+impl rustls::client::danger::ServerCertVerifier for Pinned {
+    fn verify_server_cert(
+        &self,
+        cert: &rustls::pki_types::CertificateDer<'_>,
+        _: &[rustls::pki_types::CertificateDer<'_>],
+        _: &rustls::pki_types::ServerName<'_>,
+        _: &[u8],
+        _: rustls::pki_types::UnixTime,
+    ) -> Result<rustls::client::danger::ServerCertVerified, rustls::Error> {
+        let sha: [u8; 32] = Sha256::digest(cert.as_ref()).into();
+        *lock(&self.seen) = Some(sha);
+        if self.pin.is_some_and(|p| p != sha) {
+            return Err(rustls::Error::General("not the paired tablet".into()));
+        }
+        Ok(rustls::client::danger::ServerCertVerified::assertion())
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        m: &[u8],
+        c: &rustls::pki_types::CertificateDer<'_>,
+        d: &rustls::DigitallySignedStruct,
+    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+        rustls::crypto::verify_tls12_signature(m, c, d, &self.provider.signature_verification_algorithms)
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        m: &[u8],
+        c: &rustls::pki_types::CertificateDer<'_>,
+        d: &rustls::DigitallySignedStruct,
+    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+        rustls::crypto::verify_tls13_signature(m, c, d, &self.provider.signature_verification_algorithms)
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
+        self.provider.signature_verification_algorithms.supported_schemes()
+    }
+}

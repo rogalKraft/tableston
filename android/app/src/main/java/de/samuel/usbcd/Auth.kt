@@ -41,6 +41,11 @@ object Auth {
         parseHex(hex)?.let { token = it }
     }
 
+    /** Ключ сеанса, пришедший по мосту (Bridge уже проверил, что это наш ПК). */
+    fun set(hex: String) {
+        parseHex(hex)?.let { token = it }
+    }
+
     fun parseHex(hex: String): ByteArray? {
         if (hex.length != 64 || !hex.all { it in '0'..'9' || it in 'a'..'f' }) return null
         return ByteArray(32) { i -> hex.substring(2 * i, 2 * i + 2).toInt(16).toByte() }

@@ -3,6 +3,10 @@
 
     <!-- Nur für die lokale Verbindung über USB (adb forward auf 127.0.0.1) -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Мост к ПК по Wi-Fi: поиск в сети и работа без засыпания Wi-Fi -->
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- Webcam für den PC: nur die Frontkamera, nur auf Anforderung (Schalter am PC) -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
