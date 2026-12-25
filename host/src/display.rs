@@ -47,7 +47,7 @@ fn enum_adapter(i: u32) -> Option<DISPLAY_DEVICEW> {
     }
 }
 
-/// Namen der Grafikchips (für das Log), ohne virtuelle Anzeigen (USBCD, Parsec …).
+/// Namen der Grafikchips (für das Log), ohne virtuelle Anzeigen (Tableston, Parsec …).
 pub fn adapter_names() -> Vec<String> {
     let mut v: Vec<String> = Vec::new();
     for i in 0..64 {

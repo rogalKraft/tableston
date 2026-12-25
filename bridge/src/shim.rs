@@ -6,6 +6,9 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 pub fn run(args: &[String]) -> i32 {
+    if args.first().is_some_and(|a| a == "widget") {
+        return crate::widget::run(&args[1..].iter().map(String::as_str).collect::<Vec<_>>());
+    }
     let cfg = match Config::load() {
         Ok(c) => c,
         Err(e) => {
@@ -26,6 +29,8 @@ pub fn run(args: &[String]) -> i32 {
             0
         }
         ["track-devices"] => track(&cfg),
+        // Tableston found a tablet on the cable that may be used: from now on it is WIFI_SERIAL
+        ["adopt", serial] => reply(ask(&format!("adopt {serial}"))),
         // not adb commands: dial <index> [long-press], update <file.apk>
         ["dial", rest @ ..] if !rest.is_empty() => reply(ask(&format!("dial {}", rest.join(" ")))),
         ["update", apk] => match std::path::absolute(apk) {
@@ -52,7 +57,7 @@ fn real(cfg: &Config, args: &[&str]) -> i32 {
     }
 }
 
-/// `serial<TAB>state` lines as USBCD should see them.
+/// `serial<TAB>state` lines as Tableston should see them.
 fn list(cfg: &Config) -> String {
     ask("list").unwrap_or_else(|| {
         // bridge not there: at least the cable keeps working
@@ -79,7 +84,7 @@ fn track(cfg: &Config) -> i32 {
     }
 }
 
-/// The commands USBCD uses, for the tablet behind the bridge.
+/// The commands Tableston uses, for the tablet behind the bridge.
 fn wifi(cfg: &Config, args: &[&str]) -> i32 {
     match args {
         ["forward", "--remove", port] => reply(ask(&format!("unlisten {}", port.trim_start_matches("tcp:")))),
@@ -97,10 +102,11 @@ fn wifi(cfg: &Config, args: &[&str]) -> i32 {
             }
             0
         }
-        ["shell", "settings", "get", ..] => say("Galaxy Tab S6"),
-        ["shell", "getprop", "ro.product.model"] => say("SM-T865"),
-        ["shell", "getprop", "ro.product.manufacturer"] => say("samsung"),
-        // display on/off: needs the cable; without it not an error for USBCD
+        ["install", .., apk] => reply(ask(&format!("install {apk}"))),
+        ["shell", "settings", "get", ..] => say(&cfg.name),
+        ["shell", "getprop", "ro.product.model"] => say(&cfg.model),
+        ["shell", "getprop", "ro.product.manufacturer"] => say(&cfg.maker),
+        // display on/off: needs the cable; without it not an error for Tableston
         ["shell", "input", ..] if ask("cable").as_deref() == Some("ok") => {
             real(cfg, &[&["-s", cfg.serial.as_str()], args].concat())
         }
@@ -190,7 +196,7 @@ fn ensure_bridge() {
     }
 }
 
-/// USBCD reads our output until every holder of the pipe is gone. The bridge outlives us, so it
+/// Tableston reads our output until every holder of the pipe is gone. The bridge outlives us, so it
 /// must not inherit our standard handles.
 fn keep_std_handles_private() {
     extern "system" {

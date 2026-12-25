@@ -1,10 +1,10 @@
-//! Webcam: eine Kamera des Tablets als „USBCD Tablet Webcam“ in Windows 11.
+//! Webcam: eine Kamera des Tablets als „Tableston Tablet Webcam“ in Windows 11.
 //!
-//! - Schalter im Menü (Standard: aus). Eingeschaltet legt USBCD über usbcd_cam.dll eine
-//!   virtuelle Kamera an – nur für diesen Nutzer und nur solange USBCD läuft. Sie wird nie
+//! - Schalter im Menü (Standard: aus). Eingeschaltet legt Tableston über tableston_cam.dll eine
+//!   virtuelle Kamera an – nur für diesen Nutzer und nur solange Tableston läuft. Sie wird nie
 //!   zur Standardkamera gemacht; man wählt sie in der jeweiligen App selbst aus.
 //! - Die Tablet-Kamera läuft nur, während eine App die Webcam wirklich benutzt: Dann
-//!   verbindet sich der Windows-Kameradienst mit der Pipe unten, USBCD bittet das Tablet
+//!   verbindet sich der Windows-Kameradienst mit der Pipe unten, Tableston bittet das Tablet
 //!   um Bilder (H.264), dekodiert sie mit FFmpeg zu NV12 1280×720 und reicht sie weiter.
 //! - Ohne Bild (Tablet nicht verbunden, ausgeschaltet, Zugriff verweigert …) zeigt die
 //!   Kamera ein Hinweisbild statt Schwarz.
@@ -22,12 +22,12 @@ use std::sync::mpsc::{sync_channel, SyncSender, TrySendError};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-// --- gemeinsam mit camera/src/lib.rs (usbcd_cam.dll) ---------------------------------
+// --- gemeinsam mit camera/src/lib.rs (tableston_cam.dll) ---------------------------------
 pub const WIDTH: u32 = 1280;
 pub const HEIGHT: u32 = 720;
 pub const FPS: u32 = 30;
 pub const FRAME_LEN: usize = (WIDTH * HEIGHT * 3 / 2) as usize;
-const PIPE_NAME: &str = r"\\.\pipe\USBCD-Kamera";
+const PIPE_NAME: &str = r"\\.\pipe\Tableston-Kamera";
 const MAGIC: &[u8; 4] = b"UCAM";
 /// Nur der Windows-Kameradienst (LocalService bzw. SYSTEM) darf lesen – andere Programme
 /// des Nutzers können das Kamerabild hier nicht abgreifen.
@@ -139,7 +139,7 @@ static MANAGER: AtomicBool = AtomicBool::new(false);
 
 pub fn camera_name() -> &'static str {
     // in beiden Sprachen gleich
-    "USBCD Tablet Webcam"
+    "Tableston Tablet Webcam"
 }
 
 /// Beim Start: Webcam einrichten, falls im Menü eingeschaltet.
@@ -402,8 +402,8 @@ pub fn on_tablet_state(payload: &[u8]) {
             "camdenied",
             tr("Kamerazugriff am Tablet verweigert", "Camera access denied on the tablet"),
             tr(
-                "Damit die Webcam ein Bild zeigt: am Tablet Einstellungen → Apps → USBCD → Berechtigungen → Kamera erlauben.",
-                "For the webcam to show a picture: on the tablet, open Settings → Apps → USBCD → Permissions and allow Camera.",
+                "Damit die Webcam ein Bild zeigt: am Tablet Einstellungen → Apps → Tableston → Berechtigungen → Kamera erlauben.",
+                "For the webcam to show a picture: on the tablet, open Settings → Apps → Tableston → Permissions and allow Camera.",
             ),
             Duration::from_secs(3600),
         );
@@ -614,7 +614,7 @@ fn start_decoder(rotation: u32) {
     request_key();
 }
 
-// --- virtuelle Kamera (usbcd_cam.dll) --------------------------------------------------
+// --- virtuelle Kamera (tableston_cam.dll) --------------------------------------------------
 
 #[cfg(windows)]
 mod dll {
@@ -640,7 +640,7 @@ mod dll {
     }
 
     pub fn start(name: &str) -> Result<Cam, String> {
-        let path = crate::config::exe_dir().join("usbcd_cam.dll");
+        let path = crate::config::exe_dir().join("tableston_cam.dll");
         if !path.exists() {
             return Err(format!("{} fehlt", path.display()));
         }
@@ -661,13 +661,13 @@ mod dll {
                     )
                     .to_string()
                 } else {
-                    format!("usbcd_cam.dll lädt nicht (Fehler {e})")
+                    format!("tableston_cam.dll lädt nicht (Fehler {e})")
                 });
             }
-            let s = GetProcAddress(m, c"UsbcdCamStart".as_ptr().cast());
-            let t = GetProcAddress(m, c"UsbcdCamStop".as_ptr().cast());
+            let s = GetProcAddress(m, c"TablestonCamStart".as_ptr().cast());
+            let t = GetProcAddress(m, c"TablestonCamStop".as_ptr().cast());
             let (Some(s), Some(t)) = (s, t) else {
-                return Err("usbcd_cam.dll ist veraltet".into());
+                return Err("tableston_cam.dll ist veraltet".into());
             };
             let start: StartFn =
                 std::mem::transmute::<unsafe extern "system" fn() -> isize, StartFn>(s);
@@ -761,8 +761,8 @@ fn manager() {
                         &format!(
                             "{}: {e}",
                             tr(
-                                "Die USBCD-Kamera konnte nicht angelegt werden",
-                                "The USBCD camera could not be created"
+                                "Die Tableston-Kamera konnte nicht angelegt werden",
+                                "The Tableston camera could not be created"
                             )
                         ),
                         Duration::from_secs(600),
@@ -829,8 +829,8 @@ fn placeholder_text(t: &TabletCam, other_cameras: bool) -> (&'static str, &'stat
         return (
             tr("Tablet ausgeschaltet", "Tablet switched off"),
             tr(
-                "Wieder einschalten: USBCD-Menü › Tablet wieder einschalten",
-                "Switch on again: USBCD menu › Switch tablet back on",
+                "Wieder einschalten: Tableston-Menü › Tablet wieder einschalten",
+                "Switch on again: Tableston menu › Switch tablet back on",
             ),
         );
     }
@@ -858,8 +858,8 @@ fn placeholder_text(t: &TabletCam, other_cameras: bool) -> (&'static str, &'stat
                 "Camera access not allowed on the tablet",
             ),
             tr(
-                "Tablet: Einstellungen › Apps › USBCD › Berechtigungen › Kamera",
-                "Tablet: Settings › Apps › USBCD › Permissions › Camera",
+                "Tablet: Einstellungen › Apps › Tableston › Berechtigungen › Kamera",
+                "Tablet: Settings › Apps › Tableston › Permissions › Camera",
             ),
         ),
         TabletCam::NoFrontCamera if other_cameras => (
@@ -868,8 +868,8 @@ fn placeholder_text(t: &TabletCam, other_cameras: bool) -> (&'static str, &'stat
                 "This tablet has no front camera",
             ),
             tr(
-                "Andere Kamera wählen: USBCD-Menü › Kamera für die Webcam",
-                "Pick another camera: USBCD menu › Camera for the webcam",
+                "Andere Kamera wählen: Tableston-Menü › Kamera für die Webcam",
+                "Pick another camera: Tableston menu › Camera for the webcam",
             ),
         ),
         TabletCam::NoFrontCamera => (
@@ -962,8 +962,8 @@ fn pipe_server() {
                         "security",
                         tr("Sicherheitswarnung", "Security warning"),
                         tr(
-                            "Ein anderes Programm belegt den Anschluss der USBCD-Webcam. Die Webcam bleibt aus. Bitte unbekannte Programme prüfen.",
-                            "Another program occupies the USBCD webcam connection. The webcam stays off. Please check for unknown programs.",
+                            "Ein anderes Programm belegt den Anschluss der Tableston-Webcam. Die Webcam bleibt aus. Bitte unbekannte Programme prüfen.",
+                            "Another program occupies the Tableston webcam connection. The webcam stays off. Please check for unknown programs.",
                         ),
                         Duration::from_secs(3600),
                     );
@@ -1043,7 +1043,7 @@ fn pipe_server() {}
 // beim Gegenüber ist die Schrift richtig herum.
 
 const LOGO_SIZE: usize = 128;
-/// USBCD-Logo (installer/USBCD-logo.png), 128×128 BGRA mit Transparenz
+/// Tableston-Logo (installer/Tableston-logo.png), 128×128 BGRA mit Transparenz
 static LOGO: &[u8] = include_bytes!("../assets/logo-128.bgra");
 /// Space Grotesk (SIL OFL 1.1) als feste Schnitte, umbenannt in „USBCD Grotesk …“
 static FONT_BOLD: &[u8] = include_bytes!("../assets/USBCDGrotesk-Bold.ttf");
@@ -1120,7 +1120,7 @@ fn load_fonts() {
     ONCE.call_once(|| {
         for f in [FONT_BOLD, FONT_MEDIUM, FONT_REGULAR] {
             let n = 0u32;
-            // nur für USBCD sichtbar, wird nicht in Windows installiert
+            // nur für Tableston sichtbar, wird nicht in Windows installiert
             let h = unsafe {
                 AddFontMemResourceEx(f.as_ptr().cast(), f.len() as u32, std::ptr::null(), &n)
             };
@@ -1211,7 +1211,7 @@ fn draw_text(bgra: &mut [u8], top: i32, status: &str, lines: &[&str]) {
         const PRIMARY: u32 = 0x001f_1f1f; // COLORREF (BGR)
         const SECONDARY: u32 = 0x006b_6b6b;
         let mut y = top + LOGO_SIZE as i32 + GAP_LOGO;
-        line("USBCD", bold, PRIMARY, y, TITLE_PX);
+        line("Tableston", bold, PRIMARY, y, TITLE_PX);
         y += TITLE_PX + GAP_TITLE;
         line(status, medium, PRIMARY, y, STATUS_PX);
         y += STATUS_PX + GAP_STATUS;

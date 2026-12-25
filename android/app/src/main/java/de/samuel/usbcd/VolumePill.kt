@@ -9,7 +9,7 @@ import android.view.View
 
 /**
  * Kleine Anzeige der Windows-Lautstärke des Tablet-Lautsprechers, nachdem eine
- * Lautstärketaste gedrückt wurde (Farben aus dem USBCD-Logo).
+ * Lautstärketaste gedrückt wurde (Farben aus dem Tableston-Logo).
  */
 class VolumePill(context: Context) : View(context) {
     private val density = resources.displayMetrics.density

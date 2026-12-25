@@ -3,7 +3,7 @@
 //! One program, two roles:
 //! - `tableston-bridge bridge`: background process that keeps the link to the tablet
 //!   (over the cable when it is plugged in, otherwise over Wi-Fi);
-//! - anything else: behaves like adb. USBCD is pointed here through `adb_path`. Calls for the
+//! - anything else: behaves like adb. Tableston is pointed here through `adb_path`. Calls for the
 //!   Wi-Fi tablet are answered by the bridge, all others go to the real adb.
 mod actions;
 mod cursor;
@@ -12,37 +12,59 @@ mod host;
 mod link;
 mod shim;
 mod voice;
+mod widget;
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
-/// Serial under which USBCD sees the tablet, over Wi-Fi and over the cable alike. (The name is
-/// older than the second half of that; it stays because USBCD remembers its settings by it.)
+/// Serial under which Tableston sees the tablet, over Wi-Fi and over the cable alike. (The name is
+/// older than the second half of that; it stays because Tableston remembers its settings by it.)
 pub const WIFI_SERIAL: &str = "tableston-wifi";
 pub const PIPE: &str = r"\\.\pipe\tableston-bridge";
 pub const NO_WINDOW: u32 = 0x0800_0000;
 
 #[derive(Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Config {
     /// real adb.exe
     pub adb: String,
-    /// serial of the tablet on the cable
+    /// serial of the tablet on the cable; empty until the first one is adopted
     pub serial: String,
     pub package: String,
+    /// what is installed on the tablet; it tells on every connection
     pub version_code: u32,
+    pub maker: String,
+    pub model: String,
+    pub name: String,
     /// PhoneBox: local HTTPS port and SHA-256 of its certificate
     pub panel_port: u16,
     pub panel_pin: String,
     /// shared secret, created here and handed to the tablet over the cable
-    #[serde(default)]
     pub key: String,
     /// SHA-256 of the tablet's certificate, learnt over the cable
-    #[serde(default)]
     pub pin: String,
     /// last known Wi-Fi address of the tablet
-    #[serde(default)]
     pub ip: String,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            adb: "adb".into(),
+            serial: String::new(),
+            package: "app.tableston".into(),
+            version_code: 0,
+            maker: String::new(),
+            model: String::new(),
+            name: String::new(),
+            panel_port: 8766,
+            panel_pin: String::new(),
+            key: String::new(),
+            pin: String::new(),
+            ip: String::new(),
+        }
+    }
 }
 
 pub fn dir() -> PathBuf {
@@ -52,8 +74,20 @@ pub fn dir() -> PathBuf {
 impl Config {
     pub fn load() -> Result<Self> {
         let p = dir().join("bridge.json");
-        let text = std::fs::read_to_string(&p).with_context(|| p.display().to_string())?;
-        let mut cfg: Config = serde_json::from_str(text.trim_start_matches('\u{feff}'))?;
+        let mut cfg: Config = match std::fs::read_to_string(&p) {
+            Ok(text) => serde_json::from_str(text.trim_start_matches('\u{feff}')).with_context(|| p.display().to_string())?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                std::fs::create_dir_all(dir())?;
+                Config::default()
+            }
+            Err(e) => return Err(e).with_context(|| p.display().to_string()),
+        };
+        if !std::path::Path::new(&cfg.adb).is_file() {
+            // the one that comes with the setup
+            if let Some(p) = std::env::current_exe()?.parent().map(|d| d.join("platform-tools").join("adb.exe")) {
+                cfg.adb = p.to_string_lossy().into_owned();
+            }
+        }
         if cfg.key.is_empty() {
             let mut k = [0u8; 32];
             getrandom::getrandom(&mut k).map_err(|e| anyhow::anyhow!("random: {e}"))?;

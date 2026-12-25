@@ -32,8 +32,8 @@ macro_rules! end_reason {
 }
 
 end_reason! {
-    /// Die USBCD-App auf dem Tablet ist nicht geöffnet (z. B. vom Nutzer geschlossen).
-    pub AppNotRunning => "USBCD-App ist auf dem Tablet nicht geöffnet";
+    /// Die Tableston-App auf dem Tablet ist nicht geöffnet (z. B. vom Nutzer geschlossen).
+    pub AppNotRunning => "Tableston-App ist auf dem Tablet nicht geöffnet";
     /// Verbindung abgerissen (Kabel gezogen, App geschlossen oder kurzer USB-Aussetzer).
     pub Disconnected => "Verbindung zum Tablet getrennt";
     /// Windows zeigt den Tablet-Monitor nicht als eigenen Bildschirm an (z. B. gespiegelt)
@@ -43,8 +43,8 @@ end_reason! {
     pub Unsupported => "Tablet kann das Bild nicht dekodieren";
     /// Im Menü „Tablet ausschalten“ gewählt.
     pub Paused => "Tablet ausgeschaltet";
-    /// Die App läuft, kennt aber das Geheimnis dieser USBCD-Sitzung nicht (z. B. von
-    /// Hand geöffnet, bevor USBCD lief) → mit Geheimnis neu starten.
+    /// Die App läuft, kennt aber das Geheimnis dieser Tableston-Sitzung nicht (z. B. von
+    /// Hand geöffnet, bevor Tableston lief) → mit Geheimnis neu starten.
     NeedsToken => "App kennt das Sitzungsgeheimnis nicht";
 }
 
@@ -120,8 +120,8 @@ fn connect_hello(cfg: &Config, launched: bool) -> Result<(TcpStream, Hello)> {
                 Err(AuthError::Outdated) => bail!(
                     "{}",
                     tr(
-                        "Die USBCD-App auf dem Tablet ist veraltet – bitte das Tablet neu anstecken, dann wird sie aktualisiert",
-                        "The USBCD app on the tablet is outdated – please reconnect the tablet so it gets updated"
+                        "Die Tableston-App auf dem Tablet ist veraltet – bitte das Tablet neu anstecken, dann wird sie aktualisiert",
+                        "The Tableston app on the tablet is outdated – please reconnect the tablet so it gets updated"
                     )
                 ),
                 Err(AuthError::Rejected) => {
@@ -134,8 +134,8 @@ fn connect_hello(cfg: &Config, launched: bool) -> Result<(TcpStream, Hello)> {
                         bail!(
                             "{}",
                             tr(
-                                "Die USBCD-App auf dem Tablet lehnt die Anmeldung ab. Bitte die App auf dem Tablet schließen und das Tablet neu anstecken.",
-                                "The USBCD app on the tablet rejects the sign-in. Please close the app on the tablet and reconnect the tablet."
+                                "Die Tableston-App auf dem Tablet lehnt die Anmeldung ab. Bitte die App auf dem Tablet schließen und das Tablet neu anstecken.",
+                                "The Tableston app on the tablet rejects the sign-in. Please close the app on the tablet and reconnect the tablet."
                             )
                         );
                     }
@@ -143,8 +143,8 @@ fn connect_hello(cfg: &Config, launched: bool) -> Result<(TcpStream, Hello)> {
                 Err(AuthError::Impostor) => bail!(
                     "{}",
                     tr(
-                        "Sicherheitswarnung: Eine andere App auf dem Tablet gibt sich als USBCD aus. Es wurde nichts übertragen. Bitte unbekannte Apps auf dem Tablet prüfen.",
-                        "Security warning: another app on the tablet pretends to be USBCD. Nothing was transmitted. Please check the tablet for unknown apps."
+                        "Sicherheitswarnung: Eine andere App auf dem Tablet gibt sich als Tableston aus. Es wurde nichts übertragen. Bitte unbekannte Apps auf dem Tablet prüfen.",
+                        "Security warning: another app on the tablet pretends to be Tableston. Nothing was transmitted. Please check the tablet for unknown apps."
                     )
                 ),
             }
@@ -159,8 +159,8 @@ fn connect_hello(cfg: &Config, launched: bool) -> Result<(TcpStream, Hello)> {
             bail!(
                 "{}",
                 tr(
-                    "Die USBCD-App auf dem Tablet antwortet nicht – ist das Tablet entsperrt?",
-                    "The USBCD app on the tablet does not respond – is the tablet unlocked?"
+                    "Die Tableston-App auf dem Tablet antwortet nicht – ist das Tablet entsperrt?",
+                    "The Tableston app on the tablet does not respond – is the tablet unlocked?"
                 )
             );
         }
@@ -168,7 +168,7 @@ fn connect_hello(cfg: &Config, launched: bool) -> Result<(TcpStream, Hello)> {
     }
 }
 
-/// Startet die App und übergibt ihr das Geheimnis dieser USBCD-Sitzung.
+/// Startet die App und übergibt ihr das Geheimnis dieser Tableston-Sitzung.
 fn start_app(cfg: &Config, adb: &Adb, serial: &str) -> Result<()> {
     // ".Connect" darf nur die adb-Shell öffnen – nur darüber nimmt die App das Geheimnis an
     let activity = format!("{}/.Connect", cfg.android_package);
@@ -448,7 +448,7 @@ fn run_inner(cfg: &Config, adb: &Adb, serial: &str, launch: bool) -> Result<()> 
         .get(serial)
         .and_then(|d| d.stream_fallback.clone());
     let Some(idx) = ladder::start_index(&steps, remembered.as_ref(), &sig, unix_now()) else {
-        crate::log!("Gemerkt: dieses Tablet kann das Bild nicht dekodieren (Zeile stream_fallback in usbcd.toml löschen = neu probieren)");
+        crate::log!("Gemerkt: dieses Tablet kann das Bild nicht dekodieren (Zeile stream_fallback in tableston.toml löschen = neu probieren)");
         send_unsupported(&mut sock);
         return Err(Unsupported.into());
     };
@@ -676,8 +676,8 @@ fn attach_monitor(cfg: &Config, w: u32, h: u32, hz: u32) -> Result<(display::Vir
             bail!(
                 "{}",
                 crate::i18n::tr(
-                    "Der virtuelle Monitor erscheint nicht – display_match in usbcd.toml prüfen",
-                    "The virtual monitor does not appear – check display_match in usbcd.toml"
+                    "Der virtuelle Monitor erscheint nicht – display_match in tableston.toml prüfen",
+                    "The virtual monitor does not appear – check display_match in tableston.toml"
                 )
             );
         }
@@ -841,8 +841,8 @@ impl Live {
             bail!(
                 "{}",
                 crate::i18n::tr(
-                    "Die Bildübertragung (FFmpeg) bricht ständig ab – encoder = \"software\" in usbcd.toml testen",
-                    "The picture transmission (FFmpeg) keeps stopping – try encoder = \"software\" in usbcd.toml"
+                    "Die Bildübertragung (FFmpeg) bricht ständig ab – encoder = \"software\" in tableston.toml testen",
+                    "The picture transmission (FFmpeg) keeps stopping – try encoder = \"software\" in tableston.toml"
                 )
             );
         }
@@ -1363,7 +1363,7 @@ impl Drop for ActiveDevice {
 static SLEPT_FOR_ENDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Windows fragt, ob es herunterfahren / neu starten / abmelden darf (`closing_us`: nur
-/// USBCD selbst soll schließen, z. B. für ein Update). Ab jetzt startet USBCD keine
+/// Tableston selbst soll schließen, z. B. für ein Update). Ab jetzt startet Tableston keine
 /// Hilfsprogramme mehr, und mit „Tablet mit dem PC-Bildschirm aus- und einschalten“ geht
 /// das Tablet-Display gleich aus – jetzt funktioniert Windows noch voll. Das geht direkt über
 /// den adb-Dienst, ohne ein neues Programm zu starten. Höchstens 1,5 s.
@@ -1563,7 +1563,7 @@ impl LayoutWatcher {
         let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let flag = stop.clone();
         std::thread::spawn(move || {
-            // erst warten, bis Windows und USBCD mit dem Anordnen fertig sind
+            // erst warten, bis Windows und Tableston mit dem Anordnen fertig sind
             let mut last = None;
             let mut size: Option<(u32, u32)> = None;
             // Lage direkt nach dem Verbinden. Liegt das Tablet dann nicht an der gemerkten

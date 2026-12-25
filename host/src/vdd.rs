@@ -74,7 +74,7 @@ pub fn mirror_mode(w: u32, h: u32, hz: u32, pc: Option<(u32, u32)>) -> Option<(u
 }
 
 /// Gespiegelt: Steht der gemeinsame Ausgang auf einer Auflösung im Seitenverhältnis des
-/// Tablets (bis 0.6.28 hat USBCD das selbst eingestellt, Windows merkt es sich), hat der
+/// Tablets (bis 0.6.28 hat Tableston das selbst eingestellt, Windows merkt es sich), hat der
 /// PC-Bildschirm schwarze Balken → zurück auf seine eigene Auflösung `pc`. Eine anders
 /// gewählte Auflösung bleibt.
 pub fn mirror_fix(current: (u32, u32), w: u32, h: u32, hz: u32, pc: Option<(u32, u32)>) -> Option<(u32, u32)> {
@@ -135,7 +135,7 @@ pub fn patch_settings(
     set_option(&x, "CustomEdid", if own_edid { "true" } else { "false" })
 }
 
-/// Fester Ort der Treiber-Einstellungen. Wird nur vom USBCD-Hilfsdienst geschrieben;
+/// Fester Ort der Treiber-Einstellungen. Wird nur vom Tableston-Hilfsdienst geschrieben;
 /// der Ordner ist per Setup nur für Administratoren beschreibbar.
 pub const SETTINGS_PATH: &str = r"C:\VirtualDisplayDriver\vdd_settings.xml";
 /// Eigene Monitor-Beschreibung (siehe edid.rs); der Treiber lädt sie bei `CustomEdid`.
@@ -216,8 +216,8 @@ pub fn ensure_settings(
         format!(
             "{SETTINGS_PATH} {}",
             crate::i18n::tr(
-                "nicht gefunden – Virtual Display Driver fehlt – USBCD-Setup erneut ausführen",
-                "not found – Virtual Display Driver missing – run the USBCD setup again"
+                "nicht gefunden – Virtual Display Driver fehlt – Tableston-Setup erneut ausführen",
+                "not found – Virtual Display Driver missing – run the Tableston setup again"
             )
         )
     })?;
@@ -225,7 +225,7 @@ pub fn ensure_settings(
     if new == old {
         return Ok(edid_changed);
     }
-    let backup = path.with_extension("xml.vor-usbcd");
+    let backup = path.with_extension("xml.before-tableston");
     if !backup.exists() {
         let _ = std::fs::write(&backup, &old);
     }
@@ -276,8 +276,8 @@ fn set_state(enable: bool) -> Result<()> {
         bail!(
             "{}",
             crate::i18n::tr(
-                "Virtual Display Driver nicht im Geräte-Manager gefunden – USBCD-Setup erneut ausführen",
-                "Virtual Display Driver not found in Device Manager – run the USBCD setup again"
+                "Virtual Display Driver nicht im Geräte-Manager gefunden – Tableston-Setup erneut ausführen",
+                "Virtual Display Driver not found in Device Manager – run the Tableston setup again"
             )
         );
     }

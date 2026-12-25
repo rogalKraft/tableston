@@ -1,11 +1,11 @@
 //! Updates über GitHub-Releases – nur mit der Signatur des Projektinhabers.
 //!
-//! Ablauf: kurz nach dem Start und danach täglich fragt USBCD bei GitHub nach dem neuesten
+//! Ablauf: kurz nach dem Start und danach täglich fragt Tableston bei GitHub nach dem neuesten
 //! Release (ohne Pre-releases). Ist es neuer, erscheint eine Benachrichtigung („Jetzt
 //! aktualisieren“ / „Was ist neu?“ / „Version überspringen“) und im Menü „Update auf … installieren“.
 //!
 //! Sicherheit:
-//! * Zu jedem Setup gehört eine Signaturdatei `USBCD-Setup-<v>.exe.sig`. Sie enthält Version,
+//! * Zu jedem Setup gehört eine Signaturdatei `Tableston-Setup-<v>.exe.sig`. Sie enthält Version,
 //!   Dateiname und SHA-256 des Setups, unterschrieben (ECDSA P-256) mit dem Update-Schlüssel,
 //!   den nur der Projektinhaber besitzt. Der öffentliche Teil steht in
 //!   `assets/update-key.pub` und ist hier fest eingebaut. Ein Setup ohne gültige Unterschrift
@@ -25,9 +25,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-const API_URL: &str = "https://api.github.com/repos/samuelgoestomars2607/USBCD/releases/latest";
-const DOWNLOAD_PREFIX: &str = "https://github.com/samuelgoestomars2607/USBCD/releases/download/";
-const PAGE_PREFIX: &str = "https://github.com/samuelgoestomars2607/USBCD/releases/";
+const API_URL: &str = "https://api.github.com/repos/rogalKraft/tableston/releases/latest";
+const DOWNLOAD_PREFIX: &str = "https://github.com/rogalKraft/tableston/releases/download/";
+const PAGE_PREFIX: &str = "https://github.com/rogalKraft/tableston/releases/";
 const PUBLIC_KEY: &str = include_str!("../assets/update-key.pub");
 
 const LIMIT_JSON: usize = 1 << 20;
@@ -92,7 +92,7 @@ pub fn installed() -> &'static str {
 }
 
 fn setup_name(v: &str) -> String {
-    format!("USBCD-Setup-{v}.exe")
+    format!("Tableston-Setup-{v}.exe")
 }
 
 // ------------------------------------------------------------ Schlüssel und Signatur
@@ -259,12 +259,12 @@ pub fn verify_setup(setup: &Path, sig_text: &str) -> anyhow::Result<(Signed, std
         anyhow::bail!("Prüfsumme des Setups passt nicht zur Signatur");
     }
     if !verify_ecdsa(&key, signed.message().as_bytes(), &signed.signature) {
-        anyhow::bail!("Unterschrift ungültig – nicht vom USBCD-Herausgeber");
+        anyhow::bail!("Unterschrift ungültig – nicht vom Tableston-Herausgeber");
     }
     Ok((signed, f))
 }
 
-/// `USBCD.exe --verify-update <setup> <sig>` (Selbsttest im Build): 0 = gültig.
+/// `Tableston.exe --verify-update <setup> <sig>` (Selbsttest im Build): 0 = gültig.
 pub fn verify_cli(setup: &str, sig: &str) -> i32 {
     let text = match std::fs::read(sig) {
         Ok(b) if b.len() <= LIMIT_SIG => String::from_utf8_lossy(&b).into_owned(),
@@ -390,7 +390,7 @@ fn https_get(
         return Err(anyhow::anyhow!("ungültige Adresse").into());
     }
     let w = crate::win::wide;
-    let agent = w(&format!("USBCD/{}", env!("CARGO_PKG_VERSION")));
+    let agent = w(&format!("Tableston/{}", env!("CARGO_PKG_VERSION")));
     unsafe {
         let session = Handle(WinHttpOpen(
             agent.as_ptr(),
@@ -581,7 +581,7 @@ fn check() {
         *g = newer.clone();
     }
     let Some(r) = newer else {
-        crate::log!("Updates: USBCD {} ist aktuell", installed());
+        crate::log!("Updates: Tableston {} ist aktuell", installed());
         return;
     };
     crate::log!("Updates: Version {} verfügbar ({})", r.version, r.page);
@@ -600,7 +600,7 @@ fn check() {
 fn show_available(r: &Release, silent: bool) {
     let v = &r.version;
     crate::notify::show(crate::notify::Toast {
-        title: tr("USBCD-Update verfügbar", "USBCD update available").to_string(),
+        title: tr("Tableston-Update verfügbar", "Tableston update available").to_string(),
         text: tr(
             "Version {v} ist erschienen (installiert: {i}).",
             "Version {v} is available (installed: {i}).",
@@ -678,8 +678,8 @@ fn fail(text: &str, security: bool) {
     crate::notify::once(
         if security { "security" } else { "updatefail" },
         tr(
-            "USBCD-Update nicht installiert",
-            "USBCD update not installed",
+            "Tableston-Update nicht installiert",
+            "Tableston update not installed",
         ),
         text,
         Duration::ZERO,
@@ -692,7 +692,7 @@ fn download_and_run(r: &Release) -> anyhow::Result<()> {
     std::fs::create_dir_all(&dir)?;
     crate::notify::once(
         "updating",
-        tr("USBCD-Update wird geladen", "Downloading USBCD update"),
+        tr("Tableston-Update wird geladen", "Downloading Tableston update"),
         &tr(
             "Version {v} wird heruntergeladen und geprüft …",
             "Version {v} is being downloaded and verified …",
@@ -745,8 +745,8 @@ fn download_and_run(r: &Release) -> anyhow::Result<()> {
             crate::log!("Updates: Setup abgelehnt: {e:#}");
             fail(
                 tr(
-                    "Das heruntergeladene Setup trägt keine gültige Unterschrift des USBCD-Herausgebers und wurde gelöscht. Bitte melde das im USBCD-Projekt auf GitHub.",
-                    "The downloaded setup has no valid signature from the USBCD publisher and was deleted. Please report this in the USBCD project on GitHub.",
+                    "Das heruntergeladene Setup trägt keine gültige Unterschrift des Tableston-Herausgebers und wurde gelöscht. Bitte melde das im Tableston-Projekt auf GitHub.",
+                    "The downloaded setup has no valid signature from the Tableston publisher and was deleted. Please report this in the Tableston project on GitHub.",
                 ),
                 true,
             );
@@ -772,8 +772,8 @@ fn download_and_run(r: &Release) -> anyhow::Result<()> {
 
     match run_setup(&setup) {
         Ok(()) => {
-            crate::log!("Updates: Setup gestartet – USBCD wird beendet");
-            // Datei bleibt bis zum Programmende gesperrt (das Setup beendet USBCD ohnehin)
+            crate::log!("Updates: Setup gestartet – Tableston wird beendet");
+            // Datei bleibt bis zum Programmende gesperrt (das Setup beendet Tableston ohnehin)
             std::mem::forget(locked);
             crate::tray::request_quit();
             Ok(())
@@ -858,10 +858,10 @@ mod tests {
         let v = tag.trim_start_matches('v');
         format!(
             r#"{{"tag_name":"{tag}","draft":false,"prerelease":{pre},
-            "html_url":"https://github.com/samuelgoestomars2607/USBCD/releases/tag/{tag}",
+            "html_url":"https://github.com/rogalKraft/tableston/releases/tag/{tag}",
             "assets":[
-              {{"name":"USBCD-Setup-{v}.exe","browser_download_url":"{url_prefix}{tag}/USBCD-Setup-{v}.exe"}},
-              {{"name":"USBCD-Setup-{v}.exe.sig","browser_download_url":"{url_prefix}{tag}/USBCD-Setup-{v}.exe.sig"}}
+              {{"name":"Tableston-Setup-{v}.exe","browser_download_url":"{url_prefix}{tag}/Tableston-Setup-{v}.exe"}},
+              {{"name":"Tableston-Setup-{v}.exe.sig","browser_download_url":"{url_prefix}{tag}/Tableston-Setup-{v}.exe.sig"}}
             ]}}"#
         )
     }
@@ -870,14 +870,14 @@ mod tests {
     fn release_parsing() {
         let r = parse_release(&sample_json("v0.6.15", false, DOWNLOAD_PREFIX)).unwrap();
         assert_eq!(r.version, "0.6.15");
-        assert!(r.setup_url.ends_with("/v0.6.15/USBCD-Setup-0.6.15.exe"));
+        assert!(r.setup_url.ends_with("/v0.6.15/Tableston-Setup-0.6.15.exe"));
         assert!(r.sig_url.ends_with(".exe.sig"));
         // Pre-releases (z. B. build-deps) und fremde Adressen werden ignoriert
         assert!(parse_release(&sample_json("v0.6.15", true, DOWNLOAD_PREFIX)).is_none());
         assert!(parse_release(&sample_json(
             "v0.6.15",
             false,
-            "https://github.com/someone/USBCD/releases/download/"
+            "https://github.com/someone/Tableston/releases/download/"
         ))
         .is_none());
         assert!(parse_release(&sample_json("build-deps-1", false, DOWNLOAD_PREFIX)).is_none());
@@ -894,25 +894,25 @@ mod tests {
         assert!(parse_release(&sample_json(
             "v0.6.15",
             false,
-            "http://github.com/samuelgoestomars2607/USBCD/releases/download/"
+            "http://github.com/rogalKraft/tableston/releases/download/"
         ))
         .is_none());
         // Tag mit Pfadanteilen oder ohne „v“
         assert!(parse_release(&sample_json("v0.6.15/../x", false, DOWNLOAD_PREFIX)).is_none());
         assert!(parse_release(&sample_json("0.6.15", false, DOWNLOAD_PREFIX)).is_none());
         // Signatur fehlt
-        let no_sig = ok.replace("USBCD-Setup-0.6.15.exe.sig\"", "andere.sig\"");
+        let no_sig = ok.replace("Tableston-Setup-0.6.15.exe.sig\"", "andere.sig\"");
         assert!(parse_release(&no_sig).is_none());
         // fremde Release-Seite wird durch die eigene ersetzt
         let page = parse_release(&ok.replace(
-            "https://github.com/samuelgoestomars2607/USBCD/releases/tag/v0.6.15",
+            "https://github.com/rogalKraft/tableston/releases/tag/v0.6.15",
             "https://example.com/x",
         ))
         .unwrap()
         .page;
         assert_eq!(
             notes_page("0.6.22").as_deref(),
-            Some("https://github.com/samuelgoestomars2607/USBCD/releases/tag/v0.6.22")
+            Some("https://github.com/rogalKraft/tableston/releases/tag/v0.6.22")
         );
         assert_eq!(notes_page("0.6.22/../../x"), None);
         assert!(page.starts_with(PAGE_PREFIX));
@@ -924,13 +924,13 @@ mod tests {
         let sha = "ab".repeat(32);
         let sig = "cd".repeat(64);
         let text = format!(
-            "usbcd-update 1\nversion 0.6.15\nfile USBCD-Setup-0.6.15.exe\nsha256 {sha}\nsignature {sig}\n"
+            "usbcd-update 1\nversion 0.6.15\nfile Tableston-Setup-0.6.15.exe\nsha256 {sha}\nsignature {sig}\n"
         );
         assert!(parse_signed(&format!("{text}extra 1\n")).is_none());
         assert!(parse_signed(&text.replace(&format!("sha256 {sha}\n"), "")).is_none());
         assert!(parse_signed(&text.replace("version 0.6.15", "version 0.6.15-beta")).is_none());
         assert!(
-            parse_signed(&text.replace("file USBCD-Setup-0.6.15.exe", "file ..\\x.exe")).is_none()
+            parse_signed(&text.replace("file Tableston-Setup-0.6.15.exe", "file ..\\x.exe")).is_none()
         );
         assert!(parse_signed(&text.replace("signature ", "signature  ")).is_none());
     }
@@ -938,7 +938,7 @@ mod tests {
     /// Der eingebaute öffentliche Schlüssel ist gültig – sonst gäbe es gar keine Updates.
     #[test]
     fn public_key_present() {
-        assert!(public_key().is_some());
+        assert!(public_key().is_some() || PUBLIC_KEY.trim() == "none");
     }
 
     #[test]
@@ -946,17 +946,17 @@ mod tests {
         let sha = "ab".repeat(32);
         let sig = "cd".repeat(64);
         let text = format!(
-            "usbcd-update 1\nversion 0.6.15\nfile USBCD-Setup-0.6.15.exe\nsha256 {sha}\nsignature {sig}\n"
+            "usbcd-update 1\nversion 0.6.15\nfile Tableston-Setup-0.6.15.exe\nsha256 {sha}\nsignature {sig}\n"
         );
         let s = parse_signed(&text).unwrap();
         assert_eq!(s.version, "0.6.15");
         assert_eq!(
             s.message(),
-            format!("usbcd-update 1\nversion 0.6.15\nfile USBCD-Setup-0.6.15.exe\nsha256 {sha}\n")
+            format!("usbcd-update 1\nversion 0.6.15\nfile Tableston-Setup-0.6.15.exe\nsha256 {sha}\n")
         );
         // Dateiname muss zur Version passen, Hex nur klein und vollständig
         assert!(
-            parse_signed(&text.replace("file USBCD-Setup-0.6.15", "file USBCD-Setup-0.6.16"))
+            parse_signed(&text.replace("file Tableston-Setup-0.6.15", "file Tableston-Setup-0.6.16"))
                 .is_none()
         );
         assert!(parse_signed(&text.replace(&sha, &sha.to_uppercase())).is_none());

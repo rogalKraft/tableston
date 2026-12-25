@@ -52,7 +52,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     @Volatile private var showingVideo = false
     /** Verbindung zum PC steht (Monitorbetrieb) */
     @Volatile private var streaming = false
-    /** Lautstärketasten an den PC geben (Schalter im USBCD-Menü, nur mit Ton) */
+    /** Lautstärketasten an den PC geben (Schalter im Tableston-Menü, nur mit Ton) */
     @Volatile private var volumeKeys = false
     /** Sendet Lautstärketasten – nie im UI-Thread */
     private val keyOut = java.util.concurrent.Executors.newSingleThreadExecutor()
@@ -328,7 +328,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     // --- Verlustfreie Standbilder ----------------------------------------------
 
     /**
-     * Steht das Bild am PC still, schickt USBCD ein pixelgenaues Bild (exakte Farben, volle
+     * Steht das Bild am PC still, schickt Tableston ein pixelgenaues Bild (exakte Farben, volle
      * Farbauflösung). Es wird nur gezeigt, wenn es genau die Auflösung des Displays hat
      * (1:1 aufs Panel) und seitdem kein neues Videobild kam.
      */
@@ -522,7 +522,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         val lp = window.attributes
         lp.preferredDisplayModeId = mode.modeId
         lp.preferredRefreshRate = mode.refreshRate
-        // Standard 100 %, über das USBCD-Menü am PC änderbar
+        // Standard 100 %, über das Tableston-Menü am PC änderbar
         lp.screenBrightness = getSharedPreferences("usbcd", MODE_PRIVATE).getFloat("brightness", 1f)
         if (Build.VERSION.SDK_INT >= 30) {
             lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
@@ -611,7 +611,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
 
     companion object {
         private var live: MainActivity? = null
-        private const val TAG = "USBCD"
+        private const val TAG = "Tableston"
         private const val REQ_CAMERA = 7
     }
 }

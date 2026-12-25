@@ -92,7 +92,7 @@ crate::text_choice!(ButtonMode {
     Eraser = "eraser",
 });
 
-/// Druckkurve des S Pen (Menü „Druckempfindlichkeit“, `pen_pressure` in usbcd.toml).
+/// Druckkurve des S Pen (Menü „Druckempfindlichkeit“, `pen_pressure` in tableston.toml).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum PenPressure {
     /// weich – wenig Kraft nötig

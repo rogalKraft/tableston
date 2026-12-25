@@ -113,7 +113,7 @@ fn text(tag: u8, s: &str) -> [u8; 18] {
     d
 }
 
-/// EDID für das Tablet: Name „USBCD Tablet“, echte Größe, native Auflösung als bevorzugte.
+/// EDID für das Tablet: Name „Tableston Tablet“, echte Größe, native Auflösung als bevorzugte.
 /// Die Seriennummer leitet sich aus Auflösung und Größe ab: verschiedene Tablets sind für
 /// Windows verschiedene Monitore (eigene Skalierung je Tablet), dasselbe Tablet bleibt gleich.
 /// `pref`: Auflösung, die Windows als „empfohlen“ zeigt – normalerweise die native (w, h).
@@ -154,7 +154,7 @@ pub fn build(w: u32, h: u32, size: SizeMm, pref: (u32, u32)) -> [u8; 128] {
         slot += 18;
         e[24] |= 0x02; // bevorzugte Zeitangabe = empfohlene Auflösung
     }
-    e[slot..slot + 18].copy_from_slice(&text(0xFC, "USBCD Tablet"));
+    e[slot..slot + 18].copy_from_slice(&text(0xFC, "Tableston"));
     slot += 18;
     // Grenzen: 24–240 Hz, 1–255 kHz, Pixeltakt bis 2550 MHz
     let mut r = [0u8; 18];
@@ -216,7 +216,7 @@ mod tests {
         let vt = 1200.0 + f64::from(d[6]) + f64::from(d[7] & 0xF) * 256.0;
         assert!((clock / (ht * vt) - 60.0).abs() < 0.5);
         // Name steht drin
-        assert!(e.windows(12).any(|w| w == b"USBCD Tablet"));
+        assert!(e.windows(9).any(|w| w == b"Tableston"));
         // Hersteller MTT wie der Treiber selbst
         assert_eq!(&e[8..10], &[0x36, 0x94]);
     }
@@ -259,7 +259,7 @@ mod tests {
         for (w, h) in [(2960, 1848), (3840, 2400), (4096, 2560), (7680, 4320)] {
             let e = build(w, h, SizeMm { w: 300, h: 190 }, (w, h));
             assert_eq!(e.iter().fold(0u8, |a, b| a.wrapping_add(*b)), 0);
-            assert!(e.windows(12).any(|x| x == b"USBCD Tablet"));
+            assert!(e.windows(9).any(|x| x == b"Tableston"));
         }
     }
 }

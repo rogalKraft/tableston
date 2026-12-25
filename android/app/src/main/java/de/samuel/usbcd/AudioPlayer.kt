@@ -113,7 +113,7 @@ class AudioPlayer(@Suppress("unused") private val context: Context) {
     }
 
     companion object {
-        private const val TAG = "USBCD"
+        private const val TAG = "Tableston"
     }
 }
 

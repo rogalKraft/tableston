@@ -29,7 +29,7 @@ import kotlin.concurrent.thread
  *
  * ПК всегда звонит сам: TLS на порт [PORT], сертификат планшета ПК запомнил по кабелю.
  * Каждое соединение начинается с ключа (32 байта), типа и номера; ответ – байт 1.
- *   C – управление: строки ping, start <token>; отсюда уходят pong, ok, panel <номер>, host <номер>, run <команда>
+ *   C – управление: строки ping, start <token>; отсюда уходят app <версия> <устройство>, pong, ok, pair, panel <номер>, host <номер>, run <команда>
  *   V, A – картинка и звук: передаются локальному StreamServer
  *   P – ответ на panel <номер>: труба от WebView к PhoneBox на ПК
  *   R – ответ на voice <номер>: длина (4 байта) и запись WAV; потом строка said или unsaid
@@ -72,6 +72,13 @@ object Bridge {
     /** Строка для журнала моста на ПК. */
     fun report(text: String) {
         thread(name = "bridge-log") { control?.send("log " + text.replace('\n', ' ').take(300)) }
+    }
+
+    /** Одноразовый код PhoneBox для панели, ответ на [askPanelCode] */
+    @Volatile var onPanelCode: ((String) -> Unit)? = null
+
+    fun askPanelCode() {
+        thread(name = "bridge-pair") { control?.send("pair") }
     }
 
     /** Команда на ПК по имени; что она делает, записано там (actions.json). */
@@ -225,11 +232,20 @@ object Bridge {
         out.flush()
     }
 
+    /** app <versionCode> <производитель>|<модель>|<имя>: ПК решает по ней, нужно ли обновление. */
+    private fun whoAmI(): String {
+        val code = app.packageManager.getPackageInfo(app.packageName, 0).longVersionCode
+        val name = runCatching { android.provider.Settings.Global.getString(app.contentResolver, "device_name") }.getOrNull()
+        val clean = { s: String? -> s.orEmpty().replace(Regex("[|\\p{Cntrl}]"), " ").take(48) }
+        return "app $code ${clean(android.os.Build.MANUFACTURER)}|${clean(android.os.Build.MODEL)}|${clean(name)}"
+    }
+
     private fun runControl(s: Socket, inp: InputStream, out: OutputStream) {
         val c = Control(s, out)
         val old = control
         control = c
         runCatching { old?.socket?.close() }
+        c.send(whoAmI())
         s.soTimeout = 8000 // ПК шлёт ping каждые 2 с
         try {
             val lines = inp.bufferedReader()
@@ -237,6 +253,7 @@ object Bridge {
                 val line = lines.readLine() ?: break
                 when {
                     line == "ping" -> c.send("pong")
+                    line.startsWith("code ") -> onPanelCode?.invoke(line.drop(5))
                     // said <номер> <текст> | unsaid <номер>
                     line.startsWith("said ") || line.startsWith("unsaid ") -> {
                         val p = line.split(' ', limit = 3)

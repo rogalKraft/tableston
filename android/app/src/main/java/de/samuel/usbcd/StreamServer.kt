@@ -21,7 +21,7 @@ class StreamServer(
     private val audio: AudioPlayer,
     private val onState: (connected: Boolean, info: String) -> Unit,
     private val onSettings: (JSONObject) -> Unit,
-    /** true: eine andere App belegt den USBCD-Anschluss */
+    /** true: eine andere App belegt den Tableston-Anschluss */
     private val onBlocked: (Boolean) -> Unit,
     /** Webcam-Steuerung vom PC; null = Verbindung beendet */
     private val onCamera: (JSONObject?) -> Unit,
@@ -255,6 +255,6 @@ class StreamServer(
     }
 
     companion object {
-        private const val TAG = "USBCD"
+        private const val TAG = "Tableston"
     }
 }

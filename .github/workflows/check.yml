@@ -1,0 +1,50 @@
+# Checks on every push to main and for pull requests. Builds nothing for release and needs no
+# secrets. Third-party actions are pinned to a commit (the comment names the version).
+name: Check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    name: PC programs
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Tests (host)
+        working-directory: host
+        run: cargo test --locked --workspace
+      - name: Tests (bridge)
+        working-directory: bridge
+        run: cargo test --locked
+      - name: clippy
+        working-directory: host
+        run: cargo clippy --locked --workspace --all-targets
+
+  android:
+    name: Tablet app
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Tests and debug build
+        working-directory: android
+        run: sh ./gradlew --no-daemon testDebugUnitTest assembleDebug

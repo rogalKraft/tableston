@@ -4,8 +4,8 @@ const fs = require('fs'), path = require('path');
 const file = process.argv[2];
 const cfg = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
 
-// Что делает каждая команда, записано в %LOCALAPPDATA%\Tableston\actions.json
-const EXE = path.join(process.env.LOCALAPPDATA, 'Tableston', 'tableston.exe');
+// Что делает каждая команда: bridge/src/actions.rs, свои – в %LOCALAPPDATA%\Tableston\actions.json
+const EXE = process.env.TABLESTON_RUN || path.join(process.env.ProgramFiles, 'Tableston', 'tableston-run.exe');
 
 const keys = [
   ['mon-dictate', 'Диктовка', '🎙️', '#e8935a', EXE, 'dictate'],

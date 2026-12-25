@@ -19,7 +19,7 @@ const PORT: u16 = 27190;
 /// local end of `adb forward` to the tablet's bridge port
 const USB_PORT: u16 = 27192;
 const VIDEO_PORT: u16 = 27183;
-/// Interruptions shorter than this (Wi-Fi hiccup, cable plugged or pulled) do not make the tablet disappear for USBCD
+/// Interruptions shorter than this (Wi-Fi hiccup, cable plugged or pulled) do not make the tablet disappear for Tableston
 const GRACE: Duration = Duration::from_secs(10);
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -40,12 +40,16 @@ struct Shared {
     devices: Mutex<Vec<(String, String)>>,
     link: Mutex<Option<Link>>,
     seen: Mutex<Option<Instant>>,
-    /// the way in use; streams on the other way end when it changes, USBCD then reconnects at once
+    /// the way in use; streams on the other way end when it changes, Tableston then reconnects at once
     way: watch::Sender<Option<Via>>,
     listeners: Mutex<HashMap<u16, tokio::task::JoinHandle<()>>>,
     started: Notify,
     /// app reinstalled: learn its certificate anew, over the cable only
     relearn: AtomicBool,
+    /// the tablet is on the cable, but its app does not answer: Tableston has to look at it
+    trouble: AtomicBool,
+    /// the app told its version (after a connection)
+    version: Notify,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -80,6 +84,8 @@ async fn serve() -> Result<()> {
         listeners: Mutex::default(),
         started: Notify::new(),
         relearn: AtomicBool::new(false),
+        trouble: AtomicBool::new(false),
+        version: Notify::new(),
     });
     log("started");
     tokio::spawn(watch_adb(sh.clone()));
@@ -122,6 +128,8 @@ async fn command(sh: &Arc<Shared>, cmd: &str) -> String {
         "hello" => Ok(()),
         "list" => return list(sh),
         "update" => update(sh, arg).await,
+        "adopt" => adopt(sh, arg).await,
+        "install" => install(sh, arg).await,
         "dial" => crate::host::dial(arg),
         "cable" if !cable(sh) => Err(anyhow::anyhow!("no cable")),
         "cable" => Ok(()),
@@ -144,19 +152,120 @@ fn cable(sh: &Shared) -> bool {
     lock(&sh.devices).iter().any(|(s, st)| *s == serial && st == "device")
 }
 
-/// The tablet is always the same device for USBCD, whichever way it is reached: otherwise the
+/// The tablet is always the same device for Tableston, whichever way it is reached: otherwise the
 /// monitor would be removed and added again on every plugging, and the windows on it moved away.
 fn list(sh: &Shared) -> String {
     let own = lock(&sh.cfg).serial.clone();
+    let linked = lock(&sh.link).is_some() || lock(&sh.seen).is_some_and(|t| t.elapsed() < GRACE);
     let mut out: String = lock(&sh.devices)
         .iter()
-        .filter(|(s, _)| !s.contains("_adb-tls-") && *s != own)
+        .filter(|(s, st)| !s.contains("_adb-tls-") && (*s != own || !linked && (st != "device" || sh.trouble.load(SeqCst))))
         .map(|(s, st)| format!("{s}\t{st}\n"))
         .collect();
-    if lock(&sh.link).is_some() || lock(&sh.seen).is_some_and(|t| t.elapsed() < GRACE) {
+    if linked {
         out += &format!("{WIFI_SERIAL}\tdevice\n");
     }
     out
+}
+
+/// Makes a tablet on the cable ours. Its app is installed already (Tableston saw to that).
+async fn adopt(sh: &Shared, serial: &str) -> Result<()> {
+    if !lock(&sh.devices).iter().any(|(s, st)| s == serial && st == "device") {
+        bail!("{serial} is not connected");
+    }
+    {
+        let mut c = lock(&sh.cfg);
+        if c.serial != serial {
+            c.serial = serial.into();
+            // another tablet: its certificate and address are learnt anew
+            c.pin.clear();
+            c.ip.clear();
+            c.save()?;
+            log("new tablet adopted");
+        }
+    }
+    let ask = |args: &'static [&'static str]| async move { adb_run(sh, args).await.map(|o| o.trim().to_string()).unwrap_or_default() };
+    let (maker, model) = (ask(&["shell", "getprop", "ro.product.manufacturer"]).await, ask(&["shell", "getprop", "ro.product.model"]).await);
+    let name = ask(&["shell", "settings", "get", "global", "device_name"]).await;
+    describe(sh, None, &maker, &model, &name)?;
+    sh.trouble.store(false, SeqCst);
+    Ok(())
+}
+
+fn describe(sh: &Shared, version: Option<u32>, maker: &str, model: &str, name: &str) -> Result<()> {
+    let clean = |s: &str| s.chars().filter(|c| !c.is_control()).take(48).collect::<String>().trim().to_string();
+    let mut c = lock(&sh.cfg);
+    let old = (c.version_code, c.maker.clone(), c.model.clone(), c.name.clone());
+    c.version_code = version.unwrap_or(c.version_code);
+    (c.maker, c.model) = (clean(maker), clean(model));
+    c.name = Some(clean(name)).filter(|n| !n.is_empty() && n != "null").unwrap_or_else(|| c.model.clone());
+    if old != (c.version_code, c.maker.clone(), c.model.clone(), c.name.clone()) {
+        c.save()?;
+    }
+    Ok(())
+}
+
+/// New version of the app: over the cable with adb, otherwise the app installs it itself.
+/// Done only when the new version has reported back.
+async fn install(sh: &Shared, apk: &str) -> Result<()> {
+    let old = lock(&sh.cfg).version_code;
+    if cable(sh) {
+        let serial = lock(&sh.cfg).serial.clone();
+        let out = timeout(Duration::from_secs(280), adb(sh).args(["-s", &serial, "install", "-r", apk]).output()).await.context("the tablet does not answer")??;
+        let said = String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
+        if !out.status.success() || said.contains("Failure") {
+            bail!("{}", said.trim());
+        }
+    } else {
+        update(sh, apk).await?;
+    }
+    let newer = async {
+        loop {
+            // created before the look, so that no message falls in between
+            let told = sh.version.notified();
+            if lock(&sh.cfg).version_code > old {
+                break;
+            }
+            told.await;
+        }
+    };
+    timeout(Duration::from_secs(90), newer).await.context("the tablet did not come back with the new version")
+}
+
+/// SHA-256 of the certificate PhoneBox shows on its local HTTPS port; the tablet pins it.
+async fn panel_pin(port: u16) -> Result<String> {
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let check = Arc::new(Pinned { pin: None, seen: Mutex::default(), provider: provider.clone() });
+    let tls = rustls::ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()?
+        .dangerous()
+        .with_custom_certificate_verifier(check.clone())
+        .with_no_client_auth();
+    let tcp = TcpStream::connect(("127.0.0.1", port)).await?;
+    let name = rustls::pki_types::ServerName::try_from("localhost")?;
+    let shake = tokio_rustls::TlsConnector::from(Arc::new(tls)).connect(name, tcp);
+    let _ = timeout(Duration::from_secs(3), shake).await?;
+    let seen = *lock(&check.seen);
+    Ok(hex(&seen.context("no certificate")?))
+}
+
+/// Remembers the panel's certificate. true = it is another one than the tablet knows.
+async fn learn_panel(sh: &Shared) -> bool {
+    let port = lock(&sh.cfg).panel_port;
+    // right after the first start PhoneBox may still be busy
+    for _ in 0..10 {
+        if let Ok(p) = panel_pin(port).await {
+            let mut c = lock(&sh.cfg);
+            if c.panel_pin == p {
+                return false;
+            }
+            c.panel_pin = p;
+            let _ = c.save();
+            return true;
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+    false
 }
 
 async fn start_app(sh: &Shared, token: &str) -> Result<()> {
@@ -320,21 +429,31 @@ async fn usb(sh: &Arc<Shared>, provisioned: &mut Option<Instant>) -> Result<()> 
     let r = control(sh, Via::Usb, SocketAddr::from(([127, 0, 0, 1], USB_PORT))).await;
     if r.is_err() && provisioned.is_none_or(|t| t.elapsed() > Duration::from_secs(30)) {
         // first time, app reinstalled or not running: hand over the key again
+        if provisioned.is_some() {
+            sh.trouble.store(true, SeqCst); // it did not help the last time
+        }
         *provisioned = Some(Instant::now());
-        let c = lock(&sh.cfg).clone();
-        let activity = format!("{}/{}.Connect", c.package, c.package);
-        adb_run(
-            sh,
-            &[
-                "shell", "am", "start", "-n", &activity, "--es", "bridge_key", &c.key, "--es", "panel_url",
-                "https://127.0.0.1:8767/panel/", "--es", "panel_pin", &c.panel_pin,
-            ],
-        )
-        .await?;
+        learn_panel(sh).await;
+        hand_over(sh).await?;
         sh.relearn.store(true, SeqCst);
         log("key handed to the tablet over the cable");
     }
     r
+}
+
+/// Only adb may open ".Connect", so the tablet knows that this comes from the cable.
+async fn hand_over(sh: &Shared) -> Result<()> {
+    let c = lock(&sh.cfg).clone();
+    let activity = format!("{}/{}.Connect", c.package, c.package);
+    let mut args = vec!["shell", "am", "start", "-n", &activity, "--es", "bridge_key", &c.key];
+    if c.panel_pin.len() == 64 {
+        args.extend(["--es", "panel_url", "https://127.0.0.1:8767/panel/", "--es", "panel_pin", &c.panel_pin]);
+    }
+    let said = adb_run(sh, &args).await?;
+    if said.contains("Error") {
+        bail!("{}", said.trim());
+    }
+    Ok(())
 }
 
 async fn wifi(sh: &Arc<Shared>) -> Result<()> {
@@ -378,6 +497,15 @@ async fn control(sh: &Arc<Shared>, via: Via, addr: SocketAddr) -> Result<()> {
     *lock(&sh.link) = Some(Link { via, addr, tx });
     sh.way.send_replace(Some(via));
     log(&format!("connected: {via:?} {addr}"));
+    sh.trouble.store(false, SeqCst);
+    if via == Via::Usb {
+        let sh = sh.clone();
+        tokio::spawn(async move {
+            if learn_panel(&sh).await && hand_over(&sh).await.is_ok() {
+                log("the panel's new certificate handed to the tablet");
+            }
+        });
+    }
     if via == Via::Wifi {
         remember_ip(sh, addr.ip().to_string());
     } else if let Ok(o) = adb_run(sh, &["shell", "ip", "-f", "inet", "addr", "show", "wlan0"]).await {
@@ -407,6 +535,13 @@ async fn control(sh: &Arc<Shared>, via: Via, addr: SocketAddr) -> Result<()> {
 
                 if line == "ok" {
                     sh.started.notify_waiters();
+                } else if let Some((code, rest)) = line.strip_prefix("app ").and_then(|s| s.split_once(' ')) {
+                    // app <versionCode> <maker>|<model>|<name>
+                    let mut it = rest.splitn(3, '|');
+                    let mut next = || it.next().unwrap_or("");
+                    let (maker, model, name) = (next(), next(), next());
+                    describe(sh, code.parse().ok(), maker, model, name)?;
+                    sh.version.notify_waiters();
                 } else if let Some(id) = line.strip_prefix("voice ").and_then(|s| s.parse::<u32>().ok()) {
                     let (sh, tx) = (sh.clone(), lock(&sh.link).as_ref().map(|l| l.tx.clone()));
                     tokio::spawn(async move {
@@ -421,6 +556,18 @@ async fn control(sh: &Arc<Shared>, via: Via, addr: SocketAddr) -> Result<()> {
                             let _ = tx.send(answer);
                         }
                     });
+                } else if line == "pair" {
+                    // the panel on the tablet is new to PhoneBox and shows its question for a code
+                    if let Some(tx) = lock(&sh.link).as_ref().map(|l| l.tx.clone()) {
+                        tokio::spawn(async move {
+                            match crate::host::panel_code().await {
+                                Ok(code) => {
+                                    let _ = tx.send(format!("code {code}"));
+                                }
+                                Err(e) => log(&format!("panel pairing: {e:#}")),
+                            }
+                        });
+                    }
                 } else if let Some(text) = line.strip_prefix("log ") {
                     log(&format!("tablet: {text}"));
                 } else if let Some(name) = line.strip_prefix("run ") {

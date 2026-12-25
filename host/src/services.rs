@@ -1,0 +1,244 @@
+//! Everything Tableston runs besides the monitor: the bridge to the tablet and the PhoneBox
+//! panel. Both start with Tableston, are restarted when they crash and end with it.
+//! Also prepares their settings on the first start, so that nothing has to be written by hand.
+
+use crate::config::{data_dir, exe_dir};
+use crate::i18n::tr;
+use crate::{log, process, state};
+use anyhow::{bail, Context, Result};
+use serde_json::Value;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+pub const PANEL_URL: &str = "http://127.0.0.1:18765/";
+const PANEL_PORT: &str = "18765";
+
+pub fn bridge_exe() -> PathBuf {
+    exe_dir().join("tableston-bridge.exe")
+}
+
+fn panel_config() -> PathBuf {
+    data_dir().join("phonebox-config").join("config.json")
+}
+
+pub fn start() {
+    if let Err(e) = prepare_panel(&panel_config()) {
+        log!("Panel: {e:#}");
+    }
+    remove_old_autostart();
+    keep("bridge", bridge_exe(), vec!["bridge".into()]);
+    keep(
+        "panel",
+        exe_dir().join("phonebox").join("PhoneBoxAgent.exe"),
+        vec![
+            "--config".into(),
+            panel_config().to_string_lossy().into_owned(),
+            "--port".into(),
+            PANEL_PORT.into(),
+        ],
+    );
+}
+
+/// Runs a program for as long as Tableston runs.
+fn keep(name: &'static str, exe: PathBuf, args: Vec<String>) {
+    if !exe.exists() {
+        log!("{name}: {} missing", exe.display());
+        return;
+    }
+    std::thread::spawn(move || {
+        if name == "bridge" {
+            // The adb server must not belong to us: other programs use it too. Started here,
+            // outside of the job, the bridge finds it running.
+            let adb = exe_dir().join("platform-tools").join("adb.exe");
+            let _ = process::command(&adb.to_string_lossy()).arg("start-server").status();
+        }
+        let mut pause = Duration::from_secs(1);
+        while !state::shutdown() && !state::windows_ending() {
+            let since = Instant::now();
+            match process::command(&exe.to_string_lossy())
+                .args(&args)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+            {
+                Ok(mut child) => {
+                    process::bind_to_us(&child);
+                    let end = child.wait();
+                    if state::shutdown() || state::windows_ending() {
+                        return;
+                    }
+                    log!("{name} ended after {} s ({end:?})", since.elapsed().as_secs());
+                }
+                Err(e) => log!("{name}: {e}"),
+            }
+            // crashed right away: do not hammer
+            pause = if since.elapsed() > Duration::from_secs(60) {
+                Duration::from_secs(1)
+            } else {
+                (pause * 2).min(Duration::from_secs(60))
+            };
+            std::thread::sleep(pause);
+        }
+    });
+}
+
+/// First start: the panel that comes with the setup. Later: paths and switches that belong to
+/// the installation, everything else is the user's.
+fn prepare_panel(file: &Path) -> Result<()> {
+    let run = exe_dir().join("tableston-run.exe").to_string_lossy().into_owned();
+    let bundled = exe_dir().join("panel");
+    let dir = file.parent().context("no folder")?;
+    let fresh = !file.exists();
+    let text = std::fs::read_to_string(if fresh { bundled.join("config.json") } else { file.to_path_buf() })?;
+    let mut cfg: Value = serde_json::from_str(text.trim_start_matches('\u{feff}'))?;
+    let before = cfg.clone();
+    adapt(&mut cfg, &run);
+    if fresh || cfg != before {
+        std::fs::create_dir_all(dir)?;
+        if fresh {
+            let _ = std::fs::copy(bundled.join("wallpaper.jpg"), dir.join("wallpaper.jpg"));
+        } else {
+            std::fs::copy(file, file.with_extension("json.before-tableston"))?;
+        }
+        let tmp = file.with_extension("json.new");
+        std::fs::write(&tmp, serde_json::to_string_pretty(&cfg)?)?;
+        std::fs::rename(tmp, file)?;
+    }
+    Ok(())
+}
+
+fn adapt(cfg: &mut Value, run: &str) {
+    // the panel is part of our setup and is renewed with it
+    cfg["updates"]["auto"] = false.into();
+    for key in cfg["shortcuts"].as_array_mut().into_iter().flatten() {
+        let Some(cmd) = key["cmd"].as_str() else { continue };
+        // template, or the action runner of the time before the setup
+        let file = cmd.rsplit(['\\', '/']).next().unwrap_or("").to_lowercase();
+        if cmd == "%TABLESTON-RUN%" || file == "tableston.exe" || file == "tableston-run.exe" {
+            key["cmd"] = run.into();
+        }
+    }
+}
+
+/// Before the setup existed, a shortcut in the Startup folder started the panel.
+fn remove_old_autostart() {
+    if let Some(p) = std::env::var_os("APPDATA") {
+        let _ = std::fs::remove_file(
+            PathBuf::from(p).join(r"Microsoft\Windows\Start Menu\Programs\Startup\Tableston panel.lnk"),
+        );
+    }
+}
+
+// ---------------------------------------------------------------- iCUE widgets
+
+fn widget(args: &[&str]) -> Result<String> {
+    let out = process::command(&bridge_exe().to_string_lossy()).arg("widget").args(args).output()?;
+    if !out.status.success() {
+        bail!("{}", String::from_utf8_lossy(&out.stderr).trim());
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+/// Menu "Install iCUE widget": choose a file, show what it wants, install.
+pub fn install_widget() {
+    std::thread::spawn(|| {
+        let Some(file) = choose_file() else { return };
+        let r = widget(&[&file, "--check"]).map(|about| {
+            let files = about.lines().any(|l| l.starts_with("files:"));
+            let shown: String = about.lines().map(|l| l.strip_prefix("files: ").unwrap_or(l)).collect::<Vec<_>>().join("\n");
+            (ask(&shown, files), files)
+        });
+        let done = match r {
+            Ok((None, _)) => return,
+            Ok((Some(allow), true)) if allow => widget(&[&file, "--allow-files"]),
+            Ok(_) => widget(&[&file]),
+            Err(e) => Err(e),
+        };
+        let (title, text) = match done {
+            Ok(_) => (
+                tr("Widget installiert", "Widget installed"),
+                tr("Auf der letzten Seite des Panels.", "Swipe to the last page of the panel.").to_string(),
+            ),
+            Err(e) => {
+                log!("Widget: {e:#}");
+                (tr("Widget nicht installiert", "Widget not installed"), format!("{e}"))
+            }
+        };
+        crate::notify::once("widget", title, &text, Duration::ZERO);
+    });
+}
+
+/// None = cancelled, Some(true) = with access to the files it asks for.
+fn ask(about: &str, files: bool) -> Option<bool> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        MessageBoxW, IDNO, IDOK, IDYES, MB_ICONQUESTION, MB_OKCANCEL, MB_SETFOREGROUND, MB_YESNOCANCEL,
+    };
+    let mut text = format!(
+        "{about}\n\n{}",
+        tr(
+            "Dieses Widget installieren? Widgets sind Programme anderer Leute: nur installieren, wenn du ihnen vertraust.",
+            "Install this widget? Widgets are programs by other people: only install those you trust."
+        )
+    );
+    if files {
+        text += "\n\n";
+        text += tr(
+            "Es möchte außerdem die oben genannten Dateien lesen.\nJa – installieren und erlauben\nNein – ohne Zugriff auf die Dateien installieren",
+            "It also wants to read the files listed above.\nYes – install and allow it\nNo – install without access to the files",
+        );
+    }
+    let (t, c) = (crate::win::wide(&text), crate::win::wide(tr("iCUE-Widget", "iCUE widget")));
+    let kind = if files { MB_YESNOCANCEL } else { MB_OKCANCEL };
+    // SAFETY: both texts end with a zero and outlive the call
+    match unsafe { MessageBoxW(std::ptr::null_mut(), t.as_ptr(), c.as_ptr(), kind | MB_ICONQUESTION | MB_SETFOREGROUND) } {
+        IDYES => Some(true),
+        IDNO | IDOK => Some(false),
+        _ => None,
+    }
+}
+
+fn choose_file() -> Option<String> {
+    use windows_sys::Win32::UI::Controls::Dialogs::{
+        GetOpenFileNameW, OFN_EXPLORER, OFN_FILEMUSTEXIST, OFN_NOCHANGEDIR, OPENFILENAMEW,
+    };
+    let mut path = [0u16; 2048];
+    let filter: Vec<u16> = "iCUE (*.icuewidget)\0*.icuewidget\0\0".encode_utf16().collect();
+    let title = crate::win::wide(tr("iCUE-Widget auswählen", "Choose an iCUE widget"));
+    // SAFETY: all buffers outlive the call; nMaxFile is the length of `path`
+    unsafe {
+        let mut o: OPENFILENAMEW = std::mem::zeroed();
+        o.lStructSize = std::mem::size_of::<OPENFILENAMEW>() as u32;
+        o.lpstrFilter = filter.as_ptr();
+        o.lpstrFile = path.as_mut_ptr();
+        o.nMaxFile = path.len() as u32;
+        o.lpstrTitle = title.as_ptr();
+        o.Flags = OFN_EXPLORER | OFN_FILEMUSTEXIST | OFN_NOCHANGEDIR;
+        if GetOpenFileNameW(&mut o) == 0 {
+            return None;
+        }
+    }
+    let n = path.iter().position(|c| *c == 0)?;
+    Some(String::from_utf16_lossy(&path[..n]))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn keeps_the_users_keys() {
+        let mut c = serde_json::json!({
+            "updates": { "auto": true, "repo": "x" },
+            "shortcuts": [
+                { "id": "a", "cmd": "%TABLESTON-RUN%", "args": "dictate" },
+                { "id": "b", "cmd": r"C:\Users\x\AppData\Local\Tableston\tableston.exe", "args": "extend" },
+                { "id": "c", "cmd": "calc.exe" }
+            ]
+        });
+        super::adapt(&mut c, r"C:\P\tableston-run.exe");
+        assert_eq!(c["shortcuts"][0]["cmd"], r"C:\P\tableston-run.exe");
+        assert_eq!(c["shortcuts"][1]["cmd"], r"C:\P\tableston-run.exe");
+        assert_eq!(c["shortcuts"][1]["args"], "extend");
+        assert_eq!(c["shortcuts"][2]["cmd"], "calc.exe");
+        assert_eq!(c["updates"], serde_json::json!({ "auto": false, "repo": "x" }));
+    }
+}

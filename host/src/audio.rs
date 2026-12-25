@@ -1,4 +1,4 @@
-//! Ton: Der virtuelle Lautsprecher (VB-CABLE, in Windows „USBCD Tablet Lautsprecher“) wird
+//! Ton: Der virtuelle Lautsprecher (VB-CABLE, in Windows „Tableston Tablet Lautsprecher“) wird
 //! per WASAPI-Loopback abgegriffen und als PCM zum Tablet geschickt. Umbenennen und
 //! Ausblenden brauchen Administratorrechte und laufen im Hilfsdienst (helper.rs).
 //!
@@ -8,7 +8,7 @@
 use crate::config::Config;
 use crate::proto::{write_frame, T_AFMT, T_PCM};
 use crate::win::wide;
-use anyhow::{bail, Result};
+use anyhow::{bail, Context, Result};
 use std::ffi::c_void;
 use std::io::Write;
 use std::net::TcpStream;
@@ -71,13 +71,13 @@ const AUDCLNT_STREAMOPTIONS_POST_VOLUME_LOOPBACK: i32 = 0x8;
 // Eigentümer eines COM-Zeigers (siehe win.rs)
 use crate::win::ComPtr as Com;
 
-/// Wie die Windows-Lautstärke auf den Tablet-Ton wirkt (`volume_mode` in usbcd.toml).
+/// Wie die Windows-Lautstärke auf den Tablet-Ton wirkt (`volume_mode` in tableston.toml).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum VolumeMode {
-    /// Windows rechnet die Lautstärke selbst ein (wenn möglich), sonst USBCD
+    /// Windows rechnet die Lautstärke selbst ein (wenn möglich), sonst Tableston
     #[default]
     Auto,
-    /// USBCD rechnet die Lautstärke immer selbst ein
+    /// Tableston rechnet die Lautstärke immer selbst ein
     Manual,
     /// Lautstärke wird nicht angewendet
     Off,
@@ -470,15 +470,41 @@ fn find_endpoint(patterns: &[String], en: &Enumerator) -> Result<Endpoint> {
         bail!(
             "{} ({patterns:?})",
             crate::i18n::tr(
-                "kein Tablet-Lautsprecher gefunden – VB-CABLE fehlt, USBCD-Setup erneut ausführen",
-                "no tablet speaker found – VB-CABLE missing, run the USBCD setup again"
+                "kein Tablet-Lautsprecher gefunden – VB-CABLE fehlt, Tableston-Setup erneut ausführen",
+                "no tablet speaker found – VB-CABLE missing, run the Tableston setup again"
             )
         );
     };
     Ok(ep)
 }
 
-/// Beim Programmstart: Lautsprecher in „USBCD Tablet Lautsprecher“ umbenennen (über den
+/// Ton auf das Tablet oder zurück auf das Gerät, das vorher Standard war.
+pub fn choose_output(cfg: &Config, tablet: bool) -> Result<()> {
+    unsafe { CoInitializeEx(std::ptr::null(), COINIT_MULTITHREADED as u32) };
+    let en = Enumerator::new()?;
+    let own = find_endpoint(&cfg.audio_device_match, &en)?.id;
+    let memory = crate::config::data_dir().join("speaker.txt");
+    let id = if tablet {
+        if let Some(old) = en.default_render_id(0).filter(|old| *old != own) {
+            std::fs::write(&memory, old)?;
+        }
+        own
+    } else {
+        let eps = en.render_endpoints()?;
+        let old = std::fs::read_to_string(&memory).unwrap_or_default();
+        eps.iter()
+            .find(|e| e.id == old.trim())
+            .or_else(|| eps.iter().find(|e| e.id != own && !is_cable(&e.name)))
+            .map(|e| e.id.clone())
+            .context("no other output")?
+    };
+    for role in 0..3 {
+        set_default_endpoint(&id, role)?;
+    }
+    Ok(())
+}
+
+/// Beim Programmstart: Lautsprecher in „Tableston Tablet Lautsprecher“ umbenennen (über den
 /// Hilfsdienst), damit man ihn in Windows leicht findet. Der Standard-Ausgang bleibt
 /// unverändert.
 pub fn prepare_endpoint(cfg: &Config) {
@@ -904,7 +930,7 @@ unsafe fn sample(data: *const u8, off: usize, is_float: bool, bits: u16) -> f32 
 
 // --- Lautstärketasten des Tablets -------------------------------------------------------
 //
-// Die Tasten am Tablet regeln den „USBCD Tablet Lautsprecher“ in Windows – derselbe Regler
+// Die Tasten am Tablet regeln den „Tableston Tablet Lautsprecher“ in Windows – derselbe Regler
 // wie in den Windows-Soundeinstellungen. Da der Ton nach der Windows-Lautstärke abgegriffen
 // wird, gibt es so nur noch einen Lautstärkeregler statt zwei hintereinander.
 
@@ -1047,7 +1073,7 @@ unsafe fn apply_key(v: &Com, key: u8) -> Result<(f32, bool)> {
     Ok((new_level, new_muted))
 }
 
-/// Zum Testen: alle Wiedergabegeräte auflisten (`usbcd --list-audio`).
+/// Zum Testen: alle Wiedergabegeräte auflisten (`Tableston --list-audio`).
 pub fn list_devices() -> Result<Vec<String>> {
     unsafe { CoInitializeEx(std::ptr::null(), COINIT_MULTITHREADED as u32) };
     let en = Enumerator::new()?;

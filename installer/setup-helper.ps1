@@ -1,7 +1,7 @@
-﻿# Hilfsskript des USBCD-Installers (läuft mit Administratorrechten aus dem
+﻿# Hilfsskript des Tableston-Installers (läuft mit Administratorrechten aus dem
 # Programmordner, den nur Administratoren ändern können).
 #
-#   -Action harden          Ordner absichern (ProgramData\USBCD, C:\VirtualDisplayDriver);
+#   -Action harden          Ordner absichern (ProgramData\Tableston, C:\VirtualDisplayDriver);
 #                           mit -Dest: Webcam-DLL für den Kameradienst (LocalService) lesbar
 #   -Action vbcable         VB-CABLE aus dem heruntergeladenen Archiv installieren
 #   -Action vbcable-remove  VB-CABLE wieder entfernen (Gerät und Treiberpaket)
@@ -12,7 +12,7 @@ param(
     [string]$Dest
 )
 $ErrorActionPreference = 'Stop'
-$logDir = Join-Path $env:ProgramData 'USBCD'
+$logDir = Join-Path $env:ProgramData 'Tableston'
 if ($Action -ne 'harden' -and (Test-Path -LiteralPath $logDir)) {
     Start-Transcript -Path (Join-Path $logDir 'setup-helper.log') -Append | Out-Null
 }
@@ -84,7 +84,7 @@ switch ($Action) {
         New-Item -ItemType File -Path $camLog -Force | Out-Null
         icacls "$camLog" /grant '*S-1-5-19:M' /Q | Out-Null
         if ($Dest) {
-            $dll = Join-Path $Dest 'usbcd_cam.dll'
+            $dll = Join-Path $Dest 'tableston_cam.dll'
             if (Test-Path -LiteralPath $dll) {
                 icacls "$dll" /grant '*S-1-5-19:RX' /Q | Out-Null
                 Write-Output "   Webcam-DLL für den Kameradienst lesbar: $dll"
@@ -130,14 +130,14 @@ switch ($Action) {
             $store.Close()
         }
         Write-Output "VB-CABLE-Setup beendet mit $($p.ExitCode)"
-        # Merker: dieses VB-CABLE hat USBCD installiert (für die Deinstallation)
-        Set-Content -LiteralPath (Join-Path $Dest 'installiert-von-usbcd.txt') -Value $setup.FullName
+        # Merker: dieses VB-CABLE hat Tableston installiert (für die Deinstallation)
+        Set-Content -LiteralPath (Join-Path $Dest 'installed-by-tableston.txt') -Value $setup.FullName
         Stop-Transcript | Out-Null
         exit $p.ExitCode
     }
     'vbcable-remove' {
-        # Mit eigenem VB-CABLE-Setup (falls USBCD es installiert hat) offiziell deinstallieren …
-        $marker = if ($Dest) { Join-Path $Dest 'installiert-von-usbcd.txt' } else { '' }
+        # Mit eigenem VB-CABLE-Setup (falls Tableston es installiert hat) offiziell deinstallieren …
+        $marker = if ($Dest) { Join-Path $Dest 'installed-by-tableston.txt' } else { '' }
         if ($marker -and (Test-Path -LiteralPath $marker)) {
             $exe = (Get-Content -LiteralPath $marker -TotalCount 1).Trim()
             if ((Test-Path -LiteralPath $exe) -and $exe.StartsWith($Dest, [StringComparison]::OrdinalIgnoreCase)) {
@@ -156,7 +156,7 @@ switch ($Action) {
         Remove-DriverPackage '^vbmmecable(64|arm64)?_win'
     }
     'vdd-remove' {
-        # Gerät entfernt bereits USBCD.exe --remove-device; hier das Paket im Treiberspeicher
+        # Gerät entfernt bereits Tableston.exe --remove-device; hier das Paket im Treiberspeicher
         Remove-DriverPackage '^mttvdd\.inf$'
     }
 }

@@ -1,5 +1,5 @@
 // The iCUE side of the widget API (docs.elgato.com/icue/widgets), on top of PhoneBox's
-// `window.phonebox`. install.js puts this in front of the widget's own scripts and fills in
+// `window.phonebox`. bridge/src/widget.rs puts this in front of the widget's own scripts and fills in
 // __WIDGET__: { uniqueId, key, language, properties, settings, translations, modules, files, plugins, state }.
 //
 // Only what is really there is announced: a plugin that is missing keeps its *_initialized flag

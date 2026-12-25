@@ -1,9 +1,18 @@
-﻿USBCD – third-party components / Fremdkomponenten
-=================================================
+﻿Tableston – third-party components
+==================================
 
-USBCD itself / USBCD selbst:
+Tableston is free software under the GNU General Public License v3.0 or later, see LICENSE.txt.
+Source code: https://github.com/rogalKraft/tableston
+
+Tableston is a modified version of USBCD (changed since December 2026)
+  https://github.com/samuelgoestomars2607/USBCD
   Copyright (C) 2026 Samuel E. Ramirez
-  GNU General Public License v3.0 or later – see LICENSE.txt / siehe LICENSE.txt
+  GNU General Public License v3.0 or later
+
+PhoneBox 0.13.0 (phonebox\, unmodified)
+  https://github.com/ersinkoc/phonebox
+  MIT License, Copyright (c) 2026 Ersin KOÇ. Same terms as the MIT License below.
+  Its own components: phonebox\THIRD-PARTY-NOTICES.txt
 
 Virtual Display Driver (MttVDD)
   https://github.com/VirtualDrivers/Virtual-Display-Driver
@@ -20,18 +29,18 @@ Android SDK Platform-Tools (adb)
   Subject to the Android SDK license terms by Google.
 
 Space Grotesk (font in the tablet app and the webcam hint image / Schrift der Tablet-App und des Webcam-Hinweisbilds;
-  in USBCD.exe as renamed static instances "USBCD Grotesk")
+  in Tableston.exe as renamed static instances "USBCD Grotesk")
   https://github.com/floriankarsten/space-grotesk
   SIL Open Font License 1.1, Copyright 2020 The Space Grotesk Project Authors.
 
-Rust libraries (compiled into USBCD.exe and usbcd_cam.dll / in USBCD.exe und usbcd_cam.dll einkompiliert)
+Rust libraries (compiled into Tableston.exe and tableston_cam.dll / in Tableston.exe und tableston_cam.dll einkompiliert)
   serde, toml, anyhow, RustCrypto (hmac, sha2), miniz_oxide, windows-rs (Microsoft) and others / und weitere.
   MIT License, subtle: BSD-3-Clause. Full list and texts below / Vollständige Liste und Texte unten.
 
 VB-CABLE Virtual Audio Device (optional, downloaded from vb-audio.com during setup)
   https://vb-audio.com/Cable/  –  donationware by VB-Audio Software (Vincent Burel).
   Not included in the installer. The download is checked for VB-Audio's code signature
-  before it runs; the USBCD uninstaller offers to remove VB-CABLE again if USBCD installed it.
+  before it runs; the Tableston uninstaller offers to remove VB-CABLE again.
 
 
 -------------------------------------------------------------------------------
@@ -69,7 +78,7 @@ Full license text next to the fonts / Vollständiger Lizenztext neben den Schrif
   (installed copy / installierte Kopie: OFL.txt)
 
 -------------------------------------------------------------------------------
-Rust libraries in USBCD.exe and usbcd_cam.dll / Rust-Bibliotheken in USBCD.exe und usbcd_cam.dll
+Rust libraries in Tableston.exe and tableston_cam.dll / Rust-Bibliotheken in Tableston.exe und tableston_cam.dll
 -------------------------------------------------------------------------------
 
 Used under the MIT License below (crates offering several licenses: MIT chosen), except subtle

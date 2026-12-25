@@ -1,5 +1,5 @@
-//! Log-Datei `usbcd.log` (im Datenordner, beim Dienst und den Setup-Befehlen unter
-//! ProgramData). Wird sie größer als 5 MB, wandert sie nach `usbcd.old.log`.
+//! Log-Datei `tableston.log` (im Datenordner, beim Dienst und den Setup-Befehlen unter
+//! ProgramData). Wird sie größer als 5 MB, wandert sie nach `tableston.old.log`.
 
 use std::io::Write;
 use std::sync::{Mutex, OnceLock};
@@ -20,12 +20,12 @@ fn log_path() -> std::path::PathBuf {
     LOG_PATH
         .get()
         .cloned()
-        .unwrap_or_else(|| crate::config::data_dir().join("usbcd.log"))
+        .unwrap_or_else(|| crate::config::data_dir().join("tableston.log"))
 }
 
 fn open_log() -> Option<std::fs::File> {
     let path = log_path();
-    // zu groß → als usbcd.old.log beiseitelegen und neu beginnen
+    // zu groß → als tableston.old.log beiseitelegen und neu beginnen
     if std::fs::metadata(&path)
         .map(|m| m.len() > LOG_MAX)
         .unwrap_or(false)

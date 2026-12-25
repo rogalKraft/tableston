@@ -243,7 +243,7 @@ pub struct Fallback {
 /// So lange gilt das Gemerkte, danach wird wieder von oben probiert (Treiber-Updates usw.).
 pub const REMEMBER_SECS: u64 = 14 * 24 * 3600;
 
-/// Kurzer Fingerabdruck aus App-Version und Android-Stand (kein Klartext in usbcd.toml).
+/// Kurzer Fingerabdruck aus App-Version und Android-Stand (kein Klartext in tableston.toml).
 pub fn signature(app_version: u64, build: &str) -> String {
     // FNV-1a, 64 Bit – reicht zum Wiedererkennen, kein Geheimnis
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;

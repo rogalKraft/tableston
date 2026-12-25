@@ -502,6 +502,6 @@ class VideoDecoder(
     }
 
     companion object {
-        private const val TAG = "USBCD"
+        private const val TAG = "Tableston"
     }
 }

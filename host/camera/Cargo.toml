@@ -1,13 +1,13 @@
 [package]
-name = "usbcd-cam"
+name = "tableston-cam"
 version = "0.6.0"
 edition = "2021"
 license = "GPL-3.0-or-later"
 authors = ["Samuel E. Ramirez"]
-description = "Virtuelle Windows-11-Kamera „USBCD Tablet-Kamera“ (Media-Foundation-Quelle für den Windows Camera Frame Server)"
+description = "Virtuelle Windows-11-Kamera „Tableston Tablet-Kamera“ (Media-Foundation-Quelle für den Windows Camera Frame Server)"
 
 [lib]
-name = "usbcd_cam"
+name = "tableston_cam"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]

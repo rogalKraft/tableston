@@ -42,7 +42,7 @@ impl Adb {
 
     /// Wie `run`, aber mit eigener Zeitgrenze. Läuft adb länger, wird es beendet.
     ///
-    /// Der adb-Aufruf wird bewusst nicht an USBCD gebunden (Job-Objekt): `adb start-server`
+    /// Der adb-Aufruf wird bewusst nicht an Tableston gebunden (Job-Objekt): `adb start-server`
     /// startet den adb-Dienst, und der soll weiterlaufen, auch für Android Studio.
     pub fn run_for(&self, args: &[&str], limit: Duration) -> Result<String> {
         crate::process::may_spawn()?;
@@ -72,11 +72,11 @@ impl Adb {
                 return Err(anyhow::Error::new(TimedOut(limit.as_secs()))
                     .context(format!("adb {args:?}")));
             }
-            // Beim Beenden von USBCD nicht auf eine lange Installation warten
+            // Beim Beenden von Tableston nicht auf eine lange Installation warten
             if crate::state::shutdown() {
                 let _ = child.kill();
                 let _ = child.wait();
-                bail!("adb {:?}: abgebrochen, USBCD wird beendet", args);
+                bail!("adb {:?}: abgebrochen, Tableston wird beendet", args);
             }
             std::thread::sleep(pause);
             pause = (pause * 2).min(Duration::from_millis(50));
@@ -197,7 +197,7 @@ fn track_loop(path: &str, shared: &(std::sync::Mutex<TrackState>, std::sync::Con
             std::thread::sleep(std::time::Duration::from_millis(500));
             continue;
         }
-        // Server zuerst starten – er soll nicht an USBCD gebunden sein
+        // Server zuerst starten – er soll nicht an Tableston gebunden sein
         let _ = Adb {
             path: path.to_string(),
         }

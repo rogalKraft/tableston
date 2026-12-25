@@ -11,13 +11,13 @@ android {
         applicationId = "app.tableston"
         minSdk = 29
         targetSdk = 35
-        versionCode = 1013
-        versionName = "0.5"
+        versionCode = 1014
+        versionName = "0.6"
     }
 
     // Eigener Release-Schlüssel – legt installer\build-installer.ps1 beim ersten Bauen an
     // und übergibt ihn über Umgebungsvariablen. Ohne sie (z. B. „Run“ in Android Studio)
-    // wird mit dem Debug-Schlüssel signiert; USBCD ersetzt so eine Fassung beim Anstecken.
+    // wird mit dem Debug-Schlüssel signiert; Tableston ersetzt so eine Fassung beim Anstecken.
     val releaseStore = System.getenv("USBCD_KEYSTORE")
     signingConfigs {
         if (releaseStore != null) {

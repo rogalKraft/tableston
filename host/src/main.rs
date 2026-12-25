@@ -1,4 +1,4 @@
-// Release-Build ohne Konsolenfenster (läuft im Hintergrund, Log: usbcd.log)
+// Release-Build ohne Konsolenfenster (läuft im Hintergrund, Log: tableston.log)
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod adb;
@@ -21,6 +21,8 @@ mod pcinfo;
 mod notify;
 mod process;
 mod proto;
+mod russian;
+mod services;
 mod session;
 mod state;
 mod still;
@@ -39,7 +41,7 @@ use std::time::{Duration, Instant};
 /// schreiben deshalb nie ins Nutzerprofil). Das Setup schränkt die Rechte darauf ein.
 fn program_data() -> std::path::PathBuf {
     let base = std::env::var_os("ProgramData").unwrap_or_else(|| r"C:\ProgramData".into());
-    let d = std::path::PathBuf::from(base).join("USBCD");
+    let d = std::path::PathBuf::from(base).join("Tableston");
     let _ = std::fs::create_dir_all(&d);
     d
 }
@@ -144,7 +146,7 @@ fn main() {
             windows_sys::Win32::UI::HiDpi::DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
         );
     }
-    // Klick in einer USBCD-Benachrichtigung: an die laufende Instanz weitergeben
+    // Klick in einer Tableston-Benachrichtigung: an die laufende Instanz weitergeben
     if first == Some("--uri") {
         if let Some(u) = args.get(1) {
             tray::send_uri(u);
@@ -171,6 +173,15 @@ fn main() {
                     std::process::exit(1);
                 }
             }
+        }
+        return;
+    }
+    // Tasten der Panel: Ton aufs Tablet oder zurück auf den PC
+    if first == Some("--sound") {
+        let tablet = args.get(1).map(String::as_str) == Some("tablet");
+        if let Err(e) = audio::choose_output(&cfg, tablet) {
+            log!("--sound: {e:#}");
+            std::process::exit(1);
         }
         return;
     }
@@ -201,7 +212,7 @@ fn main() {
         return;
     }
 
-    log!("USBCD {} gestartet", env!("CARGO_PKG_VERSION"));
+    log!("Tableston {} gestartet", env!("CARGO_PKG_VERSION"));
     if first == Some(autostart::LOGON_ARG) {
         match autostart::secs_since_logon() {
             Some(s) => log!("Autostart: {s:.1} s nach der Windows-Anmeldung gestartet"),
@@ -209,6 +220,7 @@ fn main() {
         }
     }
     notify::init();
+    services::start();
     camera::init();
     update::cleanup();
     update::start(args.iter().any(|a| a == "--update-test"));
@@ -223,18 +235,18 @@ fn main() {
 
     tray::run(args.iter().any(|a| a == "--show")); // blockiert bis „Beenden“
     state::set_shutdown();
-    log!("USBCD wird beendet …");
+    log!("Tableston wird beendet …");
     let t = Instant::now();
     while !worker.is_finished() && t.elapsed() < Duration::from_secs(8) {
         std::thread::sleep(Duration::from_millis(100));
     }
-    log!("USBCD beendet");
+    log!("Tableston beendet");
 }
 
 fn single_instance() -> bool {
     use windows_sys::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
     use windows_sys::Win32::System::Threading::CreateMutexW;
-    let name = win::wide(r"Local\USBCD-Instanz");
+    let name = win::wide(r"Local\Tableston-Instanz");
     // Handle bleibt bis Programmende offen
     let h = unsafe { CreateMutexW(std::ptr::null(), 0, name.as_ptr()) };
     !h.is_null() && unsafe { GetLastError() } != ERROR_ALREADY_EXISTS
@@ -247,14 +259,14 @@ fn prepare(cfg: &Config) {
         Ok(true) => {}
         Ok(false) => notify::once(
             "ffmpeg",
-            tr("USBCD: Bildübertragung nicht möglich", "USBCD: cannot transmit the picture"),
-            tr("Die mitgelieferte FFmpeg-Version ist zu alt. Bitte das USBCD-Setup neu bauen und installieren.", "The bundled FFmpeg version is too old. Please rebuild and reinstall the USBCD setup."),
+            tr("Tableston: Bildübertragung nicht möglich", "Tableston: cannot transmit the picture"),
+            tr("Die mitgelieferte FFmpeg-Version ist zu alt. Bitte das Tableston-Setup neu bauen und installieren.", "The bundled FFmpeg version is too old. Please rebuild and reinstall the Tableston setup."),
             Duration::from_secs(3600),
         ),
         Err(e) => notify::once(
             "ffmpeg",
-            tr("USBCD: Bildübertragung nicht möglich", "USBCD: cannot transmit the picture"),
-            &format!("{} ({e})", tr("FFmpeg fehlt. Bitte das USBCD-Setup erneut ausführen.", "FFmpeg is missing. Please run the USBCD setup again.")),
+            tr("Tableston: Bildübertragung nicht möglich", "Tableston: cannot transmit the picture"),
+            &format!("{} ({e})", tr("FFmpeg fehlt. Bitte das Tableston-Setup erneut ausführen.", "FFmpeg is missing. Please run the Tableston setup again.")),
             Duration::from_secs(3600),
         ),
     }
@@ -272,7 +284,7 @@ fn prepare(cfg: &Config) {
             log!("Hilfsdienst: {e:#}");
             notify::once(
                 "helper",
-                tr("USBCD: Hilfsdienst fehlt", "USBCD: helper service missing"),
+                tr("Tableston: Hilfsdienst fehlt", "Tableston: helper service missing"),
                 &format!("{e}"),
                 Duration::from_secs(3600),
             );

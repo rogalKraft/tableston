@@ -246,6 +246,23 @@ fn store(id: &str, changes: Map<String, Value>) -> Result<()> {
     Ok(())
 }
 
+// --- Admission of the tablet's panel ---------------------------------------------------
+
+/// A one-time code of PhoneBox. Whoever holds the link to us may show the panel.
+pub async fn panel_code() -> Result<String> {
+    let mut s = TcpStream::connect(PANEL).await?;
+    s.write_all(format!("POST /api/browsers/start HTTP/1.0\r\nHost: {PANEL}\r\nContent-Length: 0\r\n\r\n").as_bytes()).await?;
+    let mut all = Vec::new();
+    tokio::time::timeout(Duration::from_secs(5), s.take(1 << 20).read_to_end(&mut all)).await??;
+    let end = all.windows(4).position(|w| w == b"\r\n\r\n").context("no answer")?;
+    let v: Value = serde_json::from_slice(&all[end + 4..]).context("strange answer")?;
+    let code = v["code"].as_str().context("PhoneBox gives no code")?;
+    if code.len() > 16 || !code.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
+        bail!("strange code");
+    }
+    Ok(code.to_string())
+}
+
 // --- Album art from PhoneBox ----------------------------------------------------------
 
 async fn art(id: &str) -> Result<String> {
@@ -265,7 +282,7 @@ async fn art(id: &str) -> Result<String> {
     Ok(format!("data:{kind};base64,{}", base64(&all[end + 4..])))
 }
 
-fn base64(b: &[u8]) -> String {
+pub fn base64(b: &[u8]) -> String {
     const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut s = String::with_capacity(b.len().div_ceil(3) * 4);
     for c in b.chunks(3) {

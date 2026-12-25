@@ -1,51 +1,38 @@
-# ── Geheim: niemals hochladen ─────────────────────────────────────────────
-# Signaturschlüssel der Tablet-App und sein Passwort. Wer sie hat, kann
-# gefälschte App-Updates bauen. Sicherung außerhalb des Projekts aufbewahren.
-installer/keys/
+# Secrets: keys that sign the app, the link to the tablet
 *.p12
 *.pfx
 *.jks
 *.keystore
 *.pem
 *.key
-keystore-passwort.txt
-# Update-Schlüssel (privat) und seine Sicherung – gehören in 1Password, nie ins Repo
-update-signing*
 .env
 .env.*
+bridge.json
 
-# ── Persönlich / nur auf diesem Rechner gültig ───────────────────────────
-# Enthalten Benutzername, Pfade und die Seriennummer des Tablets.
+# Only valid on one computer
 local.properties
 .idea/
 *.iml
 .vscode/
-usbcd.toml
 *.log
 
-# ── Erzeugt beim Bauen: kommt in GitHub-Releases, nicht ins Repo ─────────
-host/target/
+# Built
+target/
 android/.gradle/
 android/.kotlin/
 android/build/
 android/app/build/
-installer/Output/
-# Fremdprogramme (ffmpeg, adb, Monitor-Treiber) und die gebaute App.
-# build-installer.ps1 lädt sie selbst und prüft sie gegen deps.lock.json.
-installer/deps/
-# Gebaute Apps, auch aus Android Studio („Generate Signed App Bundle/APK“)
 android/app/release/
 *.apk
 *.aab
 *.idsig
-# Diagnose-Ausgabe von USBCD (enthält Geräte- und Benutzerdaten)
-diagnose.txt
+installer/Output/
+installer/deps/
 
-# ── System ───────────────────────────────────────────────────────────────
+# Local neighbours: third-party widgets with their own licences; first drafts of panel/
+/icue-lab/
+/phonebox/
+
 Thumbs.db
 desktop.ini
 .DS_Store
-
-# Local neighbours of the repo: third-party widgets with their own licences; first drafts of panel/
-/icue-lab/
-/phonebox/

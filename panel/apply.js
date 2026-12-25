@@ -67,6 +67,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     try { fs.writeFileSync(file, JSON.stringify(cfg, null, 2)); break; }
     catch (e) { if (i >= 10 || !['EBUSY', 'EPERM'].includes(e.code)) throw e; await sleep(300); }
   }
+  if (process.env.TABLESTON_RUN) return; // готовим настройки для установщика, агента нет
   const api = `http://127.0.0.1:${cfg.port}/api/`;
   await sleep(4000); // агент перечитывает настройки
   const version = (await (await fetch(api + 'state')).json()).cfgVersion;

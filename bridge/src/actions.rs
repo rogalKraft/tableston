@@ -6,15 +6,34 @@ use std::os::windows::process::CommandExt;
 
 const NO_WINDOW: u32 = 0x0800_0000;
 
+/// What works without actions.json; an entry there with the same name wins.
+fn builtin(name: &str) -> Option<Vec<String>> {
+    let hex = || std::path::PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join(r"hex\bin\hex.com");
+    let own = || std::env::current_exe().ok().map(|p| p.with_file_name("Tableston.exe"));
+    let (exe, args): (std::path::PathBuf, &[&str]) = match name {
+        "dictate" => (hex(), &["dictation", "toggle"]),
+        "dictate-cancel" => (hex(), &["dictation", "cancel"]),
+        "paste-last" => (hex(), &["paste-last"]),
+        "transcribe" => (hex(), &["transcribe"]),
+        "tablet-sound" => (own()?, &["--sound", "tablet"]),
+        "speakers" => (own()?, &["--sound", "pc"]),
+        "extend" => ("DisplaySwitch.exe".into(), &["3"]),
+        "clone" => ("DisplaySwitch.exe".into(), &["2"]),
+        _ => return None,
+    };
+    Some(std::iter::once(exe.to_string_lossy().into_owned()).chain(args.iter().map(|a| a.to_string())).collect())
+}
+
 /// Program and arguments of an action.
 pub fn command(name: &str) -> Result<Vec<String>, String> {
     let path = std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default())
         .join("Tableston")
         .join("actions.json");
-    let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let mut all: HashMap<String, Vec<String>> =
-        serde_json::from_str(text.trim_start_matches('\u{feff}')).map_err(|e| e.to_string())?;
-    all.remove(name).ok_or(format!("no action {name:?}"))
+    let mut all: HashMap<String, Vec<String>> = match std::fs::read_to_string(&path) {
+        Ok(t) => serde_json::from_str(t.trim_start_matches('\u{feff}')).map_err(|e| format!("{}: {e}", path.display()))?,
+        Err(_) => HashMap::new(),
+    };
+    all.remove(name).or_else(|| builtin(name)).ok_or(format!("no action {name:?}"))
 }
 
 pub fn run(name: &str) -> Result<(), String> {

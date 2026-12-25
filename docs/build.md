@@ -1,0 +1,62 @@
+# Сборка, настройки и журналы
+
+## Установщик одной командой
+
+```powershell
+powershell -ExecutionPolicy Bypass -File installer\build.ps1
+```
+
+Результат: `installer\Output\Tableston-Setup-<версия>.exe`. Нужны Rust и Visual Studio Build Tools, JDK 17 или новее и Android SDK, Node.js, Inno Setup 6.6 или новее. На ПК, где Tableston только работает, ничего из этого не требуется.
+
+Чужие программы (FFmpeg, adb, драйвер монитора, PhoneBox) сценарий загружает один раз и сверяет с `installer\deps.lock.json`.
+
+Версия программы задаётся в `host/Cargo.toml`, версия приложения – `versionCode` в `android/app/build.gradle.kts`. Если в установщике приложение новее, чем на планшете, Tableston обновит его сам.
+
+APK подписывается отладочным ключом того ПК, на котором собран. Обновить приложение можно только сборкой с тем же ключом, поэтому `%USERPROFILE%\.android\debug.keystore` стоит сохранить.
+
+## Отдельные части
+
+```powershell
+# в папке host или bridge
+cargo build --release
+cargo test
+cargo test --bin tableston-bridge only_web_addresses   # один тест, в bridge
+
+# в папке android
+$env:ANDROID_HOME="$env:LOCALAPPDATA\Android\Sdk"
+.\gradlew.bat --no-daemon assembleRelease testReleaseUnitTest
+.\gradlew.bat --no-daemon testReleaseUnitTest --tests de.samuel.usbcd.CatchUpTest   # один класс
+```
+
+APK появляется в `android\app\build\outputs\apk\release\`, а если в пути к проекту есть буквы не из ASCII, то в `%LOCALAPPDATA%\Tableston-build\app\outputs\apk\release\`.
+
+`installer\make-icons.ps1` заново рисует значки, нужен только после изменения знака.
+
+## Файлы настроек
+
+Всё лежит в `%LOCALAPPDATA%\Tableston\` и создаётся само:
+
+| Файл | Что в нём |
+|---|---|
+| `tableston.toml` | монитор, звук, перо, известные устройства |
+| `bridge.json` | связь с планшетом. **Содержит секретный ключ, не публикуйте** |
+| `actions.json` | необязательный: свои команды для кнопок |
+| `widgets.json`, `widget-data\` | что разрешено виджетам и их данные |
+| `phonebox-config\` | панель |
+| `tableston.log`, `bridge.log` | журналы |
+
+`actions.json` заменяет или дополняет встроенные команды: `{ "имя": ["C:\\путь\\программа.exe", "аргумент"] }`.
+
+Подробный отчёт о системе собирает «Tableston – диагностика» в меню «Пуск».
+
+## Обновление приложения вручную
+
+```powershell
+& "$env:ProgramFiles\Tableston\tableston-bridge.exe" update <файл.apk>
+```
+
+Планшет должен разрешать Tableston установку приложений. Картинка пропадёт примерно на 30 секунд.
+
+## Замер задержки
+
+`tools\latency.ps1` измеряет время от касания до картинки. На Galaxy Tab S6 медиана составила 78–90 мс, по Wi-Fi и по кабелю почти одинаково.

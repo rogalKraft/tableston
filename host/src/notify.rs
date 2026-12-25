@@ -1,12 +1,12 @@
-//! Windows-Benachrichtigungen im USBCD-Design.
+//! Windows-Benachrichtigungen im Tableston-Design.
 //!
-//! Statt der alten Info-Blasen (blaues „i“) zeigt USBCD echte Windows-11-
-//! Benachrichtigungen: Absender „USBCD“ mit Logo, Titel, Text und – wo sinnvoll –
+//! Statt der alten Info-Blasen (blaues „i“) zeigt Tableston echte Windows-11-
+//! Benachrichtigungen: Absender „Tableston“ mit Logo, Titel, Text und – wo sinnvoll –
 //! Schaltflächen (z. B. „Als Bildschirm verwenden“). Klicks kommen über das
-//! Protokoll `usbcd:` zurück; jeder Link enthält ein zufälliges Kennwort dieser
+//! Protokoll `tableston:` zurück; jeder Link enthält ein zufälliges Kennwort dieser
 //! Sitzung, damit fremde Webseiten oder Programme keine Aktionen auslösen können.
 //! Klappt die Benachrichtigung nicht (z. B. abgeschaltet), erscheint eine Blase mit
-//! USBCD-Logo.
+//! Tableston-Logo.
 
 use crate::win::wide;
 use std::ffi::c_void;
@@ -14,7 +14,7 @@ use std::sync::{mpsc, Mutex, OnceLock};
 use windows_sys::core::{GUID, HRESULT, PCWSTR};
 use windows_sys::Win32::System::Registry::{RegSetKeyValueW, HKEY_CURRENT_USER, REG_SZ};
 
-pub const AUMID: &str = "Samuel.USBCD";
+pub const AUMID: &str = "Tableston.App";
 
 #[derive(Debug, Clone, Default)]
 pub struct Toast {
@@ -30,14 +30,14 @@ pub struct Toast {
 
 static NONCE: OnceLock<String> = OnceLock::new();
 
-/// Kennwort dieser USBCD-Sitzung für `usbcd:`-Links.
+/// Kennwort dieser Tableston-Sitzung für `tableston:`-Links.
 pub fn nonce() -> &'static str {
     NONCE.get_or_init(|| crate::auth::hex(&crate::auth::random::<16>()))
 }
 
 pub fn link(action: &str) -> String {
     let sep = if action.contains('?') { '&' } else { '?' };
-    format!("usbcd:{action}{sep}n={}", nonce())
+    format!("tableston:{action}{sep}n={}", nonce())
 }
 
 fn xml_escape(s: &str) -> String {
@@ -71,7 +71,7 @@ fn file_uri(p: &std::path::Path) -> String {
 }
 
 fn logo_path() -> std::path::PathBuf {
-    crate::config::exe_dir().join("USBCD-logo.png")
+    crate::config::exe_dir().join("Tableston-logo.png")
 }
 
 /// Benachrichtigungs-XML (Windows „ToastGeneric“).
@@ -128,7 +128,7 @@ fn set_reg(sub: &str, name: Option<&str>, value: &str) {
     }
 }
 
-/// Absender „USBCD“ mit Logo und das Protokoll `usbcd:` für Klicks anmelden
+/// Absender „Tableston“ mit Logo und das Protokoll `tableston:` für Klicks anmelden
 /// (alles unter HKCU, ohne Administratorrechte; entfernt die Deinstallation).
 pub fn register_app() {
     let exe = std::env::current_exe().unwrap_or_default();
@@ -137,20 +137,20 @@ pub fn register_app() {
         .trim_start_matches(r"\\?\")
         .to_string();
     let base = format!(r"Software\Classes\AppUserModelId\{AUMID}");
-    set_reg(&base, Some("DisplayName"), "USBCD");
+    set_reg(&base, Some("DisplayName"), "Tableston");
     if logo_path().exists() {
         set_reg(&base, Some("IconUri"), &logo_path().to_string_lossy());
     }
     set_reg(&base, Some("IconBackgroundColor"), "FF1F1F1F");
-    set_reg(r"Software\Classes\usbcd", None, "URL:USBCD");
-    set_reg(r"Software\Classes\usbcd", Some("URL Protocol"), "");
+    set_reg(r"Software\Classes\tableston", None, "URL:Tableston");
+    set_reg(r"Software\Classes\tableston", Some("URL Protocol"), "");
     set_reg(
-        r"Software\Classes\usbcd\DefaultIcon",
+        r"Software\Classes\tableston\DefaultIcon",
         None,
         &format!("\"{exe}\",0"),
     );
     set_reg(
-        r"Software\Classes\usbcd\shell\open\command",
+        r"Software\Classes\tableston\shell\open\command",
         None,
         &format!("\"{exe}\" --uri \"%1\""),
     );
@@ -198,7 +198,7 @@ unsafe fn factory(class: &str, iid: &GUID) -> Option<Obj> {
     (RoGetActivationFactory(name.0, iid, &mut p) >= 0 && !p.is_null()).then_some(Obj(p))
 }
 
-/// IToastNotifier für USBCD.
+/// IToastNotifier für Tableston.
 unsafe fn notifier() -> Option<Obj> {
     let statics = factory(
         "Windows.UI.Notifications.ToastNotificationManager",
@@ -319,9 +319,9 @@ pub fn valid_serial(s: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
 }
 
-/// Liest einen `usbcd:`-Link. Ohne gültiges Kennwort dieser Sitzung: abgelehnt.
+/// Liest einen `tableston:`-Link. Ohne gültiges Kennwort dieser Sitzung: abgelehnt.
 pub fn parse_uri(uri: &str, expected_nonce: &str) -> Option<Action> {
-    let rest = uri.strip_prefix("usbcd:")?;
+    let rest = uri.strip_prefix("tableston:")?;
     let (verb, query) = rest.split_once('?').unwrap_or((rest, ""));
     let mut n = None;
     let mut act = None;
@@ -372,7 +372,7 @@ pub fn once(key: &str, title: &str, text: &str, cooldown: std::time::Duration) {
     once_with(key, title, text, cooldown, Vec::new());
 }
 
-/// Wie `once`, mit eigenen Knöpfen (Beschriftung, `usbcd:`-Aktion) vor „Log öffnen“.
+/// Wie `once`, mit eigenen Knöpfen (Beschriftung, `tableston:`-Aktion) vor „Log öffnen“.
 pub fn once_with(
     key: &str,
     title: &str,
@@ -443,75 +443,75 @@ mod tests {
         assert!(x.contains("<text>Zweite Zeile</text>"));
         assert!(x.contains(r#"duration="long""#));
         assert!(x.contains(r#"<audio silent="true"/>"#));
-        assert!(x.contains("usbcd:device?act=use&amp;serial=R5&amp;n="));
+        assert!(x.contains("tableston:device?act=use&amp;serial=R5&amp;n="));
         assert!(!x.contains("<S6>"));
     }
 
     #[test]
     fn uri_needs_nonce() {
         assert_eq!(
-            parse_uri("usbcd:device?act=use&serial=ABC123&n=abc", "abc"),
+            parse_uri("tableston:device?act=use&serial=ABC123&n=abc", "abc"),
             Some(Action::UseDevice("ABC123".into()))
         );
         assert_eq!(
-            parse_uri("usbcd:device?act=never&serial=ABC123&n=abc", "abc"),
+            parse_uri("tableston:device?act=never&serial=ABC123&n=abc", "abc"),
             Some(Action::NeverDevice("ABC123".into()))
         );
         assert_eq!(
-            parse_uri("usbcd:device?act=use&serial=ABC123&n=x", "abc"),
+            parse_uri("tableston:device?act=use&serial=ABC123&n=x", "abc"),
             None
         );
-        assert_eq!(parse_uri("usbcd:device?act=use&serial=ABC123", "abc"), None);
+        assert_eq!(parse_uri("tableston:device?act=use&serial=ABC123", "abc"), None);
         assert_eq!(
-            parse_uri("usbcd:device?act=use&serial=a;b&n=abc", "abc"),
+            parse_uri("tableston:device?act=use&serial=a;b&n=abc", "abc"),
             None
         );
-        assert_eq!(parse_uri("usbcd:format?n=abc", "abc"), None);
+        assert_eq!(parse_uri("tableston:format?n=abc", "abc"), None);
         // „Bildschirme erweitern“ nur mit gültigem Kennwort
         assert_eq!(
-            parse_uri("usbcd:extend?n=abc", "abc"),
+            parse_uri("tableston:extend?n=abc", "abc"),
             Some(Action::ExtendDisplays)
         );
-        assert_eq!(parse_uri("usbcd:extend?n=x", "abc"), None);
+        assert_eq!(parse_uri("tableston:extend?n=x", "abc"), None);
         assert_eq!(parse_uri("http:x", "abc"), None);
         assert_eq!(
-            parse_uri("usbcd:update?act=install&v=0.6.15&n=abc", "abc"),
+            parse_uri("tableston:update?act=install&v=0.6.15&n=abc", "abc"),
             Some(Action::UpdateInstall("0.6.15".into()))
         );
         assert_eq!(
-            parse_uri("usbcd:update?act=skip&v=0.6.15&n=abc", "abc"),
+            parse_uri("tableston:update?act=skip&v=0.6.15&n=abc", "abc"),
             Some(Action::UpdateSkip("0.6.15".into()))
         );
         assert_eq!(
-            parse_uri("usbcd:update?act=notes&v=0.6.22&n=abc", "abc"),
+            parse_uri("tableston:update?act=notes&v=0.6.22&n=abc", "abc"),
             Some(Action::UpdateNotes("0.6.22".into()))
         );
         assert_eq!(
-            parse_uri("usbcd:update?act=notes&v=x/../evil&n=abc", "abc"),
+            parse_uri("tableston:update?act=notes&v=x/../evil&n=abc", "abc"),
             None
         );
         assert_eq!(
-            parse_uri("usbcd:update?act=install&v=0.6.15&n=x", "abc"),
+            parse_uri("tableston:update?act=install&v=0.6.15&n=x", "abc"),
             None
         );
         assert_eq!(
-            parse_uri("usbcd:update?act=install&v=..%2f&n=abc", "abc"),
+            parse_uri("tableston:update?act=install&v=..%2f&n=abc", "abc"),
             None
         );
         assert_eq!(
-            parse_uri("usbcd:update?act=run&v=0.6.15&n=abc", "abc"),
+            parse_uri("tableston:update?act=run&v=0.6.15&n=abc", "abc"),
             None
         );
-        assert_eq!(parse_uri("usbcd:none?n=", ""), None);
+        assert_eq!(parse_uri("tableston:none?n=", ""), None);
     }
 
     #[test]
     fn file_uri_encodes() {
         assert_eq!(
             file_uri(std::path::Path::new(
-                r"C:\Program Files\USBCD\USBCD-logo.png"
+                r"C:\Program Files\Tableston\Tableston-logo.png"
             )),
-            "file:///C:/Program%20Files/USBCD/USBCD-logo.png"
+            "file:///C:/Program%20Files/Tableston/Tableston-logo.png"
         );
     }
 }

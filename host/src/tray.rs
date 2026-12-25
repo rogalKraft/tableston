@@ -53,7 +53,7 @@ static ICON: AtomicUsize = AtomicUsize::new(0);
 static BIG_ICON: AtomicUsize = AtomicUsize::new(0);
 static PENDING: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
 
-/// Ersatz, wenn Windows-Benachrichtigungen nicht gehen: Info-Blase mit USBCD-Logo
+/// Ersatz, wenn Windows-Benachrichtigungen nicht gehen: Info-Blase mit Tableston-Logo
 /// (aus beliebigem Thread; wird angezeigt, sobald das Symbol existiert).
 pub fn balloon_fallback(title: &str, text: &str) {
     if let Ok(mut g) = PENDING.lock() {
@@ -91,7 +91,7 @@ unsafe fn add_icon(hwnd: HWND) {
 }
 
 fn tooltip() -> String {
-    format!("USBCD – {}", status())
+    format!("Tableston – {}", status())
 }
 
 unsafe fn update_tip(hwnd: HWND) {
@@ -137,17 +137,17 @@ fn show_about() {
     }
     std::thread::spawn(|| {
         let text = format!(
-            "USBCD {}\nCopyright © 2026 Samuel E. Ramirez\n\n{}\n\n{}\n\n{}\ngithub.com/samuelgoestomars2607/USBCD\n\n{}",
+            "Tableston {}\n\nUSBCD: Copyright © 2026 Samuel E. Ramirez\ngithub.com/samuelgoestomars2607/USBCD\n\n{}\n\n{}\n\n{}\ngithub.com/rogalKraft/tableston\n\n{}",
             env!("CARGO_PKG_VERSION"),
             tr(
-                "USBCD ist freie Software unter der GNU General Public License v3.0 oder später. \
+                "Tableston ist freie Software unter der GNU General Public License v3.0 oder später. \
                  Du darfst es benutzen, weitergeben und verändern.",
-                "USBCD is free software under the GNU General Public License v3.0 or later. \
+                "Tableston is free software under the GNU General Public License v3.0 or later. \
                  You may use, share and change it.",
             ),
             tr(
-                "USBCD wird ohne jede Gewährleistung bereitgestellt, soweit das Gesetz es zulässt.",
-                "USBCD comes with no warranty, to the extent permitted by law.",
+                "Tableston wird ohne jede Gewährleistung bereitgestellt, soweit das Gesetz es zulässt.",
+                "Tableston comes with no warranty, to the extent permitted by law.",
             ),
             tr("Quellcode:", "Source code:"),
             tr(
@@ -155,7 +155,7 @@ fn show_about() {
                 "Open the license texts (including the bundled components) now?",
             ),
         );
-        let (t, c) = (wide(&text), wide(tr("Über USBCD", "About USBCD")));
+        let (t, c) = (wide(&text), wide(tr("Über Tableston", "About Tableston")));
         let r = unsafe {
             MessageBoxW(
                 null_mut(),
@@ -227,9 +227,8 @@ const ID_DND: usize = 55;
 const ID_VOLKEYS: usize = 56;
 const ID_UPDATE: usize = 57;
 const ID_UPDCHECK: usize = 58;
-/// „USBCD unterstützen“ – öffnet die Spendenseite im Browser
-const ID_SUPPORT: usize = 59;
-const SUPPORT_URL: &str = "https://buymeacoffee.com/unusual_paper97";
+const ID_WIDGET: usize = 59;
+const ID_PANEL: usize = 48;
 const ID_DEV_BASE: usize = 100; // 100.. → Geräte im Untermenü
 const ID_DEV_NONE: usize = 99;
 const COPYDATA_URI: usize = 0x5553_4244; // "USBD"
@@ -615,13 +614,16 @@ unsafe fn show_menu(hwnd: HWND) {
         tr("Tablet-Helligkeit", "Tablet brightness"),
     );
     append(m, MF_SEPARATOR, 0, "");
+    append(m, MF_STRING, ID_PANEL, tr("Panel einstellen …", "Panel settings …"));
+    append(m, MF_STRING, ID_WIDGET, tr("iCUE-Widget installieren …", "Install iCUE widget …"));
+    append(m, MF_SEPARATOR, 0, "");
     append(
         m,
         MF_STRING,
         ID_SOUND,
         tr(
-            "Soundeinstellungen (USBCD Tablet Lautsprecher wählen) …",
-            "Sound settings (choose USBCD Tablet Speakers) …",
+            "Soundeinstellungen (Tableston Tablet Lautsprecher wählen) …",
+            "Sound settings (choose Tableston Tablet Speakers) …",
         ),
     );
     append(
@@ -645,26 +647,28 @@ unsafe fn show_menu(hwnd: HWND) {
             "Start automatically at sign-in",
         ),
     );
-    append(
-        m,
-        check(cfg.update_check),
-        ID_UPDCHECK,
-        tr(
-            "Automatisch nach Updates suchen",
-            "Check for updates automatically",
-        ),
-    );
+    // ohne eigenen Update-Schlüssel gibt es keine Updates über das Programm
+    if crate::update::public_key().is_some() {
+        append(
+            m,
+            check(cfg.update_check),
+            ID_UPDCHECK,
+            tr(
+                "Automatisch nach Updates suchen",
+                "Check for updates automatically",
+            ),
+        );
+        append(
+            m,
+            MF_STRING,
+            ID_NOTES,
+            &tr("Was ist neu in {v}?", "What's new in {v}?")
+                .replace("{v}", env!("CARGO_PKG_VERSION")),
+        );
+    }
     append(m, MF_SEPARATOR, 0, "");
-    append(
-        m,
-        MF_STRING,
-        ID_NOTES,
-        &tr("Was ist neu in {v}?", "What's new in {v}?")
-            .replace("{v}", env!("CARGO_PKG_VERSION")),
-    );
-    append(m, MF_STRING, ID_SUPPORT, tr("USBCD unterstützen", "Support USBCD"));
-    append(m, MF_STRING, ID_ABOUT, tr("Über USBCD …", "About USBCD …"));
-    append(m, MF_STRING, ID_QUIT, tr("USBCD beenden", "Quit USBCD"));
+    append(m, MF_STRING, ID_ABOUT, tr("Über Tableston …", "About Tableston …"));
+    append(m, MF_STRING, ID_QUIT, tr("Tableston beenden", "Quit Tableston"));
 
     apply_menu_theme(hwnd);
     SetForegroundWindow(hwnd);
@@ -726,12 +730,12 @@ unsafe fn load_tray_icon() -> bool {
     }
     let dir = crate::config::exe_dir();
     let mut path = dir.join(if mode == 1 {
-        "USBCD-tray.ico"
+        "Tableston-tray.ico"
     } else {
-        "USBCD-tray-light.ico"
+        "Tableston-tray-light.ico"
     });
     if !path.exists() {
-        path = dir.join("USBCD.ico");
+        path = dir.join("Tableston.ico");
     }
     let ico_path = wide(&path.to_string_lossy());
     let mut icon = LoadImageW(
@@ -897,8 +901,8 @@ fn toggle_webcam() {
             "camon",
             tr("Webcam ausgeschaltet", "Webcam turned off"),
             tr(
-                "Die USBCD-Kamera ist aus Windows entfernt.",
-                "The USBCD camera has been removed from Windows.",
+                "Die Tableston-Kamera ist aus Windows entfernt.",
+                "The Tableston camera has been removed from Windows.",
             ),
             std::time::Duration::ZERO,
         );
@@ -915,8 +919,8 @@ fn toggle_autostart() {
                 "autostart",
                 tr("Autostart ausgeschaltet", "Autostart turned off"),
                 tr(
-                    "USBCD startet nicht mehr automatisch beim Anmelden.",
-                    "USBCD no longer starts automatically at sign-in.",
+                    "Tableston startet nicht mehr automatisch beim Anmelden.",
+                    "Tableston no longer starts automatically at sign-in.",
                 ),
                 std::time::Duration::ZERO,
             );
@@ -928,8 +932,8 @@ fn toggle_autostart() {
                         "autostart",
                         tr("Autostart eingeschaltet", "Autostart turned on"),
                         tr(
-                            "USBCD startet beim Anmelden automatisch.",
-                            "USBCD now starts automatically at sign-in.",
+                            "Tableston startet beim Anmelden automatisch.",
+                            "Tableston now starts automatically at sign-in.",
                         ),
                         std::time::Duration::ZERO,
                     );
@@ -963,7 +967,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             0
         }
         WM_COPYDATA => {
-            // Klick in einer USBCD-Benachrichtigung (über das zweite USBCD.exe --uri …)
+            // Klick in einer Tableston-Benachrichtigung (über das zweite Tableston.exe --uri …)
             let cds = &*(lp as *const COPYDATASTRUCT);
             if cds.dwData == COPYDATA_URI && cds.cbData & 1 == 0 && cds.cbData <= 2048 {
                 let w =
@@ -980,7 +984,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         WM_QUERYENDSESSION => {
             // Herunterfahren/Neustart/Abmelden kündigt sich an: ab jetzt keine
-            // Hilfsprogramme mehr starten (ENDSESSION_CLOSEAPP: nur USBCD wird geschlossen)
+            // Hilfsprogramme mehr starten (ENDSESSION_CLOSEAPP: nur Tableston wird geschlossen)
             const ENDSESSION_CLOSEAPP: isize = 0x0000_0001;
             crate::session::system_ending_soon(lp & ENDSESSION_CLOSEAPP != 0);
             1
@@ -1023,13 +1027,13 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         WM_SHOW_INFO => {
             crate::notify::show(crate::notify::Toast {
-                title: tr("USBCD läuft", "USBCD is running").to_string(),
+                title: tr("Tableston läuft", "Tableston is running").to_string(),
                 text: format!(
                     "{}\n{}",
                     status(),
                     tr(
-                        "Menü: Klick auf das USBCD-Symbol in der Taskleiste.",
-                        "Menu: click the USBCD icon in the taskbar."
+                        "Menü: Klick auf das Tableston-Symbol in der Taskleiste.",
+                        "Menu: click the Tableston icon in the taskbar."
                     )
                 ),
                 silent: true,
@@ -1082,7 +1086,8 @@ unsafe fn on_command(hwnd: HWND, id: usize) {
         ID_SOUND => open("ms-settings:sound"),
         ID_DISPLAY => open("ms-settings:display"),
         ID_FOLDER => open(&crate::config::data_dir().to_string_lossy()),
-        ID_SUPPORT => open_url(SUPPORT_URL),
+        ID_PANEL => open(crate::services::PANEL_URL),
+        ID_WIDGET => crate::services::install_widget(),
         ID_ABOUT => show_about(),
         ID_QUIT => {
             set_shutdown();
@@ -1153,8 +1158,8 @@ fn set_device(serial: &str, name: &str, use_it: bool) {
             &format!(
                 "{name}\n{}",
                 tr(
-                    "Änderbar jederzeit im USBCD-Menü unter „Geräte“.",
-                    "You can change this anytime in the USBCD menu under “Devices”."
+                    "Änderbar jederzeit im Tableston-Menü unter „Geräte“.",
+                    "You can change this anytime in the Tableston menu under “Devices”."
                 )
             ),
             std::time::Duration::ZERO,
@@ -1162,11 +1167,11 @@ fn set_device(serial: &str, name: &str, use_it: bool) {
     }
 }
 
-/// Aktion aus einem `usbcd:`-Link (nur mit gültigem Sitzungs-Kennwort).
+/// Aktion aus einem `tableston:`-Link (nur mit gültigem Sitzungs-Kennwort).
 fn handle_uri(uri: &str) {
     use crate::notify::{parse_uri, Action};
     match parse_uri(uri, crate::notify::nonce()) {
-        None => crate::log!("Unbekannter oder veralteter USBCD-Link ignoriert"),
+        None => crate::log!("Unbekannter oder veralteter Tableston-Link ignoriert"),
         Some(Action::None) => {}
         Some(Action::OpenLog) => open(&crate::config::data_dir().to_string_lossy()),
         Some(Action::ExtendDisplays) => match crate::display::extend_all() {
@@ -1177,7 +1182,7 @@ fn handle_uri(uri: &str) {
             }
             Err(e) => crate::notify::once(
                 "failed",
-                crate::i18n::tr("USBCD: Erweitern fehlgeschlagen", "USBCD: extending failed"),
+                crate::i18n::tr("Tableston: Erweitern fehlgeschlagen", "Tableston: extending failed"),
                 &format!(
                     "{e:#}\n{}",
                     crate::i18n::tr(
@@ -1192,7 +1197,7 @@ fn handle_uri(uri: &str) {
             if !crate::state::pending_devices().iter().any(|(p, _)| p == &s)
                 && !crate::config::current().devices.contains_key(&s) =>
         {
-            crate::log!("USBCD-Link für unbekanntes Gerät {s} ignoriert");
+            crate::log!("Tableston-Link für unbekanntes Gerät {s} ignoriert");
         }
         Some(Action::UseDevice(s)) => {
             let name = name_of(&s);
@@ -1225,7 +1230,7 @@ fn name_of(serial: &str) -> String {
         .unwrap_or_default()
 }
 
-/// Zweite USBCD-Instanz (aus einer Benachrichtigung gestartet): Link an die laufende geben.
+/// Zweite Tableston-Instanz (aus einer Benachrichtigung gestartet): Link an die laufende geben.
 pub fn send_uri(uri: &str) {
     if uri.len() > 1000 {
         return;
@@ -1235,7 +1240,7 @@ pub fn send_uri(uri: &str) {
     unsafe {
         let h = FindWindowW(class.as_ptr(), null());
         if h.is_null() {
-            return; // USBCD läuft nicht mehr – alte Benachrichtigung
+            return; // Tableston läuft nicht mehr – alte Benachrichtigung
         }
         let cds = COPYDATASTRUCT {
             dwData: COPYDATA_URI,
@@ -1255,7 +1260,7 @@ pub fn send_uri(uri: &str) {
     }
 }
 
-/// Bittet eine bereits laufende USBCD-Instanz, ihre Info-Blase zu zeigen.
+/// Bittet eine bereits laufende Tableston-Instanz, ihre Info-Blase zu zeigen.
 pub fn show_existing() -> bool {
     let class = wide(CLASS);
     unsafe {
@@ -1267,9 +1272,9 @@ pub fn show_existing() -> bool {
     }
 }
 
-const CLASS: &str = "USBCD_Tray";
+const CLASS: &str = "Tableston_Tray";
 
-/// Beendet USBCD wie über „USBCD beenden“ (thread-sicher; z. B. vor einem Update).
+/// Beendet Tableston wie über „Tableston beenden“ (thread-sicher; z. B. vor einem Update).
 pub fn request_quit() {
     let h = HWND_G.load(Ordering::Relaxed);
     if h != 0 {
@@ -1302,7 +1307,7 @@ pub fn run(show_on_start: bool) {
 
         load_tray_icon();
         // Info-Blase: App-Symbol mit Hintergrund (wie bei den Benachrichtigungen)
-        let ico_path = wide(&crate::config::exe_dir().join("USBCD.ico").to_string_lossy());
+        let ico_path = wide(&crate::config::exe_dir().join("Tableston.ico").to_string_lossy());
         let big = LoadImageW(
             null_mut(),
             ico_path.as_ptr(),
@@ -1313,7 +1318,7 @@ pub fn run(show_on_start: bool) {
         );
         BIG_ICON.store(big as usize, Ordering::Relaxed);
 
-        let title = wide("USBCD");
+        let title = wide("Tableston");
         let hwnd = CreateWindowExW(
             0,
             class.as_ptr(),
@@ -1334,7 +1339,7 @@ pub fn run(show_on_start: bool) {
         }
         HWND_G.store(hwnd as usize, Ordering::Relaxed);
 
-        // Explorer meldet einen Neustart der Taskleiste mit dieser Nachricht. USBCD läuft
+        // Explorer meldet einen Neustart der Taskleiste mit dieser Nachricht. Tableston läuft
         // ohne Administratorrechte, daher sind keine Nachrichtenfilter-Ausnahmen nötig.
         let tb = wide("TaskbarCreated");
         TASKBAR_CREATED.store(RegisterWindowMessageW(tb.as_ptr()), Ordering::Relaxed);

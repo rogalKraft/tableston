@@ -1,6 +1,6 @@
-//! USBCD-Hilfsdienst „USBCDHelper“ (läuft als LocalSystem) und der Zugang dazu.
+//! Tableston-Hilfsdienst „TablestonHelper“ (läuft als LocalSystem) und der Zugang dazu.
 //!
-//! USBCD selbst läuft ohne Administratorrechte. Die wenigen Dinge, die Rechte
+//! Tableston selbst läuft ohne Administratorrechte. Die wenigen Dinge, die Rechte
 //! brauchen, erledigt dieser Dienst – und zwar NUR diese fest eingebauten Befehle
 //! mit geprüften Werten (keine Pfade, keine Programmaufrufe, keine Skripte):
 //!
@@ -15,8 +15,8 @@
 //!   speaker-prepare <0|1> [name]    Tablet-Lautsprecher benennen, Mehrkanal-Variante
 //!                                   und ggf. „CABLE Output“ ausblenden
 //!
-//! Die Leitung `\\.\pipe\USBCD-Helper` ist nur lokal erreichbar; der Dienst nimmt nur
-//! Aufträge von der installierten USBCD.exe an, und USBCD prüft umgekehrt, dass am
+//! Die Leitung `\\.\pipe\Tableston-Helper` ist nur lokal erreichbar; der Dienst nimmt nur
+//! Aufträge von der installierten Tableston.exe an, und Tableston prüft umgekehrt, dass am
 //! anderen Ende wirklich der Dienst sitzt.
 
 use crate::win::wide;
@@ -60,9 +60,9 @@ use windows_sys::Win32::System::Threading::{
     OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
 };
 
-pub const SERVICE_NAME: &str = "USBCDHelper";
-const DISPLAY_NAME: &str = "USBCD Helper";
-const PIPE_NAME: &str = r"\\.\pipe\USBCD-Helper";
+pub const SERVICE_NAME: &str = "TablestonHelper";
+const DISPLAY_NAME: &str = "Tableston Helper";
+const PIPE_NAME: &str = r"\\.\pipe\Tableston-Helper";
 /// SYSTEM und Administratoren voll, angemeldete (interaktive) Nutzer lesen/schreiben,
 /// Netzwerkzugriff ausdrücklich verboten.
 const PIPE_SDDL: &str = "D:P(D;;GA;;;NU)(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;IU)";
@@ -328,8 +328,8 @@ fn not_running() -> anyhow::Error {
     anyhow::anyhow!(
         "{}",
         crate::i18n::tr(
-            "Der USBCD-Hilfsdienst läuft nicht – bitte das USBCD-Setup erneut ausführen",
-            "The USBCD helper service is not running – please run the USBCD setup again"
+            "Der Tableston-Hilfsdienst läuft nicht – bitte das Tableston-Setup erneut ausführen",
+            "The Tableston helper service is not running – please run the Tableston setup again"
         )
     )
 }
@@ -376,19 +376,19 @@ pub fn call(cmd: &str) -> Result<String> {
         bail!(
             "{}",
             crate::i18n::tr(
-                "Sicherheitswarnung: Ein fremdes Programm gibt sich als USBCD-Hilfsdienst aus",
-                "Security warning: another program pretends to be the USBCD helper service"
+                "Sicherheitswarnung: Ein fremdes Programm gibt sich als Tableston-Hilfsdienst aus",
+                "Security warning: another program pretends to be the Tableston helper service"
             )
         );
     }
     write_line(pipe.0, cmd)?;
-    let resp = read_line(pipe.0).context("USBCD-Hilfsdienst")?;
+    let resp = read_line(pipe.0).context("Tableston-Hilfsdienst")?;
     if let Some(r) = resp.strip_prefix("ok") {
         Ok(r.trim().to_string())
     } else if let Some(e) = resp.strip_prefix("err ") {
         bail!("{e}")
     } else {
-        bail!("USBCD-Hilfsdienst: unerwartete Antwort")
+        bail!("Tableston-Hilfsdienst: unerwartete Antwort")
     }
 }
 
@@ -489,16 +489,16 @@ unsafe extern "system" fn service_main(_argc: u32, _argv: *mut windows_sys::core
         windows_sys::Win32::System::Com::COINIT_MULTITHREADED as u32,
     );
     report(SERVICE_RUNNING, 0);
-    crate::log!("USBCD-Hilfsdienst {} gestartet", env!("CARGO_PKG_VERSION"));
+    crate::log!("Tableston-Hilfsdienst {} gestartet", env!("CARGO_PKG_VERSION"));
     let r = serve();
     if let Err(e) = &r {
         crate::log!("Hilfsdienst: {e:#}");
     }
-    crate::log!("USBCD-Hilfsdienst beendet");
+    crate::log!("Tableston-Hilfsdienst beendet");
     report(SERVICE_STOPPED, if r.is_ok() { 0 } else { 1 });
 }
 
-/// Einstiegspunkt für `USBCD.exe --service` (nur vom Dienststeuerungs-Manager aufgerufen).
+/// Einstiegspunkt für `Tableston.exe --service` (nur vom Dienststeuerungs-Manager aufgerufen).
 pub fn run_service() -> i32 {
     let mut name = wide(SERVICE_NAME);
     let table = [
@@ -630,8 +630,8 @@ pub fn install() -> Result<()> {
     let name = wide(SERVICE_NAME);
     let display = wide(DISPLAY_NAME);
     let mut desc = wide(crate::i18n::tr(
-        "Schaltet für USBCD den virtuellen Tablet-Monitor ein und aus. Nimmt nur feste Befehle der installierten USBCD.exe an.",
-        "Turns the virtual tablet monitor on and off for USBCD. Accepts only fixed commands from the installed USBCD.exe.",
+        "Schaltet für Tableston den virtuellen Tablet-Monitor ein und aus. Nimmt nur feste Befehle der installierten Tableston.exe an.",
+        "Turns the virtual tablet monitor on and off for Tableston. Accepts only fixed commands from the installed Tableston.exe.",
     ));
     unsafe {
         let scm = OpenSCManagerW(null(), null(), SC_MANAGER_ALL_ACCESS);
@@ -835,10 +835,10 @@ mod tests {
         assert!(parse("vdd-off now").is_err());
         assert!(parse("powershell whoami").is_err());
         assert_eq!(
-            parse("speaker-prepare 1 USBCD Tablet Lautsprecher"),
+            parse("speaker-prepare 1 Tableston Tablet Lautsprecher"),
             Ok(Cmd::Speaker {
                 hide_output: true,
-                name: "USBCD Tablet Lautsprecher".into()
+                name: "Tableston Tablet Lautsprecher".into()
             })
         );
         assert_eq!(

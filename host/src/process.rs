@@ -1,5 +1,5 @@
-//! Hilfsprogramme (ffmpeg, adb) starten: ohne Konsolenfenster, an USBCD gebunden (enden
-//! mit USBCD), nicht von Windows gedrosselt und – beim Herunterfahren – gar nicht mehr.
+//! Hilfsprogramme (ffmpeg, adb) starten: ohne Konsolenfenster, an Tableston gebunden (enden
+//! mit Tableston), nicht von Windows gedrosselt und – beim Herunterfahren – gar nicht mehr.
 
 use std::process::Command;
 #[cfg(windows)]
@@ -21,7 +21,7 @@ pub fn command(program: &str) -> Command {
     c
 }
 
-/// Hilfsprozesse (ffmpeg, adb-Beobachter) an USBCD binden: Endet USBCD – auch durch
+/// Hilfsprozesse (ffmpeg, adb-Beobachter) an Tableston binden: Endet Tableston – auch durch
 /// Absturz oder „Task beenden“ –, beendet Windows sie mit. Der adb-Server selbst wird
 /// nicht angebunden (andere Programme wie Android Studio nutzen ihn mit).
 pub fn bind_to_us(child: &std::process::Child) {
@@ -57,7 +57,7 @@ pub fn bind_to_us(child: &std::process::Child) {
     let _ = child;
 }
 
-/// Startet ffmpeg für die Bildübertragung und bindet es an USBCD.
+/// Startet ffmpeg für die Bildübertragung und bindet es an Tableston.
 ///
 /// Immer: Windows soll ffmpeg nicht als Hintergrundprozess drosseln („Energiedrosselung“
 /// auf dem Akku), denn es arbeitet in Echtzeit.
@@ -78,7 +78,7 @@ pub fn spawn_stream(cmd: &mut Command, boost: bool) -> std::io::Result<std::proc
         if boost {
             cmd.creation_flags(CREATE_NO_WINDOW | CREATE_SUSPENDED);
             let mut child = cmd.spawn()?;
-            // vor dem Loslaufen binden: endet USBCD jetzt, endet auch der angehaltene ffmpeg
+            // vor dem Loslaufen binden: endet Tableston jetzt, endet auch der angehaltene ffmpeg
             bind_to_us(&child);
             let h = child.as_raw_handle();
             unsafe {
@@ -306,7 +306,7 @@ pub fn quiet_error_boxes() {
 }
 
 /// Kurzes Hilfsprogramm (z. B. schtasks) ausführen und seine Ausgabe lesen – mit Zeitgrenze,
-/// damit ein hängender Dienst USBCD nicht aufhält. Nach Ablauf wird es beendet.
+/// damit ein hängender Dienst Tableston nicht aufhält. Nach Ablauf wird es beendet.
 pub fn output_within(
     cmd: &mut Command,
     limit: std::time::Duration,

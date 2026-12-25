@@ -1,8 +1,8 @@
 //! Treiber-Installation für das Setup (wie `devcon install`): legt bei Bedarf ein
 //! Root-Gerät mit der Hardware-ID an und installiert den Treiber aus der INF.
 //!
-//!   USBCD.exe --install-driver <pfad\zur.inf> <Hardware-ID>
-//!   USBCD.exe --remove-device <Hardware-ID>
+//!   Tableston.exe --install-driver <pfad\zur.inf> <Hardware-ID>
+//!   Tableston.exe --remove-device <Hardware-ID>
 //!
 //! Der Monitor-Treiber ist nicht von Microsoft, sondern von der SignPath Foundation
 //! signiert. Ohne Vorkehrung fragt Windows deshalb „Möchten Sie diese Gerätesoftware
@@ -87,7 +87,7 @@ pub fn device_exists(hwid: &str) -> bool {
     for_each_device(hwid, |_, _| {}) > 0
 }
 
-/// Nur diese Hardware-IDs darf USBCD installieren/entfernen – so kann
+/// Nur diese Hardware-IDs darf Tableston installieren/entfernen – so kann
 /// nie versehentlich ein fremder Treiber (z. B. Parsec) betroffen sein.
 const ALLOWED: &[&str] = &[crate::vdd::HWID];
 
@@ -414,7 +414,7 @@ pub fn remove(hwid: &str) -> usize {
 mod tests {
     #[test]
     fn catalog_next_to_inf() {
-        let d = std::env::temp_dir().join(format!("usbcd-cat-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("tableston-cat-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         let inf = d.join("MttVDD.inf");

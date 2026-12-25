@@ -1,4 +1,4 @@
-//! `tableston.exe <action>`: runs one action without a console window (for PhoneBox keys).
+//! `tableston-run.exe <action>`: runs one action without a console window (for PhoneBox keys).
 #![windows_subsystem = "windows"]
 mod actions;
 

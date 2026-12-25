@@ -1,0 +1,16 @@
+﻿Tableston turns an Android tablet into a second touch monitor and a desk panel.
+
+This installs
+• Tableston with an icon near the clock: the monitor, the link to the tablet and the panel;
+• a helper service that switches the virtual monitor;
+• the driver of the virtual monitor (Virtual Display Driver);
+• the virtual speaker VB-CABLE, if you choose it.
+
+ADB, FFmpeg, PhoneBox and Node.js need not be installed separately.
+
+Connecting the tablet for the first time
+1. On the tablet: Settings → About tablet → Software information, tap "Build number" 7 times.
+2. Turn on "USB debugging" in the developer options. Samsung: turn off "Auto Blocker" while installing.
+3. Connect the tablet with the cable, allow debugging and choose "Use as screen" on the PC.
+
+After that the cable is optional: the tablet also connects over Wi-Fi.

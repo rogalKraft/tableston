@@ -9,11 +9,11 @@ import android.util.Log
 import android.widget.Toast
 
 /**
- * „Nicht stören“, solange das Tablet als Monitor läuft (Schalter im USBCD-Menü am PC).
+ * „Nicht stören“, solange das Tablet als Monitor läuft (Schalter im Tableston-Menü am PC).
  *
  * - Schaltet nur ein, wenn „Nicht stören“ vorher aus war – hat man es selbst schon an,
  *   bleibt alles, wie es ist.
- * - Schaltet beim Trennen nur wieder aus, wenn noch der von USBCD gesetzte Zustand gilt
+ * - Schaltet beim Trennen nur wieder aus, wenn noch der von Tableston gesetzte Zustand gilt
  *   (hat man es zwischendurch selbst geändert, bleibt die eigene Wahl).
  * - Was stumm bzw. ausgeblendet wird, bestimmen die „Nicht stören“-Einstellungen des Tablets
  *   (Ausnahmen wie Wecker gelten weiter).
@@ -91,7 +91,7 @@ class TabletDnd(private val activity: Activity) {
     }
 
     companion object {
-        private const val TAG = "USBCD"
+        private const val TAG = "Tableston"
         private const val KEY_SET = "dnd_set_by_usbcd"
         private const val KEY_ASKED = "dnd_permission_asked"
     }

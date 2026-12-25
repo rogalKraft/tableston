@@ -1,15 +1,15 @@
-//! usbcd_cam.dll – die virtuelle Windows-11-Kamera „USBCD Tablet Webcam“.
+//! tableston_cam.dll – die virtuelle Windows-11-Kamera „Tableston Tablet Webcam“.
 //!
 //! Aufbau (Windows 11, MFCreateVirtualCamera):
-//!   USBCD.exe ruft `UsbcdCamStart` auf → Windows legt die Kamera für den angemeldeten
-//!   Nutzer an, solange USBCD läuft (Lebensdauer „Sitzung“, keine Administratorrechte,
+//!   Tableston.exe ruft `TablestonCamStart` auf → Windows legt die Kamera für den angemeldeten
+//!   Nutzer an, solange Tableston läuft (Lebensdauer „Sitzung“, keine Administratorrechte,
 //!   wird nie zur Standardkamera gemacht).
 //!   Öffnet eine App (Teams, Discord, Zoom, Browser, Kamera-App …) die Kamera, lädt der
 //!   Windows-Kameradienst („Frame Server“, Dienstkonto LocalService) diese DLL über die
 //!   CLSID und holt die Bilder aus der Media-Foundation-Quelle unten.
 //!   Die Quelle verbindet sich nur, solange eine App die Kamera wirklich benutzt, mit
-//!   USBCD.exe (Named Pipe `\\.\pipe\USBCD-Kamera`) und bekommt dort fertige NV12-Bilder.
-//!   Verbindung steht ⇔ Kamera in Benutzung → erst dann schaltet USBCD die Kamera des
+//!   Tableston.exe (Named Pipe `\\.\pipe\Tableston-Kamera`) und bekommt dort fertige NV12-Bilder.
+//!   Verbindung steht ⇔ Kamera in Benutzung → erst dann schaltet Tableston die Kamera des
 //!   Tablets ein.
 #![allow(non_snake_case)]
 #![cfg_attr(not(windows), allow(dead_code))]
@@ -33,13 +33,13 @@ use windows_core::*;
 // --- gemeinsam mit host/src/camera.rs -------------------------------------------
 
 /// CLSID der Kameraquelle (Registrierung unter HKLM\Software\Classes\CLSID durch das Setup)
-pub const CLSID_USBCD_CAM: GUID = GUID::from_u128(0xce63ec35_a188_4e54_8e6f_8f3c01ef1cba);
-pub const CLSID_USBCD_CAM_STR: &str = "{CE63EC35-A188-4E54-8E6F-8F3C01EF1CBA}";
+pub const CLSID_TABLESTON_CAM: GUID = GUID::from_u128(0x9bdfa402_55dc_4cb7_bf0c_bf9a0f609886);
+pub const CLSID_TABLESTON_CAM_STR: &str = "{9BDFA402-55DC-4CB7-BF0C-BF9A0F609886}";
 pub const WIDTH: u32 = 1280;
 pub const HEIGHT: u32 = 720;
 pub const FPS: u32 = 30;
 pub const FRAME_LEN: usize = (WIDTH * HEIGHT * 3 / 2) as usize;
-pub const PIPE_NAME: &str = r"\\.\pipe\USBCD-Kamera";
+pub const PIPE_NAME: &str = r"\\.\pipe\Tableston-Kamera";
 /// Kopf jedes Bildes in der Pipe: "UCAM", Breite, Höhe, Länge (je u32 little-endian)
 pub const MAGIC: &[u8; 4] = b"UCAM";
 pub const HEADER_LEN: usize = 16;
@@ -67,7 +67,7 @@ pub fn black_frame() -> Vec<u8> {
     v
 }
 
-// --- Protokoll (nur Fehler; nach ProgramData\USBCD\kamera.log, falls beschreibbar) ---
+// --- Protokoll (nur Fehler; nach ProgramData\Tableston\kamera.log, falls beschreibbar) ---
 
 fn log(msg: &str) {
     use std::io::Write;
@@ -75,7 +75,7 @@ fn log(msg: &str) {
         return;
     };
     let path = std::path::PathBuf::from(dir)
-        .join("USBCD")
+        .join("Tableston")
         .join("kamera.log");
     if std::fs::metadata(&path)
         .map(|m| m.len() > 512 << 10)
@@ -98,7 +98,7 @@ struct Agile<T>(T);
 unsafe impl<T> Send for Agile<T> {}
 unsafe impl<T> Sync for Agile<T> {}
 
-// --- Bildquelle: liest NV12-Bilder von USBCD.exe ----------------------------------
+// --- Bildquelle: liest NV12-Bilder von Tableston.exe ----------------------------------
 
 #[derive(Default)]
 struct FeedState {
@@ -153,7 +153,7 @@ impl Feed {
                     FILE_SHARE_NONE,
                     None,
                     OPEN_EXISTING,
-                    // USBCD darf sich nicht als Kameradienst ausgeben können
+                    // Tableston darf sich nicht als Kameradienst ausgeben können
                     SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION,
                     None,
                 )
@@ -162,7 +162,7 @@ impl Feed {
                 Ok(h) => h,
                 Err(e) => {
                     if !logged {
-                        log(&format!("USBCD nicht erreichbar ({PIPE_NAME}): {e}"));
+                        log(&format!("Tableston nicht erreichbar ({PIPE_NAME}): {e}"));
                         logged = true;
                     }
                     std::thread::sleep(Duration::from_millis(300));
@@ -170,7 +170,7 @@ impl Feed {
                 }
             };
             logged = false;
-            log("mit USBCD verbunden");
+            log("mit Tableston verbunden");
             let mut head = [0u8; HEADER_LEN];
             loop {
                 if self.stopped() || !read_exact(h, &mut head) || !header_ok(&head) {
@@ -192,7 +192,7 @@ impl Feed {
             if let Ok(mut g) = self.state.lock() {
                 g.latest = None;
             }
-            log("Verbindung zu USBCD beendet");
+            log("Verbindung zu Tableston beendet");
         }
     }
 }
@@ -933,7 +933,7 @@ pub unsafe extern "system" fn DllGetClassObject(
         return E_POINTER;
     }
     *ppv = std::ptr::null_mut();
-    if *rclsid != CLSID_USBCD_CAM {
+    if *rclsid != CLSID_TABLESTON_CAM {
         return CLASS_E_CLASSNOTAVAILABLE;
     }
     let f: IClassFactory = Factory.into();
@@ -946,15 +946,15 @@ pub extern "system" fn DllCanUnloadNow() -> HRESULT {
     S_FALSE
 }
 
-// --- für USBCD.exe: Kamera anlegen und wieder entfernen ------------------------------
+// --- für Tableston.exe: Kamera anlegen und wieder entfernen ------------------------------
 
 /// Legt die virtuelle Kamera für den angemeldeten Nutzer an (verschwindet spätestens,
-/// wenn USBCD beendet wird). `out` erhält einen Zeiger für `UsbcdCamStop`.
+/// wenn Tableston beendet wird). `out` erhält einen Zeiger für `TablestonCamStop`.
 ///
 /// # Safety
 /// `name` muss ein nullterminierter UTF-16-Text sein, `out` gültig.
 #[no_mangle]
-pub unsafe extern "system" fn UsbcdCamStart(name: PCWSTR, out: *mut *mut c_void) -> HRESULT {
+pub unsafe extern "system" fn TablestonCamStart(name: PCWSTR, out: *mut *mut c_void) -> HRESULT {
     if out.is_null() || name.is_null() {
         return E_POINTER;
     }
@@ -962,7 +962,7 @@ pub unsafe extern "system" fn UsbcdCamStart(name: PCWSTR, out: *mut *mut c_void)
     let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
     let r = (|| -> Result<IMFVirtualCamera> {
         MFStartup(MF_VERSION, MFSTARTUP_LITE)?;
-        let id: Vec<u16> = CLSID_USBCD_CAM_STR.encode_utf16().chain(Some(0)).collect();
+        let id: Vec<u16> = CLSID_TABLESTON_CAM_STR.encode_utf16().chain(Some(0)).collect();
         let cam = MFCreateVirtualCamera(
             MFVirtualCameraType_SoftwareCameraSource,
             MFVirtualCameraLifetime_Session,
@@ -983,12 +983,12 @@ pub unsafe extern "system" fn UsbcdCamStart(name: PCWSTR, out: *mut *mut c_void)
     }
 }
 
-/// Entfernt die mit `UsbcdCamStart` angelegte Kamera.
+/// Entfernt die mit `TablestonCamStart` angelegte Kamera.
 ///
 /// # Safety
-/// `cam` muss von `UsbcdCamStart` stammen und darf danach nicht mehr benutzt werden.
+/// `cam` muss von `TablestonCamStart` stammen und darf danach nicht mehr benutzt werden.
 #[no_mangle]
-pub unsafe extern "system" fn UsbcdCamStop(cam: *mut c_void) {
+pub unsafe extern "system" fn TablestonCamStop(cam: *mut c_void) {
     if cam.is_null() {
         return;
     }
@@ -1021,6 +1021,6 @@ mod tests {
 
     #[test]
     fn clsid_string_matches() {
-        assert_eq!(format!("{{{:?}}}", CLSID_USBCD_CAM), CLSID_USBCD_CAM_STR);
+        assert_eq!(format!("{{{:?}}}", CLSID_TABLESTON_CAM), CLSID_TABLESTON_CAM_STR);
     }
 }

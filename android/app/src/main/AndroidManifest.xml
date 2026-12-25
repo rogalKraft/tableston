@@ -35,7 +35,7 @@
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:label="@string/app_name"
-        android:theme="@style/Theme.USBCD">
+        android:theme="@style/Theme.Tableston">
 
         <activity
             android:name=".MainActivity"
@@ -63,7 +63,7 @@
             android:exported="true"
             android:launchMode="singleTask"
             android:taskAffinity="app.tableston.home"
-            android:theme="@style/Theme.USBCD">
+            android:theme="@style/Theme.Tableston">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.HOME" />

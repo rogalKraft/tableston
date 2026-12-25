@@ -1,47 +1,56 @@
+<p align="center"><img src="installer/Tableston-logo.png" width="112" alt="Tableston"></p>
+
 # Tableston
 
 Android-планшет как второй сенсорный монитор ПК и настольная панель в одном приложении: по кабелю или по Wi-Fi.
 
-*Tableston turns an Android tablet into a touch monitor for a Windows PC plus a swipeable desk panel, over USB or Wi-Fi. It is a modified version (fork) of [USBCD](https://github.com/samuelgoestomars2607/USBCD) by Samuel E. Ramirez, licensed under GPL-3.0.*
+*Tableston turns an Android tablet into a touch monitor for a Windows 11 PC plus a swipeable desk panel, over USB or Wi-Fi. One setup, one tray icon. Free software, GPL-3.0.*
 
 ## Что умеет
 
 - **Монитор:** экран ПК на планшете с касаниями, пером и звуком. Переход между кабелем и Wi-Fi происходит сам, монитор в Windows при этом не пропадает.
-- **Панель:** страницы PhoneBox рядом с монитором или вместо него. PhoneBox ставится отдельно, в репозиторий он не входит.
-- **Домашний экран:** приложение работает как лаунчер, из него запускаются другие приложения Android.
-- **Диктовка:** микрофон планшета, распознавание на ПК программой Hex (ставится отдельно).
-- **Виджеты iCUE:** каждый виджет становится отдельной страницей панели, сам iCUE не нужен.
+- **Панель:** часы, музыка, датчики, кнопки и лимиты ИИ рядом с монитором или вместо него.
+- **Виджеты iCUE:** каждый становится отдельной страницей панели, сам iCUE не нужен.
+- **Домашний экран:** приложение работает как лаунчер, из него запускаются другие приложения.
+- **Диктовка:** микрофон планшета, распознавание на ПК. Нужна отдельно установленная программа Hex.
 
-## Модули виджетов iCUE
+## Установка
 
-| Модуль | Состояние |
-|---|---|
-| Sensors, Media, Notifications, FileSystem | работают; доступ к файлам только с `--allow-files` |
-| Url | принимает только адреса http и https |
-| Fps | имя активной программы; сам FPS только с запущенным RivaTuner Statistics Server |
-| DeviceAction | нажатия посылаются командой `tableston-bridge dial <номер>` |
-| StreamDeck | не подключается, виджет получает ответ «недоступно» |
+Готового файла для скачивания пока нет, установщик собирается одной командой: [сборка](docs/build.md).
 
-Сетевые разрешения виджета показываются при установке, но не ограничиваются. Проверяйте чужие виджеты, прежде чем ставить.
+1. Запустить `Tableston-Setup-<версия>.exe`. ADB, FFmpeg, PhoneBox и Node.js отдельно ставить не нужно.
+2. На планшете включить «Отладку по USB» и один раз подключить кабель.
+3. На ПК нажать «Использовать как экран». Приложение на планшет установится само.
 
-## Состояние проекта
+Дальше кабель не обязателен. Настройки – в меню значка Tableston возле часов.
 
-Личный проект, проверенный на одном планшете: Samsung Galaxy Tab S6 (SM-T865, Android 12) и Windows 11. Готового установщика нет, настройка ручная:
-
-- на ПК нужна установленная USBCD, в её `usbcd.toml` параметры `adb_path` и `android_package` указывают на мост и приложение Tableston;
-- настройки моста лежат в `%LOCALAPPDATA%\Tableston\bridge.json`, поля описаны в `bridge/src/main.rs`;
-- модель планшета, которую мост сообщает USBCD, записана в `bridge/src/shim.rs`.
+Проверено на Samsung Galaxy Tab S6 (SM-T865, Android 12) и Windows 11 с видеокартой NVIDIA. Других планшетов у меня не было.
 
 ## Документация
 
-- [Сборка и настройка](docs/setup.md)
+- [Сборка, настройки и журналы](docs/build.md)
 - [Устройство](docs/architecture.md)
 - [Виджеты iCUE](docs/widgets.md)
 
-## Происхождение и лицензия
+## На чём построен
 
-Основан на [USBCD](https://github.com/samuelgoestomars2607/USBCD) (© 2026 Samuel E. Ramirez); исходное описание сохранено в [README.usbcd.md](README.usbcd.md) ([Deutsch](README.de.md)). Изменения Tableston с декабря 2026 года: мост `bridge/`, среда виджетов `icue/`, страницы `panel/`, замер задержки `tools/` и доработка приложения `android/`. Папки `host/` и `installer/` взяты из USBCD.
+Tableston не появился бы без этих проектов:
 
-Лицензия [GPL-3.0](LICENSE), как у USBCD. Кнопка поддержки на странице репозитория ведёт к автору USBCD.
+| Проект | Для чего здесь | Лицензия |
+|---|---|---|
+| [USBCD](https://github.com/samuelgoestomars2607/USBCD), Samuel E. Ramirez | основа программы для ПК и приложения: монитор, касания, перо, звук | GPL-3.0 |
+| [PhoneBox](https://github.com/ersinkoc/phonebox), Ersin KOÇ | панель и её данные | MIT |
+| [Virtual Display Driver](https://github.com/VirtualDrivers/Virtual-Display-Driver) | виртуальный монитор в Windows | MIT |
+| [FFmpeg](https://ffmpeg.org), сборка [BtbN](https://github.com/BtbN/FFmpeg-Builds) | захват и сжатие картинки | GPL-3.0 |
+| [Android Platform-Tools](https://developer.android.com/tools/releases/platform-tools) | первое подключение по кабелю | условия Android SDK |
+| [VB-CABLE](https://vb-audio.com/Cable/), VB-Audio | звук на планшете; загружается при установке, donationware | своя |
+| [Space Grotesk](https://github.com/floriankarsten/space-grotesk) | шрифт | OFL-1.1 |
+| Hex | диктовка, ставится отдельно | – |
 
-Проект не связан с Corsair, Elgato и Samsung. iCUE и Stream Deck – товарные знаки их владельцев.
+Если Tableston пригодился, поддержите авторов этих проектов.
+
+## Лицензия
+
+[GPL-3.0](LICENSE). Tableston – изменённая версия USBCD (© 2026 Samuel E. Ramirez), изменения сделаны с декабря 2026 года. Тексты лицензий вложенных программ: [installer/THIRD-PARTY.txt](installer/THIRD-PARTY.txt).
+
+Проект не связан с Corsair, Elgato, Samsung и авторами перечисленных программ. iCUE и Stream Deck – товарные знаки их владельцев.

@@ -1,8 +1,8 @@
 //! Gegenseitige Anmeldung zwischen PC und Tablet-App.
 //!
 //! Beim Start der App über adb (`am start … --es usbcd_token <hex>`) bekommt sie ein
-//! zufälliges Geheimnis, das nur USBCD auf dem PC kennt (es liegt nirgends auf der
-//! Festplatte und gilt, solange USBCD läuft). Andere Apps auf dem Tablet können den
+//! zufälliges Geheimnis, das nur Tableston auf dem PC kennt (es liegt nirgends auf der
+//! Festplatte und gilt, solange Tableston läuft). Andere Apps auf dem Tablet können den
 //! Anschluss zwar belegen, aber ohne das Geheimnis weder das Bild empfangen noch eins
 //! einspielen:
 //!
@@ -28,7 +28,7 @@ pub fn random<const N: usize>() -> [u8; N] {
 
 static TOKEN: OnceLock<[u8; 32]> = OnceLock::new();
 
-/// Geheimnis dieser USBCD-Sitzung.
+/// Geheimnis dieser Tableston-Sitzung.
 pub fn token() -> &'static [u8; 32] {
     TOKEN.get_or_init(random::<32>)
 }
@@ -76,7 +76,7 @@ pub enum AuthError {
     Outdated,
     /// die App kennt unser Geheimnis nicht (z. B. von Hand geöffnet) – neu starten hilft
     Rejected,
-    /// Gegenstelle hat sich falsch ausgewiesen: fremde App am USBCD-Anschluss
+    /// Gegenstelle hat sich falsch ausgewiesen: fremde App am Tableston-Anschluss
     Impostor,
 }
 

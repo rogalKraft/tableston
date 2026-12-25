@@ -1,6 +1,6 @@
 //! Autostart beim Anmelden – ohne Administratorrechte.
 //!
-//! Bevorzugt über eine Aufgabe in der Windows-Aufgabenplanung („USBCD Autostart-<SID>“),
+//! Bevorzugt über eine Aufgabe in der Windows-Aufgabenplanung („Tableston Autostart-<SID>“),
 //! die direkt bei der Anmeldung startet. Einträge unter
 //! HKCU\Software\Microsoft\Windows\CurrentVersion\Run bremst Windows dagegen absichtlich
 //! aus (rund 10 s plus Warten auf Leerlauf). Lässt sich die Aufgabe nicht anlegen, bleibt
@@ -21,11 +21,11 @@ use windows_sys::Win32::System::Registry::{
 const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 /// Hier merkt sich Windows, ob ein Autostart im Task-Manager deaktiviert wurde.
 const APPROVED: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
-const VALUE: &str = "USBCD";
+const VALUE: &str = "Tableston";
 /// Namensanfang der Aufgabe; dahinter die SID des Nutzers, damit sich mehrere
 /// Windows-Konten auf einem Rechner nicht in die Quere kommen.
-const TASK_PREFIX: &str = "USBCD Autostart-";
-/// Startargument: USBCD wurde durch den Autostart gestartet (für die Zeit im Log).
+const TASK_PREFIX: &str = "Tableston Autostart-";
+/// Startargument: Tableston wurde durch den Autostart gestartet (für die Zeit im Log).
 pub const LOGON_ARG: &str = "--logon";
 /// schtasks antwortet normalerweise in Bruchteilen einer Sekunde.
 const LIMIT: Duration = Duration::from_secs(15);
@@ -58,7 +58,7 @@ pub fn enable() -> Result<()> {
             // startet aber schon genau dieses Programm – also behalten
             remove_run();
             crate::log!(
-                "Autostart: Aufgabe ließ sich nicht erneuern ({e:#}) – die vorhandene bleibt, sie startet USBCD wie bisher"
+                "Autostart: Aufgabe ließ sich nicht erneuern ({e:#}) – die vorhandene bleibt, sie startet Tableston wie bisher"
             );
             Ok(())
         }
@@ -245,7 +245,7 @@ fn delete_task() {
 }
 
 /// Aufgabe: bei Anmeldung genau dieses Nutzers, mit seinen normalen Rechten. Anders als
-/// die Vorgaben der Aufgabenplanung auch im Akkubetrieb, ohne Zeitlimit (USBCD läuft
+/// die Vorgaben der Aufgabenplanung auch im Akkubetrieb, ohne Zeitlimit (Tableston läuft
 /// dauerhaft) und mit normaler statt niedriger Priorität.
 fn task_xml(sid: &str, exe: &str, dir: &str) -> String {
     let (sid, exe, dir) = (esc(sid), esc(exe), esc(dir));
@@ -253,8 +253,8 @@ fn task_xml(sid: &str, exe: &str, dir: &str) -> String {
         r#"<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo>
-    <Author>USBCD</Author>
-    <Description>Startet USBCD bei der Anmeldung (Tablet als Zweitmonitor). Ein- und ausschalten im USBCD-Menü.</Description>
+    <Author>Tableston</Author>
+    <Description>Startet Tableston bei der Anmeldung (Tablet als Zweitmonitor). Ein- und ausschalten im Tableston-Menü.</Description>
   </RegistrationInfo>
   <Triggers>
     <LogonTrigger>
@@ -367,7 +367,7 @@ fn oem(b: &[u8]) -> String {
     String::from_utf16_lossy(&w[..n as usize])
 }
 
-/// Namen der USBCD-Autostart-Aufgaben aus `schtasks /Query /FO CSV /NH`.
+/// Namen der Tableston-Autostart-Aufgaben aus `schtasks /Query /FO CSV /NH`.
 fn task_names(csv: &str) -> Vec<String> {
     let mut v: Vec<String> = csv
         .lines()
@@ -503,9 +503,9 @@ mod tests {
 
     #[test]
     fn task_description() {
-        let x = task_xml("S-1-5-21-1-2-3-1001", r"C:\Prog & Co\USBCD.exe", r"C:\Prog & Co");
+        let x = task_xml("S-1-5-21-1-2-3-1001", r"C:\Prog & Co\Tableston.exe", r"C:\Prog & Co");
         assert!(x.contains("<UserId>S-1-5-21-1-2-3-1001</UserId>"));
-        assert!(x.contains(r"<Command>C:\Prog &amp; Co\USBCD.exe</Command>"));
+        assert!(x.contains(r"<Command>C:\Prog &amp; Co\Tableston.exe</Command>"));
         assert!(x.contains("<Arguments>--logon</Arguments>"));
         assert!(x.contains("<DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>"));
         assert!(x.contains("<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>"));
@@ -521,12 +521,12 @@ mod tests {
 
     #[test]
     fn schtasks_output() {
-        let csv = "\"\\USBCD Autostart-S-1-5-21-11-22-1001\",\"N/A\",\"Bereit\"\r\n\
-                   \"\\USBCD Autostart-S-1-5-21-11-22-1001\",\"N/A\",\"Bereit\"\r\n\
-                   \"\\USBCD\",\"N/A\",\"Bereit\"\r\n\
-                   \"\\USBCD Autostart-evil\\x\",\"N/A\",\"Bereit\"\r\n\
+        let csv = "\"\\Tableston Autostart-S-1-5-21-11-22-1001\",\"N/A\",\"Bereit\"\r\n\
+                   \"\\Tableston Autostart-S-1-5-21-11-22-1001\",\"N/A\",\"Bereit\"\r\n\
+                   \"\\Tableston\",\"N/A\",\"Bereit\"\r\n\
+                   \"\\Tableston Autostart-evil\\x\",\"N/A\",\"Bereit\"\r\n\
                    \"\\Microsoft\\Windows\\Defrag\\ScheduledDefrag\",\"N/A\",\"Bereit\"\r\n";
-        assert_eq!(task_names(csv), vec![r"\USBCD Autostart-S-1-5-21-11-22-1001"]);
+        assert_eq!(task_names(csv), vec![r"\Tableston Autostart-S-1-5-21-11-22-1001"]);
         let mut u16b = vec![0xFF, 0xFE];
         u16b.extend("<Task>ä</Task>".encode_utf16().flat_map(u16::to_le_bytes));
         assert_eq!(decode(&u16b), "<Task>ä</Task>");
@@ -547,13 +547,13 @@ mod tests {
     fn existing_task_runs_this_program() {
         let x = task_xml(
             "S-1-5-21-1-2-3-1001",
-            r"C:\Program Files\USBCD\USBCD.exe",
-            r"C:\Program Files\USBCD",
+            r"C:\Program Files\Tableston\Tableston.exe",
+            r"C:\Program Files\Tableston",
         );
-        assert!(runs_exe(&x, r"C:\Program Files\USBCD\USBCD.exe"));
-        assert!(runs_exe(&x, r"c:\program files\usbcd\usbcd.exe"));
-        assert!(!runs_exe(&x, r"D:\USBCD\USBCD.exe"));
-        let y = task_xml("S-1", r"C:\A & B\USBCD.exe", r"C:\A & B");
-        assert!(runs_exe(&y, r"C:\A & B\USBCD.exe"));
+        assert!(runs_exe(&x, r"C:\Program Files\Tableston\Tableston.exe"));
+        assert!(runs_exe(&x, r"c:\program files\tableston\tableston.exe"));
+        assert!(!runs_exe(&x, r"D:\Tableston\Tableston.exe"));
+        let y = task_xml("S-1", r"C:\A & B\Tableston.exe", r"C:\A & B");
+        assert!(runs_exe(&y, r"C:\A & B\Tableston.exe"));
     }
 }

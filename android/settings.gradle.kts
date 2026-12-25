@@ -12,5 +12,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "USBCD"
+rootProject.name = "Tableston"
 include(":app")

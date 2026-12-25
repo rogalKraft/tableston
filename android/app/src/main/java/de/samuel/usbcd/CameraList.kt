@@ -127,5 +127,5 @@ object CameraList {
         return JSONObject().put("cameras", arr).toString()
     }
 
-    private const val TAG = "USBCD"
+    private const val TAG = "Tableston"
 }

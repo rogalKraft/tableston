@@ -28,7 +28,7 @@ import kotlin.math.abs
  * Webcam für den PC: nimmt eine Kamera auf und schickt sie als H.264 zum PC
  * (host/src/camera.rs). Läuft nur, solange der PC das verlangt – also während eine App am
  * PC die Webcam benutzt. Standard ist die Frontkamera (Selfie); eine andere öffnet die App
- * nur, wenn sie im USBCD-Menü am PC ausgewählt ist (Liste: CameraList).
+ * nur, wenn sie im Tableston-Menü am PC ausgewählt ist (Liste: CameraList).
  *
  * Alles läuft im eigenen Thread „camera“.
  */
@@ -352,7 +352,7 @@ class TabletCamera(
     }
 
     companion object {
-        private const val TAG = "USBCD"
+        private const val TAG = "Tableston"
 
         /** Größe nahe der gewünschten, bevorzugt im selben Seitenverhältnis. */
         fun chooseSize(sizes: Array<Size>, w: Int, h: Int): Size {

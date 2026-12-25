@@ -1,0 +1,624 @@
+//! `tableston-bridge widget <file|folder> [--check] [--set name=value ...] [--allow-files]
+//! [--out page.html] [--config config.json]`: puts an iCUE widget on a page of its own in PhoneBox.
+//!
+//! --check only tells what the widget is and wants; --allow-files grants the file and folder
+//! permissions of its manifest (ask the user first); --out only writes the finished page.
+//! Nothing of the widget runs during the installation.
+use crate::NO_WINDOW;
+use anyhow::{bail, Context, Result};
+use regex::{Captures, Regex};
+use serde_json::{json, Map, Value};
+use std::collections::BTreeMap;
+use std::io::{Read, Write};
+use std::os::windows::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+const RUNTIME: &str = include_str!("../../icue/runtime.js");
+const PANEL: &str = "127.0.0.1:18765";
+const MAX: usize = 12 << 20;
+/// Plugins that do their job
+const KNOWN: &[&str] = &[
+    "Sensorsdataprovider", "Mediadataprovider", "Linkprovider", "Fpsdataprovider",
+    "Notificationsprovider", "Filesystemprovider", "Deviceactionprovider",
+];
+/// Plugins that load, but cannot do their job: the widget is told so
+const PARTLY: &[&str] = &["Streamdeck"];
+
+type Files = BTreeMap<String, Vec<u8>>;
+
+#[derive(Default)]
+struct Options {
+    source: PathBuf,
+    set: Map<String, Value>,
+    config: Option<PathBuf>,
+    out: Option<PathBuf>,
+    files: bool,
+    check: bool,
+}
+
+pub fn run(args: &[&str]) -> i32 {
+    match options(args).and_then(install) {
+        Ok(text) => {
+            println!("{text}");
+            0
+        }
+        Err(e) => {
+            eprintln!("{e:#}");
+            1
+        }
+    }
+}
+
+fn russian() -> bool {
+    // SAFETY: no arguments, returns a number; 0x19 is the primary language id of Russian
+    unsafe { windows_sys::Win32::Globalization::GetUserDefaultUILanguage() & 0x3ff == 0x19 }
+}
+
+fn say<'a>(ru: &'a str, en: &'a str) -> &'a str {
+    if russian() { ru } else { en }
+}
+
+fn options(args: &[&str]) -> Result<Options> {
+    let mut o = Options::default();
+    let mut it = args.iter();
+    o.source = it.next().context(say("Не указан виджет", "Which widget?"))?.into();
+    while let Some(a) = it.next() {
+        let mut value = || it.next().with_context(|| format!("{a} ?"));
+        match *a {
+            "--set" => {
+                let (k, v) = value()?.split_once('=').context("--set name=value")?;
+                let v = serde_json::from_str(v).unwrap_or_else(|_| v.into());
+                o.set.insert(k.into(), v);
+            }
+            "--config" => o.config = Some(value()?.into()),
+            "--out" => o.out = Some(value()?.into()),
+            "--allow-files" => o.files = true,
+            "--check" => o.check = true,
+            _ => bail!("{a} ?"),
+        }
+    }
+    Ok(o)
+}
+
+fn install(o: Options) -> Result<String> {
+    let files = read(&o.source)?;
+    let w = Widget::new(files)?;
+    if o.check {
+        return Ok(w.about());
+    }
+    let key = if o.out.is_some() { None } else { Some(w.grant(&crate::dir().join("widgets.json"), o.files)?) };
+    let (state, language) = (state().unwrap_or_default(), if russian() { "ru" } else { "en" });
+    let html = w.page(key.as_deref(), &o.set, &state, language);
+    if let Some(out) = o.out {
+        std::fs::write(out, html)?;
+        return Ok(w.about());
+    }
+    let config = o.config.unwrap_or_else(|| crate::dir().join("phonebox-config").join("config.json"));
+    let text = std::fs::read_to_string(&config).with_context(|| config.display().to_string())?;
+    let mut cfg: Value = serde_json::from_str(text.trim_start_matches('\u{feff}'))?;
+    add_page(&mut cfg, &w.id, &w.name, html)?;
+    save(&config, &serde_json::to_string_pretty(&cfg)?)?;
+    Ok(w.about())
+}
+
+/// PhoneBox has the file open now and then.
+fn save(path: &Path, text: &str) -> Result<()> {
+    for _ in 0..10 {
+        if std::fs::write(path, text).is_ok() {
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_millis(300));
+    }
+    std::fs::write(path, text).with_context(|| path.display().to_string())
+}
+
+// --- Reading the package ---------------------------------------------------------------
+
+fn read(source: &Path) -> Result<Files> {
+    let source = std::path::absolute(source)?;
+    let mut files = Files::new();
+    let mut total = 0;
+    if source.is_dir() {
+        walk(&source, "", &mut files, &mut total)?;
+        return Ok(files);
+    }
+    if !source.is_file() {
+        bail!("{}: {}", say("Нет файла", "No such file"), source.display());
+    }
+    let mut r = [0u8; 8];
+    getrandom::getrandom(&mut r).map_err(|e| anyhow::anyhow!("random: {e}"))?;
+    let temp = std::env::temp_dir().join(format!("tableston-widget-{}", crate::hex(&r)));
+    std::fs::create_dir(&temp)?;
+    // Windows' own tar reads ZIP and refuses paths that leave the folder
+    let tar = PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_default()).join(r"System32\tar.exe");
+    let r = std::process::Command::new(tar)
+        .arg("-xf").arg(&source).arg("-C").arg(&temp)
+        .creation_flags(NO_WINDOW)
+        .output()
+        .map_err(anyhow::Error::from)
+        .and_then(|out| match out.status.success() {
+            true => walk(&temp, "", &mut files, &mut total),
+            false => bail!("{}", say("Файл не читается: это не пакет виджета", "Not a widget package")),
+        });
+    let _ = std::fs::remove_dir_all(&temp);
+    r.map(|()| files)
+}
+
+fn walk(dir: &Path, prefix: &str, files: &mut Files, total: &mut usize) -> Result<()> {
+    for e in std::fs::read_dir(dir)? {
+        let e = e?;
+        let name = format!("{prefix}{}", e.file_name().to_string_lossy());
+        let kind = e.file_type()?; // links are neither and are left out
+        if kind.is_dir() {
+            walk(&e.path(), &format!("{name}/"), files, total)?;
+        } else if kind.is_file() {
+            *total += e.metadata()?.len() as usize;
+            if *total > MAX {
+                bail!("{}", say("Виджет больше 12 МБ", "The widget is larger than 12 MB"));
+            }
+            files.insert(name, std::fs::read(e.path())?);
+        }
+    }
+    Ok(())
+}
+
+// --- One page out of many files ---------------------------------------------------------
+
+struct Widget {
+    id: String,
+    name: String,
+    manifest: Value,
+    files: Files,
+    wanted: Vec<String>,
+}
+
+fn rx(s: &str) -> Regex {
+    Regex::new(s).expect("constant pattern")
+}
+
+fn content_type(name: &str) -> &'static str {
+    match name.rsplit_once('.').map_or(String::new(), |(_, e)| e.to_lowercase()).as_str() {
+        "svg" => "image/svg+xml",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "ico" => "image/x-icon",
+        "woff" => "font/woff",
+        "woff2" => "font/woff2",
+        "ttf" => "font/ttf",
+        "otf" => "font/otf",
+        "json" => "application/json",
+        "css" => "text/css",
+        "js" | "mjs" => "text/javascript",
+        "webm" => "video/webm",
+        "mp4" => "video/mp4",
+        "mp3" => "audio/mpeg",
+        "ogg" => "audio/ogg",
+        "wav" => "audio/wav",
+        _ => "application/octet-stream",
+    }
+}
+
+/// `attribute="value"` pairs of a tag, names in lower case.
+fn attributes(tag: &str) -> BTreeMap<String, String> {
+    rx(r#"([0-9A-Za-z_-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')"#)
+        .captures_iter(tag)
+        .map(|c| (c[1].to_lowercase(), unescape(first(&c, &[2, 3]))))
+        .collect()
+}
+
+fn first<'a>(c: &Captures<'a>, groups: &[usize]) -> &'a str {
+    groups.iter().find_map(|g| c.get(*g)).map_or("", |m| m.as_str())
+}
+
+fn unescape(s: &str) -> String {
+    rx(r"(?i)&(quot|apos|lt|gt|amp|#([0-9]+)|#x([0-9a-f]+));")
+        .replace_all(s, |c: &Captures| {
+            let code = c.get(2).map(|m| m.as_str().parse().ok()).or_else(|| c.get(3).map(|m| u32::from_str_radix(m.as_str(), 16).ok()));
+            match code {
+                Some(n) => n.and_then(char::from_u32).unwrap_or('\u{fffd}').to_string(),
+                None => match c[1].to_lowercase().as_str() {
+                    "quot" => "\"",
+                    "apos" => "'",
+                    "lt" => "<",
+                    "gt" => ">",
+                    _ => "&",
+                }
+                .into(),
+            }
+        })
+        .into_owned()
+}
+
+fn percent_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        let code = (b[i] == b'%').then(|| b.get(i + 1..i + 3)).flatten().and_then(|h| std::str::from_utf8(h).ok()).and_then(|h| u8::from_str_radix(h, 16).ok());
+        out.push(code.unwrap_or(b[i]));
+        i += if code.is_some() { 3 } else { 1 };
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+impl Widget {
+    fn new(files: Files) -> Result<Self> {
+        for need in ["manifest.json", "index.html"] {
+            if !files.contains_key(need) {
+                bail!("{} {need}", say("Это не виджет iCUE: нет файла", "Not an iCUE widget: missing"));
+            }
+        }
+        let manifest: Value = serde_json::from_str(&text(&files["manifest.json"])).context("manifest.json")?;
+        let id = manifest["id"].as_str().unwrap_or("").to_string();
+        if !rx("^[a-z0-9.-]{1,100}$").is_match(&id) {
+            bail!("{}", say("Неверный id виджета", "Bad widget id"));
+        }
+        let wanted = manifest["required_plugins"].as_array().into_iter().flatten().filter_map(|p| {
+            let n = p.as_str()?.split(':').next()?.rsplit('.').next()?.to_lowercase();
+            let mut c = n.chars();
+            Some(c.next()?.to_uppercase().chain(c).collect())
+        });
+        Ok(Self {
+            wanted: wanted.collect(),
+            name: manifest["name"].as_str().unwrap_or(&id).to_string(),
+            id,
+            manifest,
+            files,
+        })
+    }
+
+    fn text(&self, name: &str) -> String {
+        text(&self.files[name])
+    }
+
+    fn find(&self, path: &str, from: &str) -> Option<String> {
+        if rx(r"(?i)^([a-z][\w+.-]*:|//|#)").is_match(path) {
+            return None;
+        }
+        let path = percent_decode(path.split(['?', '#']).next().unwrap_or(""));
+        let mut parts: Vec<&str> = Vec::new();
+        let folder = if path.starts_with('/') { "" } else { from };
+        for p in folder.split('/').chain(path.split('/')) {
+            match p {
+                "" | "." => {}
+                ".." => {
+                    parts.pop()?;
+                }
+                p => parts.push(p),
+            }
+        }
+        Some(parts.join("/")).filter(|k| self.files.contains_key(k))
+    }
+
+    fn data_url(&self, name: &str) -> String {
+        format!("data:{};base64,{}", content_type(name), crate::host::base64(&self.files[name]))
+    }
+
+    fn css(&self, name: &str, depth: u8) -> String {
+        let from = name.rsplit_once('/').map_or("", |(d, _)| d);
+        let t = self.text(name);
+        let t = rx(r#"url\(\s*(?:"([^"')]+)"|'([^"')]+)'|([^"')]+))\s*\)"#).replace_all(&t, |c: &Captures| {
+            self.find(first(c, &[1, 2, 3]).trim(), from).map_or_else(|| c[0].to_string(), |k| format!("url(\"{}\")", self.data_url(&k)))
+        });
+        rx(r#"@import\s+(?:url\()?["']?([^"')]+)["']?\)?\s*;"#)
+            .replace_all(&t, |c: &Captures| match self.find(&c[1], from) {
+                Some(k) if depth < 8 => self.css(&k, depth + 1),
+                _ => c[0].to_string(),
+            })
+            .into_owned()
+    }
+
+    fn properties(&self, html: &str) -> Vec<Value> {
+        rx(r#"(?i)<meta\b(?:[^>"']|"[^"]*"|'[^']*')*>"#)
+            .find_iter(html)
+            .map(|m| attributes(m.as_str()))
+            .filter(|a| a.get("name").is_some_and(|n| n == "x-icue-property") && a.get("content").is_some_and(|c| rx("^[A-Za-z_][0-9A-Za-z_]*$").is_match(c)))
+            .map(|a| {
+                let mut p = Map::new();
+                for (to, from) in [("name", "content"), ("type", "data-type"), ("label", "data-label"), ("default", "data-default"), ("values", "data-values"), ("min", "data-min")] {
+                    if let Some(v) = a.get(from) {
+                        p.insert(to.into(), v.as_str().into());
+                    }
+                }
+                Value::Object(p)
+            })
+            .collect()
+    }
+
+    /// Modules listed in the manifest are visible to the settings expressions under their file
+    /// name (modules/Timezones.mjs -> Timezones.something()). They become plain functions here.
+    fn modules(&self) -> Vec<Value> {
+        let mut out = Vec::new();
+        for file in self.manifest["modules"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+            let Some(key) = self.find(file, "") else { continue };
+            let code = self.text(&key);
+            if rx(r"(?m)^\s*import\b").is_match(&code) {
+                continue; // modules that load others are not supported
+            }
+            let names = std::cell::RefCell::new(Vec::<(String, String)>::new());
+            let add = |outside: &str, inside: &str| {
+                let mut n = names.borrow_mut();
+                match n.iter_mut().find(|(o, _)| o == outside) {
+                    Some(e) => e.1 = inside.into(),
+                    None => n.push((outside.into(), inside.into())),
+                }
+            };
+            let code = rx(r"(?m)^(\s*)export\s+default\s+").replace_all(&code, |c: &Captures| {
+                add("default", "__default");
+                format!("{}const __default = ", &c[1])
+            });
+            let code = rx(r"(?m)^(\s*)export\s+((?:async\s+)?function\*?|class|const|let|var)\s+([0-9A-Za-z_$]+)").replace_all(&code, |c: &Captures| {
+                add(&c[3], &c[3]);
+                format!("{}{} {}", &c[1], &c[2], &c[3])
+            });
+            let code = rx(r"(?m)^\s*export\s*\{([^}]*)\}\s*;?").replace_all(&code, |c: &Captures| {
+                for part in c[1].split(',').map(str::trim).filter(|p| !p.is_empty()) {
+                    let words: Vec<&str> = part.split_whitespace().collect();
+                    match words[..] {
+                        [a, "as", b] => add(b, a),
+                        _ => add(part, part),
+                    }
+                }
+                String::new()
+            });
+            let list: Vec<String> = names.borrow().iter().map(|(o, i)| format!("{}: {i}", Value::from(o.as_str()))).collect();
+            let name = key.rsplit('/').next().unwrap_or(&key);
+            let name = name.rsplit_once('.').map_or(name, |(n, _)| n);
+            out.push(json!({ "name": name, "code": format!("{code}\nreturn {{ {} }};", list.join(", ")) }));
+        }
+        out
+    }
+
+    fn page(&self, key: Option<&str>, set: &Map<String, Value>, state: &Value, language: &str) -> String {
+        let html = self.text("index.html");
+        let properties = self.properties(&html);
+
+        let html = rx(r#"(?i)<link\b(?:[^>"']|"[^"]*"|'[^']*')*>"#).replace_all(&html, |c: &Captures| {
+            let a = attributes(&c[0]);
+            let rel = a.get("rel").map(|r| r.to_lowercase()).unwrap_or_default();
+            if !rel.contains("stylesheet") {
+                return if rel.contains("icon") { String::new() } else { c[0].to_string() };
+            }
+            match a.get("href").and_then(|h| self.find(h, "")) {
+                Some(k) => format!("<style>{}</style>", rx("(?i)</style").replace_all(&self.css(&k, 0), r"<\/style")),
+                None => c[0].to_string(),
+            }
+        });
+        let html = rx(r#"(?is)<script\b((?:[^>"']|"[^"]*"|'[^']*')*)>(.*?)</script>"#).replace_all(&html, |c: &Captures| {
+            let a = attributes(&c[1]);
+            match a.get("src").and_then(|s| self.find(s, "")) {
+                Some(k) => {
+                    let kind = if a.get("type").is_some_and(|t| t == "module") { " type=\"module\"" } else { "" };
+                    format!("<script{kind}>{}</script>", harmless(&self.text(&k)))
+                }
+                None => c[0].to_string(),
+            }
+        });
+        // pictures and media written directly in the markup, outside of scripts and styles
+        let link = rx(r#"(?i)\b(src|href|poster)\s*=\s*(?:"([^"']+)"|'([^"']+)')"#);
+        let markup = |part: &str| {
+            link.replace_all(part, |c: &Captures| {
+                self.find(first(c, &[2, 3]), "").map_or_else(|| c[0].to_string(), |k| format!("{}=\"{}\"", &c[1], self.data_url(&k)))
+            })
+            .into_owned()
+        };
+        let mut joined = String::with_capacity(html.len());
+        let mut at = 0;
+        for m in rx(r"(?is)<script\b.*?</script>|<style\b.*?</style>").find_iter(&html) {
+            joined += &markup(&html[at..m.start()]);
+            joined += m.as_str();
+            at = m.end();
+        }
+        joined += &markup(&html[at..]);
+        // fonts that are built into iCUE itself: take the nearest one of the tablet
+        let html = rx(r#"url\(\s*["']?qrc:/fonts/([\w-]+)\.\w+["']?\s*\)(\s*format\([^)]*\))?"#).replace_all(&joined, |c: &Captures| {
+            if c[1].to_lowercase().contains("bold") {
+                r#"local("Open Sans Bold"), local("Roboto Bold"), local("Roboto-Bold")"#
+            } else {
+                r#"local("Open Sans"), local("Roboto"), local("Roboto-Regular")"#
+            }
+        });
+
+        let files: Map<String, Value> = self.files.iter()
+            .filter(|(k, _)| !matches!(k.as_str(), "index.html" | "manifest.json"))
+            .map(|(k, b)| (k.clone(), json!({ "type": content_type(k), "data": crate::host::base64(b) })))
+            .collect();
+        let translations = self.files.get("translation.json").and_then(|b| serde_json::from_str::<Value>(&text(b)).ok()).unwrap_or(json!({}));
+        let mut w = json!({
+            "uniqueId": format!("tableston-{}", self.id), "language": language, "properties": properties, "settings": set,
+            "translations": translations, "modules": self.modules(), "files": files, "plugins": self.wanted,
+            "state": { "pc": state["pc"], "media": state["media"] },
+        });
+        if let Some(k) = key {
+            w["key"] = k.into();
+        }
+        let data = w.to_string().replace('<', "\\u003c").replace('\u{2028}', "\\u2028").replace('\u{2029}', "\\u2029");
+        let script = format!("<script>{}</script>", harmless(RUNTIME).replacen("(__WIDGET__)", &format!("({data})"), 1));
+        match rx("(?i)<head[^>]*>").find(&html) {
+            Some(m) => format!("{}{script}{}", &html[..m.end()], &html[m.end()..]),
+            None => script + &html,
+        }
+    }
+
+    // --- Plugins and permissions ------------------------------------------------------------
+
+    fn permissions(&self) -> impl Iterator<Item = &Value> {
+        self.manifest["permissions"].as_array().into_iter().flatten()
+    }
+
+    /// Files the widget wants to watch
+    fn paths(&self) -> Vec<Value> {
+        let named = |p: &&Value| matches!(p["type"].as_str(), Some("file" | "folder")) && p["path"].is_string();
+        self.permissions().filter(named).map(|p| json!({ "type": p["type"], "path": p["path"] })).collect()
+    }
+
+    /// Entry in widgets.json, which the bridge checks. A widget keeps its key when installed again.
+    fn grant(&self, file: &Path, files: bool) -> Result<String> {
+        let mut all: Map<String, Value> = match std::fs::read_to_string(file) {
+            Ok(t) => serde_json::from_str(t.trim_start_matches('\u{feff}')).with_context(|| file.display().to_string())?,
+            Err(_) => Map::new(),
+        };
+        let key = match all.iter().find(|(_, w)| w["id"] == self.id.as_str()) {
+            Some((k, _)) => k.clone(),
+            None => {
+                let mut k = [0u8; 32];
+                getrandom::getrandom(&mut k).map_err(|e| anyhow::anyhow!("random: {e}"))?;
+                crate::hex(&k)
+            }
+        };
+        let plugins: Vec<&String> = self.wanted.iter().filter(|n| KNOWN.contains(&n.as_str())).collect();
+        all.insert(key.clone(), json!({ "id": self.id, "plugins": plugins, "files": if files { self.paths() } else { Vec::new() } }));
+        std::fs::write(file, serde_json::to_string_pretty(&all)?)?;
+        Ok(key)
+    }
+
+    /// For the question before the installation; "files:" marks what --allow-files would grant.
+    fn about(&self) -> String {
+        let m = |k: &str| self.manifest[k].as_str().unwrap_or("?");
+        let mut out = vec![format!("{} {}", self.name, m("version")), format!("{}: {}", say("Автор", "Author"), m("author"))];
+        for n in &self.wanted {
+            if PARTLY.contains(&n.as_str()) {
+                out.push(format!("{n}: {}", say("нет связи, виджет покажет, что оно недоступно", "no connection, the widget will say so")));
+            } else if !KNOWN.contains(&n.as_str()) {
+                out.push(format!("{n}: {}", say("не поддерживается", "not supported")));
+            }
+        }
+        for p in self.permissions() {
+            match (p["type"].as_str(), p["path"].as_str(), p["domain"].as_str()) {
+                (Some("file" | "folder"), Some(path), _) => out.push(format!("files: {}: {path}", say("Хочет читать", "Wants to read"))),
+                (Some("url"), _, Some("any")) => out.push(say("Сеть: любые сайты", "Network: any site").into()),
+                (Some("url"), _, Some(d)) => out.push(format!("{}: {d}", say("Сеть", "Network"))),
+                (Some(t), ..) => out.push(format!("{}: {t}", say("Просит", "Asks for"))),
+                _ => {}
+            }
+        }
+        out.join("\n")
+    }
+}
+
+fn text(b: &[u8]) -> String {
+    String::from_utf8_lossy(b).trim_start_matches('\u{feff}').to_string()
+}
+
+fn harmless(script: &str) -> String {
+    rx("(?i)</script").replace_all(script, r"<\/script").into_owned()
+}
+
+/// Current sensor list and song, so that the widget has something to start with.
+fn state() -> Option<Value> {
+    let mut s = std::net::TcpStream::connect_timeout(&PANEL.parse().ok()?, Duration::from_secs(1)).ok()?;
+    s.set_read_timeout(Some(Duration::from_secs(5))).ok()?;
+    write!(s, "GET /api/state HTTP/1.0\r\nHost: {PANEL}\r\n\r\n").ok()?;
+    let mut all = Vec::new();
+    s.read_to_end(&mut all).ok()?;
+    let at = all.windows(4).position(|w| w == b"\r\n\r\n")? + 4;
+    serde_json::from_slice(&all[at..]).ok()
+}
+
+fn add_page(cfg: &mut Value, id: &str, name: &str, html: String) -> Result<()> {
+    let keys = cfg["shortcuts"].as_array_mut().context("config.json: shortcuts")?;
+    for (id, label, icon, key) in [
+        ("icue-playpause", say("Пауза", "Pause"), "⏯️", "playpause"),
+        ("icue-next", say("Дальше", "Next"), "⏭️", "next"),
+        ("icue-prev", say("Назад", "Previous"), "⏮️", "prev"),
+    ] {
+        if !keys.iter().any(|k| k["id"] == id) {
+            keys.push(json!({ "id": id, "label": label, "icon": icon, "cmd": "builtin:keys", "args": key, "toggle": false, "subPageHold": false }));
+        }
+    }
+    let page_id: String = format!("icue-{}", rx("[^a-z0-9]+").replace_all(id, "-").chars().take(40).collect::<String>());
+    let pages = cfg["pages"].as_array_mut().context("config.json: pages")?;
+    let at = pages.iter().position(|p| p["id"] == page_id.as_str()).unwrap_or_else(|| {
+        let title: String = name.chars().take(30).collect();
+        pages.push(json!({
+            "id": page_id, "title": title, "icon": "🧩", "enabled": true, "upright": true,
+            "widgets": [{ "id": "widget", "type": "html", "x": 0, "y": 0, "w": 12, "h": 6, "upright": { "x": 0, "y": 0, "w": 6, "h": 12 }, "options": {} }],
+        }));
+        pages.len() - 1
+    });
+    let w = pages[at]["widgets"].as_array_mut().and_then(|w| w.iter_mut().find(|w| w["type"] == "html")).context("config.json: widgets")?;
+    w["options"]["html"] = html.into();
+    w["options"]["swipe"] = true.into();
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample() -> Widget {
+        let mut f = Files::new();
+        let mut put = |n: &str, t: &str| f.insert(n.into(), t.as_bytes().to_vec());
+        put("manifest.json", r#"{"id":"a.b","name":"N","version":"1","author":"A","modules":["modules/Names.mjs"],
+            "required_plugins":["widgetbuilder.linkprovider:Url:1.0","widgetbuilder.streamdeck:StreamDeck:1.2","x.other:Y:1"],
+            "permissions":[{"type":"file","path":"<Temp>/x"},{"type":"url","domain":"any"}]}"#);
+        put("index.html", r#"<!DOCTYPE html><HTML><head><link rel="stylesheet" href="css/a.css"><link rel="icon" href="i.svg">
+            <meta name="x-icue-property" content="color" data-type="color" data-default="&#39;#fff&#39;"></head>
+            <body><img src='img/p.png'><script>x.src = "img/p.png"</script><script src="js/a.js"></script><a href="https://a.b/">a</a></body>"#);
+        put("css/a.css", "@import 'b.css'; a { background: url(../img/p.png) } b { src: url(\"qrc:/fonts/OpenSans-Bold.ttf\") }");
+        put("css/b.css", "i { color: red }");
+        put("js/a.js", "let s = '</script>';");
+        put("modules/Names.mjs", "const LIST = ['one'];\nexport function first() { return LIST[0]; }\nexport { LIST as names };\n");
+        put("img/p.png", "png");
+        Widget::new(f).unwrap()
+    }
+
+    #[test]
+    fn everything_is_in_one_page() {
+        let html = sample().page(None, &Map::new(), &Value::Null, "ru");
+        let png = "data:image/png;base64,cG5n";
+        assert!(html.contains("i { color: red }"));
+        assert!(html.contains(&format!("url(\"{png}\")")));
+        assert!(html.contains(&format!("<img src=\"{png}\">")));
+        assert!(html.contains(r#"x.src = "img/p.png""#), "scripts stay as they are");
+        assert!(html.contains(r"let s = '<\/script>';"));
+        assert!(html.contains(r#"local("Open Sans Bold")"#));
+        assert!(html.contains(r#"<a href="https://a.b/">"#));
+        assert!(!html.contains(r#"rel="icon""#) && !html.contains("(__WIDGET__)"));
+        assert!(html.find("<head><script>").is_some(), "runtime comes first");
+        assert!(html.contains(r##""default":"'#fff'""##));
+    }
+
+    #[test]
+    fn modules_become_functions() {
+        let m = sample().modules();
+        assert_eq!(m[0]["name"], "Names");
+        assert_eq!(m[0]["code"], "const LIST = ['one'];\nfunction first() { return LIST[0]; }\n\n\nreturn { \"first\": first, \"names\": LIST };");
+    }
+
+    #[test]
+    fn access_is_only_what_was_allowed() {
+        let file = std::env::temp_dir().join(format!("tableston-widgets-{}.json", std::process::id()));
+        let _ = std::fs::remove_file(&file);
+        let w = sample();
+        let key = w.grant(&file, false).unwrap();
+        let entry = |k: &str| serde_json::from_str::<Value>(&std::fs::read_to_string(&file).unwrap()).unwrap()[k].clone();
+        assert_eq!(entry(&key), json!({ "id": "a.b", "plugins": ["Linkprovider"], "files": [] }));
+        assert_eq!(w.grant(&file, true).unwrap(), key, "the key stays");
+        assert_eq!(entry(&key)["files"], json!([{ "type": "file", "path": "<Temp>/x" }]));
+        std::fs::remove_file(&file).unwrap();
+        assert!(w.about().lines().any(|l| l.starts_with("files: ") && l.ends_with("<Temp>/x")));
+    }
+
+    #[test]
+    fn paths_do_not_leave_the_package() {
+        let w = sample();
+        assert_eq!(w.find("../manifest.json", ""), None);
+        assert_eq!(w.find("../img/p.png?x#y", "css").as_deref(), Some("img/p.png"));
+        assert_eq!(w.find("/img/p.png", "css").as_deref(), Some("img/p.png"));
+        assert_eq!(w.find("https://a/img/p.png", ""), None);
+    }
+
+    #[test]
+    fn installing_again_replaces_the_page() {
+        let mut c = json!({ "shortcuts": [], "pages": [{ "id": "home", "widgets": [] }] });
+        add_page(&mut c, "a.b", "N", "1".into()).unwrap();
+        add_page(&mut c, "a.b", "N", "2".into()).unwrap();
+        assert_eq!((c["pages"].as_array().unwrap().len(), c["shortcuts"].as_array().unwrap().len()), (2, 3));
+        assert_eq!(c["pages"][1]["id"], "icue-a-b");
+        assert_eq!(c["pages"][1]["widgets"][0]["options"], json!({ "html": "2", "swipe": true }));
+    }
+}

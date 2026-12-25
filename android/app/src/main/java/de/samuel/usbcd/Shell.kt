@@ -301,14 +301,39 @@ class Shell(private val activity: Activity, private val root: FrameLayout, priva
 
             override fun onPageFinished(v: WebView, url: String?) {
                 if (!panelFailed) panelNote.visibility = View.GONE
+                pairChecks = 0
+                root.removeCallbacks(pair)
+                root.postDelayed(pair, 1500)
             }
         }
+        Bridge.onPanelCode = { code -> root.post { enterCode(code) } }
         panelBox.addView(panel, FrameLayout.LayoutParams(-1, -1))
         panelNote.setBackgroundColor(BG)
         panelBox.addView(panelNote, FrameLayout.LayoutParams(-1, -1))
     }
 
     private val retry = Runnable { loadPanel() }
+
+    // --- PhoneBox пускает новую панель только по одноразовому коду. Его выдаёт ПК по нашему
+    // --- соединению, поэтому вводить ничего не нужно.
+    private var pairChecks = 0
+    private val pair: Runnable = object : Runnable {
+        override fun run() {
+            panel.evaluateJavascript("!!document.getElementById('browserPair')") { asked ->
+                if (asked == "true") Bridge.askPanelCode()
+            }
+            // сразу после запуска ПК может быть ещё не на связи; позже вход могли отозвать
+            root.postDelayed(this, if (++pairChecks < 10) 5000L else 60_000L)
+        }
+    }
+
+    private fun enterCode(code: String) {
+        if (!code.matches(Regex("[A-Za-z0-9-]{4,16}"))) return
+        panel.evaluateJavascript(
+            "(()=>{const f=document.querySelector('#browserPair form');if(!f||!f.bpCode)return;" +
+                "f.bpCode.value='$code';f.bpName.value='Tableston';f.requestSubmit()})()", null,
+        )
+    }
 
     private fun samePanel(url: String): Boolean {
         val own = prefs.getString("url", null)?.let { android.net.Uri.parse(it) } ?: return false
@@ -328,6 +353,8 @@ class Shell(private val activity: Activity, private val root: FrameLayout, priva
 
     fun release() {
         root.removeCallbacks(retry)
+        root.removeCallbacks(pair)
+        Bridge.onPanelCode = null
         panel.destroy()
     }
 

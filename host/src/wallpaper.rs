@@ -1,7 +1,7 @@
 //! Hintergrundbild beim An- und Abmelden des Tablet-Monitors erhalten.
 //!
 //! Ändert sich die Monitor-Anordnung, verliert Windows manchmal das Hintergrundbild
-//! (schwarzer Desktop) – das passiert mit vielen virtuellen Monitoren. USBCD merkt
+//! (schwarzer Desktop) – das passiert mit vielen virtuellen Monitoren. Tableston merkt
 //! sich deshalb vor dem Einschalten des Tablet-Monitors das Bild jedes Bildschirms
 //! und setzt es danach über die offizielle Windows-Schnittstelle (IDesktopWallpaper)
 //! wieder. Der Tablet-Monitor bekommt das Bild des Hauptbildschirms.

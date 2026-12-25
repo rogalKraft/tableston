@@ -48,7 +48,7 @@ impl Encoder {
     }
 }
 
-/// Encoder-Einstellung (`encoder` in usbcd.toml): automatisch nach Grafikchip oder fest.
+/// Encoder-Einstellung (`encoder` in tableston.toml): automatisch nach Grafikchip oder fest.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum EncoderSetting {
     #[default]
@@ -66,7 +66,7 @@ crate::text_choice!(EncoderSetting {
     Software = "software",
 });
 
-/// Codec-Einstellung (`codec` in usbcd.toml): automatisch (HEVC vor H.264) oder fest.
+/// Codec-Einstellung (`codec` in tableston.toml): automatisch (HEVC vor H.264) oder fest.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum CodecSetting {
     #[default]
@@ -320,7 +320,7 @@ pub fn check_ffmpeg(path: &str) -> Result<bool> {
         .args(["-hide_banner", "-h", "filter=gfxcapture"])
         .output()
         .with_context(|| {
-            format!("ffmpeg nicht startbar ({path}) – USBCD-Setup erneut ausführen")
+            format!("ffmpeg nicht startbar ({path}) – Tableston-Setup erneut ausführen")
         })?;
     let s = String::from_utf8_lossy(&o.stdout).to_string() + &String::from_utf8_lossy(&o.stderr);
     DUP_FRAMES.store(

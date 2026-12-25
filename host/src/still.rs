@@ -1,7 +1,7 @@
 //! Standbilder verlustfrei („build to lossless“, Menü „Bildqualität“).
 //!
 //! Solange sich etwas bewegt, läuft das Video wie immer. Steht das Bild still, schickt
-//! USBCD ein pixelgenaues Bild des Tablet-Monitors hinterher (RGBA, zlib-komprimiert);
+//! Tableston ein pixelgenaues Bild des Tablet-Monitors hinterher (RGBA, zlib-komprimiert);
 //! die App legt es über das Video, bis das nächste Videobild kommt. Stehende Inhalte sind
 //! dann exakt – Farbwerte wie am PC, volle Farbauflösung (kein Farbsaum an roter oder
 //! blauer Schrift), keine Kompressionsspuren.

@@ -1,5 +1,5 @@
 //! Tablet-Erkennung: beobachtet die per USB angeschlossenen Android-Geräte, fragt bei
-//! unbekannten erst nach, installiert oder aktualisiert die USBCD-App und startet die
+//! unbekannten erst nach, installiert oder aktualisiert die Tableston-App und startet die
 //! Übertragung (session.rs) – immer nur für ein Tablet gleichzeitig.
 
 use crate::adb::{self, Adb};
@@ -84,6 +84,9 @@ fn device_name(adb: &Adb, serial: &str) -> String {
     serial.to_string()
 }
 
+/// Name, unter dem die Brücke das gekoppelte Tablet meldet (bridge/src/main.rs).
+const BRIDGED: &str = "tableston-wifi";
+
 /// Grenze für die Nachfragen nach einer gescheiterten Installation: Hängt das Tablet,
 /// soll die Meldung nicht noch länger auf sich warten lassen.
 const QUICK: Duration = Duration::from_secs(10);
@@ -122,9 +125,9 @@ fn free_mb(adb: &Adb, serial: &str) -> Option<u64> {
 fn install_hint(maker: &str, msg: &str, timed_out: bool) -> &'static str {
     let samsung = maker.contains("samsung");
     if storage_full(msg) {
-        tr("Auf dem Tablet ist nicht genug Speicher frei, um die USBCD-App zu installieren. Bitte in den Einstellungen unter „Speicher“ Platz schaffen, z. B. Apps, Fotos oder Videos löschen, und das Tablet neu anstecken.", "There is not enough free storage on the tablet to install the USBCD app. Please free up space in Settings under “Storage”, for example by deleting apps, photos or videos, and reconnect the tablet.")
+        tr("Auf dem Tablet ist nicht genug Speicher frei, um die Tableston-App zu installieren. Bitte in den Einstellungen unter „Speicher“ Platz schaffen, z. B. Apps, Fotos oder Videos löschen, und das Tablet neu anstecken.", "There is not enough free storage on the tablet to install the Tableston app. Please free up space in Settings under “Storage”, for example by deleting apps, photos or videos, and reconnect the tablet.")
     } else if msg.contains("UPDATE_INCOMPATIBLE") || msg.contains("SIGNATURES") {
-        tr("Die vorhandene USBCD-App passt nicht zu dieser Version. Bitte sie auf dem Tablet deinstallieren und das Tablet neu anstecken.", "The installed USBCD app does not match this version. Please uninstall it on the tablet and reconnect the tablet.")
+        tr("Die vorhandene Tableston-App passt nicht zu dieser Version. Bitte sie auf dem Tablet deinstallieren und das Tablet neu anstecken.", "The installed Tableston app does not match this version. Please uninstall it on the tablet and reconnect the tablet.")
     } else if timed_out && samsung {
         tr("Das Tablet hat 5 Minuten lang nicht geantwortet. Bitte nachsehen, ob dort eine Abfrage offen ist, und „Auto Blocker“ ausschalten (Einstellungen → Sicherheit und Datenschutz → Auto Blocker), dort auch das automatische Wiedereinschalten. Danach das Tablet neu anstecken.", "The tablet did not respond for 5 minutes. Please check for an open prompt on it and turn off “Auto Blocker” (Settings → Security and privacy → Auto Blocker), including “Turn on automatically”. Then reconnect the tablet.")
     } else if timed_out {
@@ -151,8 +154,8 @@ fn ask_new_device(serial: &str, name: &str) {
         text: format!(
             "{name}\n{}",
             tr(
-                "Als zweiten Bildschirm verwenden? Dafür wird die USBCD-App darauf installiert.",
-                "Use it as a second screen? This installs the USBCD app on it."
+                "Als zweiten Bildschirm verwenden? Dafür wird die Tableston-App darauf installiert.",
+                "Use it as a second screen? This installs the Tableston app on it."
             )
         ),
         actions: vec![
@@ -173,8 +176,8 @@ fn ask_new_device(serial: &str, name: &str) {
 /// Vom Setup mitgelieferte App: (Pfad zur APK, versionCode).
 fn bundled_app() -> Option<(std::path::PathBuf, u32)> {
     let dir = config::exe_dir();
-    let apk = dir.join("USBCD.apk");
-    let ver = std::fs::read_to_string(dir.join("USBCD.apk.version")).ok()?;
+    let apk = dir.join("Tableston.apk");
+    let ver = std::fs::read_to_string(dir.join("Tableston.apk.version")).ok()?;
     let ver = ver.trim().parse().ok()?;
     apk.exists().then_some((apk, ver))
 }
@@ -319,7 +322,7 @@ fn visit(
     d: &adb::Device,
     launch_req: bool,
 ) -> Visit {
-    // Emulatoren und WLAN-Debugging gehören nicht zu USBCD
+    // Emulatoren und WLAN-Debugging gehören nicht zu Tableston
     if d.serial.starts_with("emulator-") || !notify::valid_serial(&d.serial) {
         return Visit::Skipped;
     }
@@ -331,7 +334,7 @@ fn visit(
     }
 
     let known = config::current().devices.get(&d.serial).cloned();
-    // „nie verwenden“: USBCD lässt das Gerät vollständig in Ruhe
+    // „nie verwenden“: Tableston lässt das Gerät vollständig in Ruhe
     if known.as_ref().is_some_and(|k| !k.use_as_display) {
         if st.state != "ignored" {
             st.state = "ignored".into();
@@ -381,6 +384,17 @@ fn visit(
         return Visit::Skipped;
     }
 
+    // Frisch angesteckt und noch nicht gekoppelt: die Brücke übernimmt das Tablet. Danach
+    // erscheint es als ein Gerät, das mit und ohne Kabel dasselbe bleibt.
+    if d.serial != BRIDGED {
+        state::set_status(tr("Tablet wird verbunden …", "Connecting tablet …"));
+        if let Err(e) = adb.run(&["adopt", &d.serial]) {
+            log!("{}: {e:#}", d.serial);
+        }
+        st.retry_at = Instant::now() + Duration::from_secs(10);
+        return Visit::Skipped;
+    }
+
     let launch = st.launch;
     if launch {
         log!("Tablet {} angeschlossen – starte App", d.serial);
@@ -426,12 +440,12 @@ fn report_state(d: &adb::Device, st: &mut Dev, known: bool) {
     }
 }
 
-/// Unbekanntes Gerät: zulassen, wenn die USBCD-App schon darauf ist, sonst nachfragen.
+/// Unbekanntes Gerät: zulassen, wenn die Tableston-App schon darauf ist, sonst nachfragen.
 /// true = weiter wie mit einem bekannten Gerät.
 fn admit_unknown(adb: &Adb, cfg: &Config, serial: &str, st: &mut Dev, launch_req: bool) -> bool {
     let name = device_name(adb, serial);
     if installed_app_version(adb, serial, &cfg.android_package).is_some() {
-        // wurde schon mit USBCD benutzt → gilt als zugelassen
+        // wurde schon mit Tableston benutzt → gilt als zugelassen
         config::update(|c| {
             c.devices.insert(
                 serial.to_string(),
@@ -445,7 +459,7 @@ fn admit_unknown(adb: &Adb, cfg: &Config, serial: &str, st: &mut Dev, launch_req
             );
         });
         log!(
-            "{}: USBCD-App vorhanden – „{name}“ als Bildschirm zugelassen",
+            "{}: Tableston-App vorhanden – „{name}“ als Bildschirm zugelassen",
             serial
         );
     } else {
@@ -482,17 +496,17 @@ fn ensure_app(adb: &Adb, cfg: &Config, serial: &str, st: &mut Dev) -> Option<u32
                 "installiert"
             };
             let title = if installed.is_some() {
-                tr("USBCD-App wird aktualisiert", "Updating the USBCD app")
+                tr("Tableston-App wird aktualisiert", "Updating the Tableston app")
             } else {
-                tr("USBCD-App wird installiert", "Installing the USBCD app")
+                tr("Tableston-App wird installiert", "Installing the Tableston app")
             };
             log!(
-                "Tablet {}: USBCD-App wird {what} (Version {bundled})",
+                "Tablet {}: Tableston-App wird {what} (Version {bundled})",
                 serial
             );
             state::set_status(tr(
-                "USBCD-App wird auf dem Tablet installiert …",
-                "Installing the USBCD app on the tablet …",
+                "Tableston-App wird auf dem Tablet installiert …",
+                "Installing the Tableston app on the tablet …",
             ));
             notify::once(
                 "installing",
@@ -514,7 +528,7 @@ fn ensure_app(adb: &Adb, cfg: &Config, serial: &str, st: &mut Dev) -> Option<u32
                     // anders signierte Fassung (z. B. aus Android Studio): ersetzen
                     log!("Vorhandene App anders signiert – wird ersetzt");
                     let _ = adb.on(serial, &["uninstall", &cfg.android_package]);
-                    // Die alte App ist jetzt weg – scheitert die Installation, darf USBCD
+                    // Die alte App ist jetzt weg – scheitert die Installation, darf Tableston
                     // nicht so tun, als wäre sie noch da.
                     installed = None;
                     res = adb.on_for(serial, &["install", &apk_s], adb::INSTALL);
@@ -522,7 +536,7 @@ fn ensure_app(adb: &Adb, cfg: &Config, serial: &str, st: &mut Dev) -> Option<u32
             }
             match res {
                 Ok(_) => {
-                    log!("USBCD-App {what}");
+                    log!("Tableston-App {what}");
                     installed = Some(bundled);
                 }
                 Err(e) => {
@@ -553,16 +567,16 @@ fn ensure_app(adb: &Adb, cfg: &Config, serial: &str, st: &mut Dev) -> Option<u32
 
 /// Keine App auf dem Tablet: melden und später erneut versuchen.
 fn app_missing(serial: &str, st: &mut Dev) {
-    log!("{}: USBCD-App nicht installiert", serial);
+    log!("{}: Tableston-App nicht installiert", serial);
     state::set_status(tr(
-        "Tablet angeschlossen – USBCD-App fehlt",
-        "Tablet connected – USBCD app missing",
+        "Tablet angeschlossen – Tableston-App fehlt",
+        "Tablet connected – Tableston app missing",
     ));
     if !st.install_failed {
         notify::once(
             "noapp",
-            tr("USBCD-App fehlt auf dem Tablet", "USBCD app missing on the tablet"),
-            tr("Bitte die USBCD-App auf dem Tablet installieren (USBCD-Setup erneut ausführen oder Android Studio → Run).", "Please install the USBCD app on the tablet (run the USBCD setup again or Android Studio → Run)."),
+            tr("Tableston-App fehlt auf dem Tablet", "Tableston app missing on the tablet"),
+            tr("Bitte die Tableston-App auf dem Tablet installieren (Tableston-Setup erneut ausführen oder Android Studio → Run).", "Please install the Tableston app on the tablet (run the Tableston setup again or Android Studio → Run)."),
             Duration::from_secs(3600),
         );
     }
@@ -583,7 +597,7 @@ fn after_session(
             monitor.off();
             if !st.app_closed {
                 st.app_closed = true;
-                log!("Tablet {}: USBCD-App ist geschlossen", serial);
+                log!("Tablet {}: Tableston-App ist geschlossen", serial);
                 state::set_status(tr(
                     "Tablet angeschlossen – Anzeige beendet",
                     "Tablet connected – display stopped",
@@ -592,7 +606,7 @@ fn after_session(
                     notify::once(
                         "appclosed",
                         tr("Tablet-Anzeige beendet", "Tablet display stopped"),
-                        tr("Zum Fortsetzen: USBCD-Symbol → „Auf dem Tablet anzeigen“ oder die USBCD-App auf dem Tablet öffnen.", "To continue: USBCD icon → “Show on tablet”, or open the USBCD app on the tablet."),
+                        tr("Zum Fortsetzen: Tableston-Symbol → „Auf dem Tablet anzeigen“ oder die Tableston-App auf dem Tablet öffnen.", "To continue: Tableston icon → “Show on tablet”, or open the Tableston app on the tablet."),
                         Duration::from_secs(600),
                     );
                 }
@@ -661,8 +675,8 @@ fn after_session(
             notify::once(
                 "failed",
                 tr(
-                    "USBCD: Übertragung fehlgeschlagen",
-                    "USBCD: transmission failed",
+                    "Tableston: Übertragung fehlgeschlagen",
+                    "Tableston: transmission failed",
                 ),
                 &format!(
                     "{e}\n{}",
@@ -696,12 +710,13 @@ mod tests {
         // Speicher voll – in allen Schreibweisen, auch vor dem Samsung-Hinweis
         for m in [
             "Failure [INSTALL_FAILED_INSUFFICIENT_STORAGE]",
-            "adb: error: failed to copy 'USBCD.apk': No space left on device",
+            "adb: error: failed to copy 'Tableston.apk': No space left on device",
             "Failure [INSTALL_FAILED_INSUFFICIENT_STORAGE: Requested internal only, but not enough space]",
         ] {
             assert!(super::storage_full(m));
             assert!(install_hint("samsung", m, false).contains("Speicher")
-                || install_hint("samsung", m, false).contains("storage"));
+                || install_hint("samsung", m, false).contains("storage")
+                || install_hint("samsung", m, false).contains("памят"));
         }
         assert!(!super::storage_full(blocked));
     }

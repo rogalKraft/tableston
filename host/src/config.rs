@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
-/// Auswahl-Einstellung, die in `usbcd.toml` als Text steht (z. B. `encoder = "auto"`).
+/// Auswahl-Einstellung, die in `tableston.toml` als Text steht (z. B. `encoder = "auto"`).
 /// Ein unbekannter Text gilt als Standardwert (wie bisher) und wird im Log vermerkt.
 #[macro_export]
 macro_rules! text_choice {
@@ -73,7 +73,7 @@ pub struct Config {
     /// Vorrang für die Bildübertragung: ffmpeg bekommt beim Grafikchip die Stufe „hoch“ und
     /// bei der CPU „höher als normal“ (wie bei Game-Streaming-Servern)
     pub stream_priority: bool,
-    /// Standbilder verlustfrei: steht das Bild still, schickt USBCD ein pixelgenaues Bild
+    /// Standbilder verlustfrei: steht das Bild still, schickt Tableston ein pixelgenaues Bild
     /// hinterher (exakte Farben, scharfe farbige Schrift) – für starke PCs
     pub lossless_stills: bool,
     /// Helligkeit des Tablets in Prozent (Menü „Tablet-Helligkeit“)
@@ -114,7 +114,7 @@ pub struct Config {
     pub show_stats: bool,
     /// Tablet-Display aus, wenn der PC-Bildschirm ausgeht oder der PC gesperrt wird
     pub follow_pc_power: bool,
-    /// Kamera des Tablets als Webcam „USBCD Tablet Webcam“ anbieten (nie als Standard-
+    /// Kamera des Tablets als Webcam „Tableston Tablet Webcam“ anbieten (nie als Standard-
     /// kamera; die Tablet-Kamera läuft nur, während eine App sie benutzt). Welche Kamera:
     /// `webcam_camera` beim jeweiligen Gerät, sonst die Frontkamera.
     pub webcam: bool,
@@ -127,19 +127,19 @@ pub struct Config {
     /// USB und Tablet-Akku). Nur bei Tablets, deren Dekoder nachweislich jedes Bild sofort
     /// ausgibt – sonst wie bisher ein gleichmäßiger Bildstrom.
     pub sparse_frames: bool,
-    /// Täglich bei GitHub nach einer neuen USBCD-Version sehen (Menü „Automatisch nach
+    /// Täglich bei GitHub nach einer neuen Tableston-Version sehen (Menü „Automatisch nach
     /// Updates suchen“). Installiert wird nur nach Klick und nur mit gültiger Signatur.
     pub update_check: bool,
     /// Diese Version nicht mehr per Benachrichtigung anbieten („Version überspringen“);
     /// im Menü bleibt das Update trotzdem wählbar.
     pub update_skip: String,
-    /// Nur zum Testen (steht nicht in usbcd.toml, solange 0): so viele Übertragungsstufen
+    /// Nur zum Testen (steht nicht in tableston.toml, solange 0): so viele Übertragungsstufen
     /// lässt die App absichtlich scheitern – zeigt das Ausweichen auf einem Tablet, das alles
     /// kann. Dabei wird nichts gemerkt.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub test_decoder_fail: u32,
     /// Bekannte Geräte (Seriennummer → Entscheidung). Unbekannte Geräte werden nie
-    /// ungefragt verändert – USBCD fragt erst nach.
+    /// ungefragt verändert – Tableston fragt erst nach.
     pub devices: std::collections::BTreeMap<String, KnownDevice>,
 }
 
@@ -159,7 +159,7 @@ pub struct KnownDevice {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stream_fallback: Option<crate::ladder::Fallback>,
     /// Kamera des Tablets für die Webcam (ID wie Android sie meldet; gewählt im Menü
-    /// „Kamera für die Webcam“). Fehlt die Zeile, nimmt USBCD die Frontkamera.
+    /// „Kamera für die Webcam“). Fehlt die Zeile, nimmt Tableston die Frontkamera.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub webcam_camera: Option<String>,
 }
@@ -175,7 +175,7 @@ impl Default for Config {
             ffmpeg_path: "ffmpeg".into(),
             adb_exe: String::new(),
             ffmpeg_exe: String::new(),
-            android_package: "de.samuel.usbcd".into(),
+            android_package: "app.tableston".into(),
             video_port: 27183,
             audio_port: 27184,
             encoder: Default::default(),
@@ -195,6 +195,7 @@ impl Default for Config {
             disable_display_when_unplugged: true,
             audio_enabled: true,
             audio_device_match: vec![
+                "Tableston Tablet".into(),
                 "USBCD Tablet".into(),
                 "Tablet-Lautsprecher".into(),
                 "Tablet Speakers".into(),
@@ -204,8 +205,8 @@ impl Default for Config {
             ],
             auto_switch_audio: false,
             audio_device_rename: crate::i18n::tr(
-                "USBCD Tablet Lautsprecher",
-                "USBCD Tablet Speakers",
+                "Tableston Tablet Lautsprecher",
+                "Tableston Tablet Speakers",
             )
             .into(),
             volume_mode: Default::default(),
@@ -235,22 +236,28 @@ pub fn exe_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
-/// Ordner für Konfiguration und Log: %LOCALAPPDATA%\USBCD
+/// Ordner für Konfiguration und Log: %LOCALAPPDATA%\Tableston
 /// (die exe selbst liegt schreibgeschützt unter Programme).
 pub fn data_dir() -> PathBuf {
     let d = std::env::var_os("LOCALAPPDATA")
-        .map(|p| PathBuf::from(p).join("USBCD"))
+        .map(|p| PathBuf::from(p).join("Tableston"))
         .unwrap_or_else(exe_dir);
     let _ = std::fs::create_dir_all(&d);
     d
 }
 
 impl Config {
-    /// Lädt `usbcd.toml` aus dem Datenordner; legt sie mit Standardwerten an, falls sie fehlt.
+    /// Lädt `tableston.toml` aus dem Datenordner; legt sie mit Standardwerten an, falls sie fehlt.
     pub fn load() -> Config {
-        let path = data_dir().join("usbcd.toml");
+        let path = data_dir().join("tableston.toml");
         let mut original: Option<String> = None;
-        let mut cfg = match std::fs::read_to_string(&path) {
+        // Wechsel von USBCD: dessen Einstellungen übernehmen (Geräte, Lage des Monitors …)
+        let file = std::fs::read_to_string(&path).or_else(|e| {
+            let old = std::env::var_os("LOCALAPPDATA").map(|p| PathBuf::from(p).join(r"USBCD\usbcd.toml"));
+            let copy = std::fs::read_to_string(data_dir().join("usbcd-import.toml"));
+            copy.or_else(|_| old.map_or(Err(e), std::fs::read_to_string)).map(|s| from_usbcd(&s))
+        });
+        let mut cfg = match file {
             Ok(s) => match toml::from_str::<Config>(&s) {
                 Ok(c) => {
                     original = Some(s);
@@ -289,16 +296,16 @@ impl Config {
             }
         }
         self.display_match.retain(|m| m != "IddSample");
-        // Lautsprecher heißt jetzt „USBCD Tablet Lautsprecher“ / „USBCD Tablet Speakers“
+        // Lautsprecher heißt jetzt „Tableston Tablet Lautsprecher“ / „Tableston Tablet Speakers“
         // (alte Standardnamen ersetzen, eigene Namen bleiben)
         if matches!(
             self.audio_device_rename.as_str(),
-            "Tablet-Lautsprecher" | "Tablet Speakers"
+            "Tablet-Lautsprecher" | "Tablet Speakers" | "USBCD Tablet Lautsprecher" | "USBCD Tablet Speakers"
         ) {
             self.audio_device_rename = Config::default().audio_device_rename;
         }
-        if !self.audio_device_match.iter().any(|m| m == "USBCD Tablet") {
-            self.audio_device_match.insert(0, "USBCD Tablet".into());
+        if !self.audio_device_match.iter().any(|m| m == "Tableston Tablet") {
+            self.audio_device_match.insert(0, "Tableston Tablet".into());
         }
         // Der Paketname landet in adb-Befehlen: nur gültige Android-Paketnamen zulassen
         if !valid_package(&self.android_package) {
@@ -317,9 +324,10 @@ impl Config {
         self.adb_exe = self.adb_path.clone();
         self.ffmpeg_exe = self.ffmpeg_path.clone();
         if self.adb_path == "adb" {
-            // adb aus Android Studio bevorzugen: zwei verschiedene adb-Versionen
-            // würden sich gegenseitig den Server beenden.
+            // Unser „adb“ ist die Brücke: sie kennt das Tablet auch ohne Kabel und gibt
+            // alles andere an das echte adb weiter.
             let candidates = [
+                crate::services::bridge_exe(),
                 PathBuf::from(&local).join(r"Android\Sdk\platform-tools\adb.exe"),
                 here.join("platform-tools").join("adb.exe"),
                 here.join("adb.exe"),
@@ -338,6 +346,15 @@ impl Config {
             }
         }
     }
+}
+
+/// Einstellungen von USBCD, ohne die Programmpfade und die App von dort.
+fn from_usbcd(text: &str) -> String {
+    let own = ["adb_path", "ffmpeg_path", "android_package", "update_"];
+    text.lines()
+        .filter(|l| !own.iter().any(|k| l.starts_with(k)))
+        .map(|l| format!("{l}\n"))
+        .collect()
 }
 
 static CURRENT: std::sync::Mutex<Option<Config>> = std::sync::Mutex::new(None);
@@ -359,12 +376,12 @@ pub fn set_current(c: Config) {
         .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(c);
 }
 
-/// Einstellung ändern und dauerhaft in usbcd.toml speichern.
+/// Einstellung ändern und dauerhaft in tableston.toml speichern.
 pub fn update(f: impl FnOnce(&mut Config)) {
     let mut c = current();
     f(&mut c);
     if let Ok(s) = toml::to_string_pretty(&c) {
-        let _ = std::fs::write(data_dir().join("usbcd.toml"), s);
+        let _ = std::fs::write(data_dir().join("tableston.toml"), s);
     }
     set_current(c);
 }
@@ -406,9 +423,9 @@ mod tests {
             "pen_button = \"right_click\"",
             "video_port = 27183",
             "audio_port = 27184",
-            "android_package = \"de.samuel.usbcd\"",
+            "android_package = \"app.tableston\"",
         ] {
-            assert!(s.lines().any(|l| l == line), "fehlt in usbcd.toml: {line}");
+            assert!(s.lines().any(|l| l == line), "fehlt in tableston.toml: {line}");
         }
         assert!(!s.contains("test_decoder_fail"));
     }
@@ -433,6 +450,14 @@ mod tests {
         let old: super::Config =
             toml::from_str("capture_method = \"ddagrab\"\nddagrab_output_idx = 2\n").unwrap();
         assert_eq!(old.video_port, 27183);
+    }
+
+    #[test]
+    fn takes_over_usbcd() {
+        let old = "adb_path = 'C:\\x.exe'\nandroid_package = \"de.samuel.usbcd\"\nmax_fps = 30\nupdate_check = true\n\n[devices.A]\nname = \"Tab\"\nuse = true\n";
+        let c: super::Config = toml::from_str(&super::from_usbcd(old)).unwrap();
+        assert_eq!((c.adb_path.as_str(), c.android_package.as_str(), c.max_fps), ("adb", "app.tableston", 30));
+        assert!(c.devices["A"].use_as_display);
     }
 
     /// Unbekannte Auswahlwerte gelten als Standard – der Rest der Datei bleibt gültig.
