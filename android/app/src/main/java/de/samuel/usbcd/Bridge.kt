@@ -29,7 +29,7 @@ import kotlin.concurrent.thread
  *
  * ПК всегда звонит сам: TLS на порт [PORT], сертификат планшета ПК запомнил по кабелю.
  * Каждое соединение начинается с ключа (32 байта), типа и номера; ответ – байт 1.
- *   C – управление: строки ping, start <token>; отсюда уходят pong, ok, panel <номер>
+ *   C – управление: строки ping, start <token>; отсюда уходят pong, ok, panel <номер>, run <команда>
  *   V, A – картинка и звук: передаются локальному StreamServer
  *   P – ответ на panel <номер>: труба от WebView к PhoneBox на ПК
  * Ключ приходит только через ".Connect", который может открыть лишь adb-shell.
@@ -56,6 +56,11 @@ object Bridge {
     private val nextId = AtomicInteger(1)
 
     private val prefs get() = app.getSharedPreferences("bridge", Context.MODE_PRIVATE)
+
+    /** Команда на ПК по имени; что она делает, записано там (actions.json). */
+    fun run(action: String) {
+        thread(name = "bridge-run") { control?.send("run $action") }
+    }
 
     fun takeKey(intent: Intent?) {
         if (intent?.component?.className?.endsWith(".Connect") != true) return

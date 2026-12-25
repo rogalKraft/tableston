@@ -1,0 +1,119 @@
+<style>
+  :root { --t:#eef2f7; --m:#8b95a5; --l:rgba(255,255,255,.1); --a:#2dd4bf; --b:#a78bfa; --f:system-ui,sans-serif; }
+  * { box-sizing:border-box; margin:0; }
+  html,body { height:100%; background:transparent; overflow:hidden; }
+  body { display:flex; flex-direction:column; padding:26px 30px; color:var(--t); font:16px/1.35 var(--f); }
+  .p { margin-bottom:24px; }
+  .h { display:flex; align-items:baseline; gap:10px; margin-bottom:12px; }
+  .h b { font-size:21px; font-weight:600; }
+  .s { color:var(--m); font-size:14px; }
+  .r { margin-left:auto; }
+  .lims { display:grid; grid-template-columns:1fr 1fr; gap:28px; }
+  .n { font-size:36px; font-weight:300; line-height:1.1; font-variant-numeric:tabular-nums; }
+  .bar { height:6px; margin:8px 0 7px; border-radius:3px; background:var(--l); overflow:hidden; }
+  .bar i { display:block; height:100%; border-radius:3px; background:var(--c); }
+  #ses { flex:1; min-height:0; overflow-y:auto; border-top:1px solid var(--l); padding-top:8px; }
+  .row { display:flex; align-items:center; gap:14px; padding:12px 0; }
+  .dot { flex:none; width:10px; height:10px; border-radius:50%; background:var(--m); }
+  .busy .dot { background:var(--a); }
+  .wait .dot { background:#ff6b5e; }
+  .txt { flex:1; min-width:0; }
+  .txt div { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+  .st { flex:none; text-align:right; }
+  .wait .st { color:#ff6b5e; font-weight:600; }
+  #hi { margin-bottom:22px; }
+  #hi b { display:block; font-size:32px; font-weight:500; line-height:1.2; }
+  #hi:empty { display:none; }
+  .none { padding:18px 0; color:var(--m); }
+  /* узкая колонка рядом с монитором: без приветствия, всё плотнее */
+  @media (max-width:420px) {
+    body { padding:2px 4px; font-size:15px; }
+    #hi { display:none; }
+    .p { margin-bottom:14px; }
+    .h { margin-bottom:6px; }
+    .h b { font-size:18px; }
+    .s { font-size:13px; }
+    .lims { gap:18px; }
+    .n { font-size:28px; }
+    .bar { margin:5px 0; }
+    #ses { padding-top:4px; }
+    .row { padding:8px 0; gap:10px; }
+  }
+</style>
+<div id="hi"></div>
+<div id="q"></div>
+<div id="ses"></div>
+<script>
+  const THEME = {/*THEME*/};
+  const root = document.documentElement;
+  for (const k of ['t', 'm', 'l', 'a', 'b', 'f']) if (THEME[k]) root.style.setProperty('--' + k, THEME[k]);
+  // PhoneBox задаёт блоку тёмную схему; на светлой теме это даёт чёрный фон
+  const scheme = THEME.light ? 'light' : 'dark';
+  root.style.colorScheme = scheme;
+  document.querySelector('meta[name="color-scheme"]')?.setAttribute('content', scheme);
+
+  const SHOW = ['claude', 'codex'];
+  let quotas = null, work = null;
+
+  const el = (cls, text, tag) => {
+    const e = document.createElement(tag || 'div');
+    if (cls) e.className = cls;
+    if (text != null) e.textContent = text;
+    return e;
+  };
+  const span = ms => {
+    const m = Math.max(0, Math.round(ms / 60000));
+    if (m < 60) return m + ' мин';
+    const h = Math.floor(m / 60);
+    return h < 24 ? h + ' ч ' + (m % 60) + ' мин' : Math.floor(h / 24) + ' д ' + (h % 24) + ' ч';
+  };
+
+  function limit(l, color) {
+    const d = el(), now = Date.now(), pct = Math.round(l.percent || 0);
+    const c = pct >= 95 ? '#ff6b5e' : pct >= 80 ? '#f5b041' : color;
+    d.append(el('s', l.windowSec <= 18000 ? '5 часов' : 'Неделя'), el('n', pct + '%'));
+    const bar = el('bar'), i = el('', null, 'i');
+    i.style.width = Math.min(100, pct) + '%';
+    i.style.setProperty('--c', c);
+    bar.append(i);
+    d.append(bar, el('s', l.resetsAt > now ? (innerWidth <= 420 ? 'через ' : 'сброс через ') + span(l.resetsAt - now) : 'сброс: нет данных'));
+    return d;
+  }
+
+  function draw() {
+    const now = Date.now(), q = document.getElementById('q'), s = document.getElementById('ses');
+    q.replaceChildren();
+    s.replaceChildren();
+    for (const p of (quotas && quotas.providers || []).filter(p => SHOW.includes(p.id))) {
+      const box = el('p'), h = el('h');
+      h.append(el('', p.name, 'b'), el('s', p.plan || '', 'span'));
+      if (p.updatedAt && now - p.updatedAt > 36e5) h.append(el('s r', 'данные ' + span(now - p.updatedAt) + ' назад', 'span'));
+      const g = el('lims');
+      (p.limits || []).slice(0, 2).forEach(l => g.append(limit(l, p.id === 'claude' ? 'var(--a)' : 'var(--b)')));
+      box.append(h, g);
+      q.append(box);
+    }
+    const list = (work && work.sessions || []).map(x => ({ x, k: x.waitingFor || /wait/.test(x.status || '') ? 'wait' : x.status === 'busy' ? 'busy' : 'idle' }));
+    const order = { wait: 0, busy: 1, idle: 2 };
+    list.sort((a, b) => order[a.k] - order[b.k]);
+    if (THEME.cozy) {
+      const hr = new Date().getHours(), waits = list.filter(i => i.k === 'wait').length, busy = list.filter(i => i.k === 'busy').length;
+      const hello = hr < 5 ? 'Тихой ночи' : hr < 12 ? 'Доброе утро' : hr < 18 ? 'Добрый день' : 'Добрый вечер';
+      const mood = waits ? 'Вас ждут, загляните в сеансы' : busy ? 'Работа идёт, можно выпить чаю' : 'Дома всё спокойно';
+      document.getElementById('hi').replaceChildren(el('', hello, 'b'), el('s', mood, 'span'));
+    }
+    if (!list.length) s.append(el('none', 'Активных сеансов нет'));
+    for (const { x, k } of list) {
+      const row = el('row ' + k), t = el('txt');
+      t.append(el('', x.name || x.title || 'Сеанс'), el('s', [x.tool, x.project].filter(Boolean).join(' · ')));
+      const st = el('st', { wait: 'ждёт вас', busy: 'работает', idle: 'свободен' }[k]);
+      if (x.since) st.append(el('s', span(now - x.since)));
+      row.append(el('dot'), t, st);
+      s.append(row);
+    }
+  }
+
+  phonebox.on('quotas', d => { quotas = d; draw(); });
+  phonebox.on('work', d => { work = d; draw(); });
+  setInterval(draw, 30000);
+</script>

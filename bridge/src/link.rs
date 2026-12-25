@@ -346,6 +346,10 @@ async fn control(sh: &Arc<Shared>, via: Via, addr: SocketAddr) -> Result<()> {
                 }
                 if line == "ok" {
                     sh.started.notify_waiters();
+                } else if let Some(name) = line.strip_prefix("run ") {
+                    if let Err(e) = crate::actions::run(name) {
+                        log(&e);
+                    }
                 } else if let Some(id) = line.strip_prefix("panel ").and_then(|s| s.parse::<u32>().ok()) {
                     let sh = sh.clone();
                     tokio::spawn(async move {

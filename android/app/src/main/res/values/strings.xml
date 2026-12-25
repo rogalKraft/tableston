@@ -5,6 +5,7 @@
     <string name="mode_panel">Панель</string>
     <string name="mode_monitor">Монитор</string>
     <string name="mode_both">Вместе</string>
+    <string name="dictate">Диктовка</string>
     <string name="apps">Приложения</string>
     <string name="pin">Закрепить экран</string>
     <string name="unpin">Открепить экран</string>

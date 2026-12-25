@@ -180,6 +180,7 @@ class Shell(private val activity: Activity, private val root: FrameLayout, priva
         menu.addView(View(activity).apply { setBackgroundColor(LINE) }, LinearLayout.LayoutParams(-1, dp(1)).apply {
             topMargin = dp(8); bottomMargin = dp(8)
         })
+        item(R.string.dictate, false) { closeOverlays(); Bridge.run("dictate") }
         item(R.string.apps, false) { openDrawer() }
         item(if (pinned()) R.string.unpin else R.string.pin, pinned()) {
             closeOverlays()

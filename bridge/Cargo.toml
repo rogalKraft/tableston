@@ -5,6 +5,14 @@ edition = "2021"
 license = "GPL-3.0-or-later"
 description = "Tableston: links the PC to the tablet over USB or Wi-Fi and answers USBCD in place of adb"
 
+[[bin]]
+name = "tableston-bridge"
+path = "src/main.rs"
+
+[[bin]]
+name = "tableston"
+path = "src/run.rs"
+
 [dependencies]
 anyhow = "1"
 serde = { version = "1", features = ["derive"] }
