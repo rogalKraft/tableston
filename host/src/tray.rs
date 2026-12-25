@@ -1,9 +1,7 @@
 //! Symbol im Infobereich der Taskleiste mit Menü.
 //! Läuft im Hauptthread; die Tablet-Erkennung arbeitet in einem eigenen Thread.
 
-use crate::audio::VolumeMode;
 use crate::i18n::tr;
-use crate::input::{ButtonMode, PenPressure};
 use crate::state::set_shutdown;
 use crate::state::status;
 use crate::win::wide;
@@ -36,16 +34,10 @@ const WM_NOTE: u32 = WM_APP + 3;
 const TIMER_ID: usize = 1;
 
 const ID_STATUS: usize = 1;
-const ID_SOUND: usize = 2;
-const ID_DISPLAY: usize = 3;
-const ID_FOLDER: usize = 4;
+const ID_WINDOW: usize = 2;
 const ID_QUIT: usize = 5;
 const ID_LAUNCH: usize = 6;
 const ID_ABOUT: usize = 7;
-/// „Was ist neu in <installierte Version>?“
-const ID_NOTES: usize = 8;
-/// „Was ist neu in <verfügbares Update>?“
-const ID_NOTES_NEW: usize = 9;
 
 static HWND_G: AtomicUsize = AtomicUsize::new(0);
 static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
@@ -188,7 +180,7 @@ pub fn open_url(url: &str) {
     }
 }
 
-fn open(target: &str) {
+pub fn open(target: &str) {
     let op = wide("open");
     let t = wide(target);
     unsafe {
@@ -203,42 +195,9 @@ fn open(target: &str) {
     }
 }
 
-// Menü-IDs der Einstellungen
-const ID_AUDIO: usize = 10;
-const ID_Q_LOW: usize = 20;
-const ID_Q_STD: usize = 21;
-const ID_Q_HIGH: usize = 22;
-const ID_Q_MAX: usize = 23;
-const ID_STILLS: usize = 24;
-const ID_PEN_BASE: usize = 60; // 60..=62 → weich/linear/hart
-const PEN_CURVES: [PenPressure; 3] = [PenPressure::Soft, PenPressure::Linear, PenPressure::Hard];
-const ID_PENBTN_BASE: usize = 64; // 64..=65 → Rechtsklick/Radierer
-const ID_CAM_BASE: usize = 70; // 70..=85 → Kameras für die Webcam (höchstens MAX_CAMERAS)
-const PEN_BUTTONS: [ButtonMode; 2] = [ButtonMode::RightClick, ButtonMode::Eraser];
-const ID_B_BASE: usize = 30; // 30..=33 → 100/75/50/25 %
-const BRIGHTNESS: [u32; 4] = [100, 75, 50, 25];
-const ID_AUTOSTART: usize = 40;
-const ID_INPUT: usize = 50;
-const ID_STATS: usize = 51;
 const ID_PAUSE: usize = 52;
-const ID_POWER: usize = 53;
-const ID_WEBCAM: usize = 54;
-const ID_DND: usize = 55;
-const ID_VOLKEYS: usize = 56;
 const ID_UPDATE: usize = 57;
-const ID_UPDCHECK: usize = 58;
-const ID_WIDGET: usize = 59;
-const ID_PANEL: usize = 48;
-const ID_DEV_BASE: usize = 100; // 100.. → Geräte im Untermenü
-const ID_DEV_NONE: usize = 99;
 const COPYDATA_URI: usize = 0x5553_4244; // "USBD"
-
-/// Kamera-IDs, wie sie im zuletzt geöffneten Menü standen
-static MENU_CAMERAS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
-
-/// Geräte, wie sie im zuletzt geöffneten Menü standen: (Seriennummer, Name, neuer Wert)
-static MENU_DEVICES: std::sync::Mutex<Vec<(String, String, bool)>> =
-    std::sync::Mutex::new(Vec::new());
 
 // Zustand von Bildschirm und Sperre (nur im Fenster-Thread geändert)
 static DISPLAY_OFF: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -269,420 +228,6 @@ unsafe fn append(m: HMENU, flags: u32, id: usize, text: &str) {
             w.as_ptr()
         },
     );
-}
-
-fn check(on: bool) -> u32 {
-    if on {
-        MF_STRING | MF_CHECKED
-    } else {
-        MF_STRING
-    }
-}
-
-/// Untermenü „Bildqualität“.
-unsafe fn quality_menu(cfg: &crate::config::Config) -> HMENU {
-    let quality = CreatePopupMenu();
-    let max = cfg.quality_max;
-    append(
-        quality,
-        check(!max && cfg.bitrate_mbps > 0 && cfg.bitrate_mbps <= 12),
-        ID_Q_LOW,
-        tr("Sparsam (10 Mbit/s)", "Data saver (10 Mbit/s)"),
-    );
-    append(
-        quality,
-        check(!max && cfg.bitrate_mbps == 0),
-        ID_Q_STD,
-        tr("Standard (automatisch)", "Standard (automatic)"),
-    );
-    append(
-        quality,
-        check(!max && cfg.bitrate_mbps > 12),
-        ID_Q_HIGH,
-        tr("Hoch (40 Mbit/s)", "High (40 Mbit/s)"),
-    );
-    append(
-        quality,
-        check(max),
-        ID_Q_MAX,
-        tr(
-            "Maximal (gleichbleibende Qualität, für starke PCs)",
-            "Maximum (constant quality, for powerful PCs)",
-        ),
-    );
-    append(quality, MF_SEPARATOR, 0, "");
-    append(
-        quality,
-        check(cfg.lossless_stills),
-        ID_STILLS,
-        tr(
-            "Standbilder verlustfrei (exakte Farben, für starke PCs)",
-            "Lossless still images (exact colours, for powerful PCs)",
-        ),
-    );
-    quality
-}
-
-/// Untermenü „Stiftdruck“.
-unsafe fn pen_pressure_menu(cfg: &crate::config::Config) -> HMENU {
-    let pen = CreatePopupMenu();
-    for (i, (curve, label)) in PEN_CURVES
-        .iter()
-        .zip([
-            tr("Weich (wenig Kraft nötig)", "Soft (little force needed)"),
-            tr("Linear (Standard)", "Linear (default)"),
-            tr(
-                "Hart (feiner bei leichtem Druck)",
-                "Firm (finer at light pressure)",
-            ),
-        ])
-        .enumerate()
-    {
-        append(
-            pen,
-            check(cfg.pen_pressure == *curve),
-            ID_PEN_BASE + i,
-            label,
-        );
-    }
-    pen
-}
-
-/// Untermenü „Seitentaste des Stifts“.
-unsafe fn pen_button_menu(cfg: &crate::config::Config) -> HMENU {
-    let pen_btn = CreatePopupMenu();
-    for (i, (mode, label)) in PEN_BUTTONS
-        .iter()
-        .zip([
-            tr(
-                "Rechtsklick (Standard, auch per Klick in der Luft)",
-                "Right-click (default, also by clicking in the air)",
-            ),
-            tr("Radierer, solange gedrückt", "Eraser while held"),
-        ])
-        .enumerate()
-    {
-        append(
-            pen_btn,
-            check(cfg.pen_button == *mode),
-            ID_PENBTN_BASE + i,
-            label,
-        );
-    }
-    pen_btn
-}
-
-/// Untermenü „Kamera für die Webcam“: die Kameras des verbundenen Tablets.
-unsafe fn camera_menu(cams: &[crate::camera::CamChoice], current: Option<&str>) -> HMENU {
-    let menu = CreatePopupMenu();
-    let labels = crate::camera::labels(cams);
-    let mut ids = Vec::new();
-    for (i, (c, label)) in cams
-        .iter()
-        .zip(labels.iter())
-        .take(crate::camera::MAX_CAMERAS)
-        .enumerate()
-    {
-        append(
-            menu,
-            check(current == Some(c.id.as_str())),
-            ID_CAM_BASE + i,
-            label,
-        );
-        ids.push(c.id.clone());
-    }
-    if let Ok(mut g) = MENU_CAMERAS.lock() {
-        *g = ids;
-    }
-    menu
-}
-
-/// Untermenü „Tablet-Helligkeit“.
-unsafe fn brightness_menu(cfg: &crate::config::Config) -> HMENU {
-    let bright = CreatePopupMenu();
-    for (i, b) in BRIGHTNESS.iter().enumerate() {
-        append(
-            bright,
-            check(cfg.tablet_brightness == *b),
-            ID_B_BASE + i,
-            &format!("{b} %"),
-        );
-    }
-    bright
-}
-
-/// Untermenü „Geräte“: neue zuerst, dann bekannte (Haken = als Bildschirm verwenden).
-/// Merkt sich die Einträge, damit ein Klick dem richtigen Gerät zugeordnet wird.
-unsafe fn devices_menu(cfg: &crate::config::Config) -> HMENU {
-    // Geräte: neue zuerst, dann bekannte (Haken = als Bildschirm verwenden)
-    let devices = CreatePopupMenu();
-    let mut entries = Vec::new();
-    for (serial, name) in crate::state::pending_devices() {
-        if !cfg.devices.contains_key(&serial) {
-            entries.push((
-                format!(
-                    "{} {name} – {}",
-                    tr("Neu:", "New:"),
-                    tr("als Bildschirm verwenden", "use as screen")
-                ),
-                MF_STRING,
-                serial,
-                name,
-                true,
-            ));
-        }
-    }
-    for (serial, d) in &cfg.devices {
-        let label = if d.use_as_display {
-            d.name.clone()
-        } else {
-            format!("{} ({})", d.name, tr("nie verwenden", "never use"))
-        };
-        entries.push((
-            label,
-            check(d.use_as_display),
-            serial.clone(),
-            d.name.clone(),
-            !d.use_as_display,
-        ));
-    }
-    if entries.is_empty() {
-        append(
-            devices,
-            MF_STRING | MF_GRAYED,
-            ID_DEV_NONE,
-            tr(
-                "Noch keine Geräte angeschlossen",
-                "No devices connected yet",
-            ),
-        );
-    }
-    if let Ok(mut g) = MENU_DEVICES.lock() {
-        g.clear();
-        for (i, (label, flags, serial, name, new_value)) in entries.into_iter().enumerate() {
-            append(devices, flags, ID_DEV_BASE + i, &label);
-            g.push((serial, name, new_value));
-        }
-    }
-    devices
-}
-
-unsafe fn show_menu(hwnd: HWND) {
-    let mut pt: POINT = zeroed();
-    GetCursorPos(&mut pt);
-    let cfg = crate::config::current();
-
-    let quality = quality_menu(&cfg);
-    let pen = pen_pressure_menu(&cfg);
-    let pen_btn = pen_button_menu(&cfg);
-    let bright = brightness_menu(&cfg);
-    let devices = devices_menu(&cfg);
-
-    let m = CreatePopupMenu();
-    append(m, MF_STRING | MF_GRAYED, ID_STATUS, &status());
-    if let Some(r) = crate::update::available() {
-        // bleibt sichtbar, auch wenn die Benachrichtigung übersprungen wurde
-        append(
-            m,
-            MF_STRING,
-            ID_UPDATE,
-            &tr("Update auf {v} installieren …", "Install update {v} …").replace("{v}", &r.version),
-        );
-        append(
-            m,
-            MF_STRING,
-            ID_NOTES_NEW,
-            &tr("Was ist neu in {v}?", "What's new in {v}?").replace("{v}", &r.version),
-        );
-    }
-    append(m, MF_SEPARATOR, 0, "");
-    append(
-        m,
-        MF_STRING,
-        ID_LAUNCH,
-        tr("Auf dem Tablet anzeigen", "Show on tablet"),
-    );
-    append(
-        m,
-        MF_STRING | MF_POPUP,
-        devices as usize,
-        tr("Geräte", "Devices"),
-    );
-    append(
-        m,
-        check(cfg.audio_enabled),
-        ID_AUDIO,
-        tr("Ton zum Tablet übertragen", "Send sound to tablet"),
-    );
-    append(
-        m,
-        check(cfg.tablet_input),
-        ID_INPUT,
-        tr("Touch und Stift am Tablet", "Touch and pen on the tablet"),
-    );
-    append(
-        m,
-        MF_STRING | MF_POPUP,
-        pen as usize,
-        tr("Stiftdruck", "Pen pressure"),
-    );
-    append(
-        m,
-        MF_STRING | MF_POPUP,
-        pen_btn as usize,
-        tr("Seitentaste des Stifts", "Pen side button"),
-    );
-    append(
-        m,
-        check(cfg.show_stats),
-        ID_STATS,
-        tr("Info-Anzeige auf dem Tablet", "Info overlay on the tablet"),
-    );
-    append(
-        m,
-        check(cfg.follow_pc_power),
-        ID_POWER,
-        tr(
-            "Tablet mit dem PC-Bildschirm aus- und einschalten",
-            "Turn tablet off and on with the PC screen",
-        ),
-    );
-    append(
-        m,
-        check(cfg.webcam),
-        ID_WEBCAM,
-        tr("Kamera des Tablets als Webcam", "Tablet camera as webcam"),
-    );
-    // Auswahl nur, wenn das verbundene Tablet mehr als eine passende Kamera hat
-    let (cams, current_cam) = crate::camera::cameras();
-    if cams.len() > 1 {
-        let sub = camera_menu(&cams, current_cam.as_deref());
-        append(
-            m,
-            MF_STRING | MF_POPUP,
-            sub as usize,
-            tr("Kamera für die Webcam", "Camera for the webcam"),
-        );
-    }
-    append(
-        m,
-        check(cfg.tablet_dnd),
-        ID_DND,
-        tr(
-            "„Nicht stören“ auf dem Tablet, solange es Monitor ist",
-            "“Do not disturb” on the tablet while it is a monitor",
-        ),
-    );
-    // wirkt nur, wenn der Ton zum Tablet geht
-    let volkeys_flags = if cfg.audio_enabled && cfg.volume_mode != VolumeMode::Off {
-        check(cfg.tablet_volume_keys)
-    } else {
-        check(cfg.tablet_volume_keys) | MF_GRAYED
-    };
-    append(
-        m,
-        volkeys_flags,
-        ID_VOLKEYS,
-        tr(
-            "Lautstärketasten des Tablets regeln den Tablet-Lautsprecher",
-            "Tablet volume buttons control the tablet speakers",
-        ),
-    );
-    append(
-        m,
-        MF_STRING,
-        ID_PAUSE,
-        if crate::state::paused() {
-            tr("Tablet wieder einschalten", "Switch tablet back on")
-        } else {
-            tr(
-                "Tablet ausschalten (Bild und Ton)",
-                "Switch tablet off (picture and sound)",
-            )
-        },
-    );
-    append(
-        m,
-        MF_STRING | MF_POPUP,
-        quality as usize,
-        tr("Bildqualität", "Picture quality"),
-    );
-    append(
-        m,
-        MF_STRING | MF_POPUP,
-        bright as usize,
-        tr("Tablet-Helligkeit", "Tablet brightness"),
-    );
-    append(m, MF_SEPARATOR, 0, "");
-    append(m, MF_STRING, ID_PANEL, tr("Panel einstellen …", "Panel settings …"));
-    append(m, MF_STRING, ID_WIDGET, tr("iCUE-Widget installieren …", "Install iCUE widget …"));
-    append(m, MF_SEPARATOR, 0, "");
-    append(
-        m,
-        MF_STRING,
-        ID_SOUND,
-        tr(
-            "Soundeinstellungen (Tableston Tablet Lautsprecher wählen) …",
-            "Sound settings (choose Tableston Tablet Speakers) …",
-        ),
-    );
-    append(
-        m,
-        MF_STRING,
-        ID_DISPLAY,
-        tr("Anzeigeeinstellungen …", "Display settings …"),
-    );
-    append(
-        m,
-        MF_STRING,
-        ID_FOLDER,
-        tr("Einstellungen und Log öffnen", "Open settings and log"),
-    );
-    append(
-        m,
-        check(AUTOSTART.load(Ordering::Relaxed)),
-        ID_AUTOSTART,
-        tr(
-            "Beim Anmelden automatisch starten",
-            "Start automatically at sign-in",
-        ),
-    );
-    // ohne eigenen Update-Schlüssel gibt es keine Updates über das Programm
-    if crate::update::public_key().is_some() {
-        append(
-            m,
-            check(cfg.update_check),
-            ID_UPDCHECK,
-            tr(
-                "Automatisch nach Updates suchen",
-                "Check for updates automatically",
-            ),
-        );
-        append(
-            m,
-            MF_STRING,
-            ID_NOTES,
-            &tr("Was ist neu in {v}?", "What's new in {v}?")
-                .replace("{v}", env!("CARGO_PKG_VERSION")),
-        );
-    }
-    append(m, MF_SEPARATOR, 0, "");
-    append(m, MF_STRING, ID_ABOUT, tr("Über Tableston …", "About Tableston …"));
-    append(m, MF_STRING, ID_QUIT, tr("Tableston beenden", "Quit Tableston"));
-
-    apply_menu_theme(hwnd);
-    SetForegroundWindow(hwnd);
-    TrackPopupMenu(
-        m,
-        TPM_RIGHTBUTTON | TPM_BOTTOMALIGN,
-        pt.x,
-        pt.y,
-        0,
-        hwnd,
-        null(),
-    );
-    PostMessageW(hwnd, WM_NULL, 0, 0);
-    DestroyMenu(m); // zerstört auch die Untermenüs
 }
 
 /// Menü hell oder dunkel – passend zur Taskleiste (Einstellungen → Personalisierung → Farben →
@@ -794,159 +339,58 @@ fn system_uses_dark() -> bool {
     }
 }
 
-/// Menüauswahl für Einstellungen; liefert true, wenn behandelt.
-fn handle_setting(id: usize) -> bool {
-    use crate::config::update;
-    match id {
-        ID_AUDIO => {
-            update(|c| c.audio_enabled = !c.audio_enabled);
-            crate::state::mark_settings_dirty(); // Lautstärketasten hängen davon ab
-            crate::state::request_reconnect();
-        }
-        ID_Q_LOW | ID_Q_STD | ID_Q_HIGH => {
-            let v = match id {
-                ID_Q_LOW => 10,
-                ID_Q_HIGH => 40,
-                _ => 0,
-            };
-            update(|c| {
-                c.bitrate_mbps = v;
-                c.quality_max = false;
-            });
-            crate::state::request_reconnect();
-        }
-        ID_Q_MAX => {
-            update(|c| c.quality_max = true);
-            crate::state::request_reconnect();
-        }
-        ID_STILLS => {
-            update(|c| c.lossless_stills = !c.lossless_stills);
-            crate::state::request_reconnect();
-        }
-        i if (ID_PEN_BASE..ID_PEN_BASE + PEN_CURVES.len()).contains(&i) => {
-            let curve = PEN_CURVES[i - ID_PEN_BASE];
-            update(|c| c.pen_pressure = curve);
-        }
-        i if (ID_PENBTN_BASE..ID_PENBTN_BASE + PEN_BUTTONS.len()).contains(&i) => {
-            let mode = PEN_BUTTONS[i - ID_PENBTN_BASE];
-            update(|c| c.pen_button = mode);
-        }
-        i if (ID_B_BASE..ID_B_BASE + BRIGHTNESS.len()).contains(&i) => {
-            let b = BRIGHTNESS[i - ID_B_BASE];
-            update(|c| c.tablet_brightness = b);
-            crate::state::mark_settings_dirty();
-        }
-        ID_INPUT => {
-            update(|c| c.tablet_input = !c.tablet_input);
-            crate::state::mark_settings_dirty();
-        }
-        ID_STATS => {
-            update(|c| c.show_stats = !c.show_stats);
-            crate::state::mark_settings_dirty();
-        }
-        ID_POWER => update(|c| c.follow_pc_power = !c.follow_pc_power),
-        ID_DND => {
-            update(|c| c.tablet_dnd = !c.tablet_dnd);
-            crate::state::mark_settings_dirty();
-        }
-        ID_VOLKEYS => {
-            update(|c| c.tablet_volume_keys = !c.tablet_volume_keys);
-            crate::state::mark_settings_dirty();
-        }
-        ID_UPDCHECK => toggle_update_check(),
-        ID_WEBCAM => toggle_webcam(),
-        i if (ID_CAM_BASE..ID_CAM_BASE + crate::camera::MAX_CAMERAS).contains(&i) => {
-            let id = MENU_CAMERAS
-                .lock()
-                .ok()
-                .and_then(|g| g.get(i - ID_CAM_BASE).cloned());
-            if let Some(id) = id {
-                crate::camera::choose(&id);
-            }
-        }
-        ID_PAUSE => crate::state::set_paused(!crate::state::paused()),
-        i if i >= ID_DEV_BASE => {
-            let entry = MENU_DEVICES
-                .lock()
-                .ok()
-                .and_then(|g| g.get(i - ID_DEV_BASE).cloned());
-            if let Some((serial, name, use_it)) = entry {
-                set_device(&serial, &name, use_it);
-            }
-        }
-        ID_AUTOSTART => toggle_autostart(),
-        _ => return false,
-    }
-    true
-}
-
-/// „Automatisch nach Updates suchen“ umschalten (eingeschaltet: gleich nachsehen).
-fn toggle_update_check() {
-    let on = !crate::config::current().update_check;
-    crate::config::update(|c| c.update_check = on);
-    if on {
-        crate::update::check_now();
-    } else {
-        crate::update::clear();
-    }
-}
-
 /// Webcam ein-/ausschalten.
-fn toggle_webcam() {
-    let on = !crate::config::current().webcam;
+pub fn set_webcam(on: bool) {
     crate::config::update(|c| c.webcam = on);
     crate::camera::set_enabled(on, on);
-    if !on {
-        crate::notify::once(
-            "camon",
-            tr("Webcam ausgeschaltet", "Webcam turned off"),
-            tr(
-                "Die Tableston-Kamera ist aus Windows entfernt.",
-                "The Tableston camera has been removed from Windows.",
-            ),
-            std::time::Duration::ZERO,
-        );
-    }
 }
 
-/// Autostart beim Anmelden umschalten (im Hintergrund – die Registry kann kurz hängen).
-fn toggle_autostart() {
-    std::thread::spawn(|| {
-        if crate::autostart::enabled() {
-            crate::autostart::disable();
-            set_autostart_known(false);
-            crate::notify::once(
-                "autostart",
-                tr("Autostart ausgeschaltet", "Autostart turned off"),
-                tr(
-                    "Tableston startet nicht mehr automatisch beim Anmelden.",
-                    "Tableston no longer starts automatically at sign-in.",
-                ),
-                std::time::Duration::ZERO,
-            );
+/// Autostart beim Anmelden.
+pub fn set_autostart(on: bool) -> anyhow::Result<()> {
+    if on {
+        crate::autostart::enable()?;
+    } else {
+        crate::autostart::disable();
+    }
+    set_autostart_known(on);
+    Ok(())
+}
+
+pub fn autostart_known() -> bool {
+    AUTOSTART.load(Ordering::Relaxed)
+}
+
+/// Rechtsklick auf das Symbol. Alles Weitere steht im Fenster.
+unsafe fn show_menu(hwnd: HWND) {
+    let mut pt: POINT = zeroed();
+    GetCursorPos(&mut pt);
+    let m = CreatePopupMenu();
+    append(m, MF_STRING | MF_GRAYED, ID_STATUS, &status());
+    append(m, MF_SEPARATOR, 0, "");
+    append(m, MF_STRING, ID_WINDOW, tr("Tableston öffnen", "Open Tableston"));
+    append(m, MF_STRING, ID_LAUNCH, tr("Auf dem Tablet anzeigen", "Show on tablet"));
+    append(
+        m,
+        MF_STRING,
+        ID_PAUSE,
+        if crate::state::paused() {
+            tr("Tablet wieder einschalten", "Switch tablet back on")
         } else {
-            match crate::autostart::enable() {
-                Ok(()) => {
-                    set_autostart_known(true);
-                    crate::notify::once(
-                        "autostart",
-                        tr("Autostart eingeschaltet", "Autostart turned on"),
-                        tr(
-                            "Tableston startet beim Anmelden automatisch.",
-                            "Tableston now starts automatically at sign-in.",
-                        ),
-                        std::time::Duration::ZERO,
-                    );
-                }
-                Err(e) => crate::notify::once(
-                    "autostart",
-                    tr("Autostart nicht möglich", "Autostart not possible"),
-                    &format!("{e}"),
-                    std::time::Duration::ZERO,
-                ),
-            }
-        }
-    });
+            tr("Tablet ausschalten (Bild und Ton)", "Switch tablet off (picture and sound)")
+        },
+    );
+    if let Some(r) = crate::update::available() {
+        append(m, MF_STRING, ID_UPDATE, &tr("Update auf {v} installieren …", "Install update {v} …").replace("{v}", &r.version));
+    }
+    append(m, MF_SEPARATOR, 0, "");
+    append(m, MF_STRING, ID_ABOUT, tr("Über Tableston …", "About Tableston …"));
+    append(m, MF_STRING, ID_QUIT, tr("Tableston beenden", "Quit Tableston"));
+
+    apply_menu_theme(hwnd);
+    SetForegroundWindow(hwnd);
+    TrackPopupMenu(m, TPM_RIGHTBUTTON | TPM_BOTTOMALIGN, pt.x, pt.y, 0, hwnd, null());
+    PostMessageW(hwnd, WM_NULL, 0, 0);
+    DestroyMenu(m);
 }
 
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -957,7 +401,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
     match msg {
         WM_TRAY => {
             let ev = (lp as u32) & 0xFFFF;
-            if ev == WM_LBUTTONUP || ev == WM_RBUTTONUP || ev == WM_CONTEXTMENU {
+            if ev == WM_LBUTTONUP {
+                crate::services::open_window();
+            } else if ev == WM_RBUTTONUP || ev == WM_CONTEXTMENU {
                 show_menu(hwnd);
             }
             0
@@ -1032,8 +478,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     "{}\n{}",
                     status(),
                     tr(
-                        "Menü: Klick auf das Tableston-Symbol in der Taskleiste.",
-                        "Menu: click the Tableston icon in the taskbar."
+                        "Fenster: Klick auf das Tableston-Symbol in der Taskleiste.",
+                        "Click the Tableston icon in the taskbar to open the window."
                     )
                 ),
                 silent: true,
@@ -1063,31 +509,15 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
 
 /// Menüpunkt gewählt: erst die Einstellungen, dann die übrigen Befehle.
 unsafe fn on_command(hwnd: HWND, id: usize) {
-    if handle_setting(id) {
-        return;
-    }
     match id {
+        ID_WINDOW => crate::services::open_window(),
         ID_LAUNCH => crate::state::request_launch(),
+        ID_PAUSE => crate::state::set_paused(!crate::state::paused()),
         ID_UPDATE => {
             if let Some(r) = crate::update::available() {
                 crate::update::install(&r.version);
             }
         }
-        ID_NOTES_NEW => {
-            if let Some(r) = crate::update::available() {
-                open_url(&r.page);
-            }
-        }
-        ID_NOTES => {
-            if let Some(p) = crate::update::notes_page(env!("CARGO_PKG_VERSION")) {
-                open_url(&p);
-            }
-        }
-        ID_SOUND => open("ms-settings:sound"),
-        ID_DISPLAY => open("ms-settings:display"),
-        ID_FOLDER => open(&crate::config::data_dir().to_string_lossy()),
-        ID_PANEL => open(crate::services::PANEL_URL),
-        ID_WIDGET => crate::services::install_widget(),
         ID_ABOUT => show_about(),
         ID_QUIT => {
             set_shutdown();
@@ -1120,7 +550,7 @@ unsafe fn on_power_broadcast(wp: WPARAM, lp: LPARAM) {
 }
 
 /// Gerät zulassen bzw. auf „nie verwenden“ stellen (Menü oder Benachrichtigung).
-fn set_device(serial: &str, name: &str, use_it: bool) {
+pub fn set_device(serial: &str, name: &str, use_it: bool) {
     let name = if name.is_empty() { serial } else { name };
     crate::config::update(|c| {
         let n = c
@@ -1216,7 +646,7 @@ fn handle_uri(uri: &str) {
     }
 }
 
-fn name_of(serial: &str) -> String {
+pub fn name_of(serial: &str) -> String {
     crate::state::pending_devices()
         .into_iter()
         .find(|(s, _)| s == serial)

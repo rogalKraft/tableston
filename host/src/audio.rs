@@ -478,6 +478,17 @@ fn find_endpoint(patterns: &[String], en: &Enumerator) -> Result<Endpoint> {
     Ok(ep)
 }
 
+/// Geht der Ton gerade auf das Tablet? None: kein virtueller Lautsprecher.
+pub fn output_is_tablet(cfg: &Config) -> Option<bool> {
+    unsafe { CoInitializeEx(std::ptr::null(), COINIT_MULTITHREADED as u32) };
+    let r = Enumerator::new().ok().and_then(|en| {
+        let own = find_endpoint(&cfg.audio_device_match, &en).ok()?.id;
+        Some(en.default_render_id(0)? == own)
+    });
+    unsafe { CoUninitialize() };
+    r
+}
+
 /// Ton auf das Tablet oder zurück auf das Gerät, das vorher Standard war.
 pub fn choose_output(cfg: &Config, tablet: bool) -> Result<()> {
     unsafe { CoInitializeEx(std::ptr::null(), COINIT_MULTITHREADED as u32) };

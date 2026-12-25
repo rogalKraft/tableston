@@ -21,6 +21,33 @@ pub fn command(program: &str) -> Command {
     c
 }
 
+/// Laufende Programme mit diesem Dateinamen.
+pub fn pids_of(name: &str) -> Vec<u32> {
+    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
+    };
+    let mut out = Vec::new();
+    unsafe {
+        let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if snap == INVALID_HANDLE_VALUE {
+            return out;
+        }
+        let mut e: PROCESSENTRY32W = std::mem::zeroed();
+        e.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+        let mut more = Process32FirstW(snap, &mut e) != 0;
+        while more {
+            let n = e.szExeFile.iter().position(|c| *c == 0).unwrap_or(0);
+            if String::from_utf16_lossy(&e.szExeFile[..n]).eq_ignore_ascii_case(name) {
+                out.push(e.th32ProcessID);
+            }
+            more = Process32NextW(snap, &mut e) != 0;
+        }
+        CloseHandle(snap);
+    }
+    out
+}
+
 /// Hilfsprozesse (ffmpeg, adb-Beobachter) an Tableston binden: Endet Tableston – auch durch
 /// Absturz oder „Task beenden“ –, beendet Windows sie mit. Der adb-Server selbst wird
 /// nicht angebunden (andere Programme wie Android Studio nutzen ihn mit).

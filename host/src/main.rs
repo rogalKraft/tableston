@@ -7,6 +7,7 @@ mod auth;
 mod autostart;
 mod camera;
 mod config;
+mod control;
 mod devices;
 mod display;
 mod driver;
@@ -204,6 +205,7 @@ fn main() {
     // bittet die laufende Instanz, ihre Info-Blase zu zeigen
     if !single_instance() {
         for _ in 0..20 {
+            services::open_window();
             if tray::show_existing() {
                 break;
             }
@@ -233,8 +235,12 @@ fn main() {
         devices::run(worker_cfg);
     });
 
-    tray::run(args.iter().any(|a| a == "--show")); // blockiert bis „Beenden“
+    if args.iter().any(|a| a == "--show") {
+        services::open_window();
+    }
+    tray::run(false); // blockiert bis „Beenden“
     state::set_shutdown();
+    services::stop();
     log!("Tableston wird beendet …");
     let t = Instant::now();
     while !worker.is_finished() && t.elapsed() < Duration::from_secs(8) {

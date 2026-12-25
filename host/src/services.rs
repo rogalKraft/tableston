@@ -3,15 +3,14 @@
 //! Also prepares their settings on the first start, so that nothing has to be written by hand.
 
 use crate::config::{data_dir, exe_dir};
-use crate::i18n::tr;
 use crate::{log, process, state};
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-/// Settings of the panel, by way of the bridge (bridge/src/settings.rs)
-pub const PANEL_URL: &str = "http://127.0.0.1:18766/";
+/// Our pages (ui/), served by the bridge
+const WINDOW_URL: &str = "http://127.0.0.1:18766/tableston/";
 const PANEL_PORT: &str = "18765";
 
 pub fn bridge_exe() -> PathBuf {
@@ -34,7 +33,14 @@ pub fn start() {
         log!("Panel: {e:#}");
     }
     remove_old_autostart();
-    keep("bridge", bridge_exe(), vec!["bridge".into()]);
+    let control = crate::control::start().unwrap_or_else(|e| {
+        log!("Control: {e:#}");
+        String::new()
+    });
+    keep("bridge", bridge_exe(), vec!["bridge".into()], control);
+    if crate::config::current().dictation {
+        dictation(true);
+    }
     keep(
         "panel",
         exe_dir().join("panel").join("tableston-panel.exe"),
@@ -44,11 +50,12 @@ pub fn start() {
             "--port".into(),
             PANEL_PORT.into(),
         ],
+        String::new(),
     );
 }
 
 /// Runs a program for as long as Tableston runs.
-fn keep(name: &'static str, exe: PathBuf, args: Vec<String>) {
+fn keep(name: &'static str, exe: PathBuf, args: Vec<String>, control: String) {
     if !exe.exists() {
         log!("{name}: {} missing", exe.display());
         return;
@@ -65,6 +72,7 @@ fn keep(name: &'static str, exe: PathBuf, args: Vec<String>) {
             let since = Instant::now();
             match process::command(&exe.to_string_lossy())
                 .args(&args)
+                .env("TABLESTON_CONTROL", &control)
                 .stdin(std::process::Stdio::null())
                 .stdout(std::process::Stdio::null())
                 .stderr(std::process::Stdio::null())
@@ -179,96 +187,47 @@ fn remove_old_autostart() {
     }
 }
 
-// ---------------------------------------------------------------- iCUE widgets
+// ---------------------------------------------------------------- Window
 
-fn widget(args: &[&str]) -> Result<String> {
-    let out = process::command(&bridge_exe().to_string_lossy()).arg("widget").args(args).output()?;
-    if !out.status.success() {
-        bail!("{}", String::from_utf8_lossy(&out.stderr).trim());
+/// The window is a program of its own, so that nothing of it stays in memory once it is closed.
+pub fn open_window() {
+    let exe = exe_dir().join("tableston-window.exe");
+    if process::command(&exe.to_string_lossy()).arg(WINDOW_URL).spawn().is_err() {
+        crate::tray::open(WINDOW_URL); // the same pages in the browser
     }
-    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
-/// Menu "Install iCUE widget": choose a file, show what it wants, install.
-pub fn install_widget() {
-    std::thread::spawn(|| {
-        let Some(file) = choose_file() else { return };
-        let r = widget(&[&file, "--check"]).map(|about| {
-            let files = about.lines().any(|l| l.starts_with("files:"));
-            let shown: String = about.lines().map(|l| l.strip_prefix("files: ").unwrap_or(l)).collect::<Vec<_>>().join("\n");
-            (ask(&shown, files), files)
-        });
-        let done = match r {
-            Ok((None, _)) => return,
-            Ok((Some(allow), true)) if allow => widget(&[&file, "--allow-files"]),
-            Ok(_) => widget(&[&file]),
-            Err(e) => Err(e),
-        };
-        let (title, text) = match done {
-            Ok(_) => (
-                tr("Widget installiert", "Widget installed"),
-                tr("Auf der letzten Seite des Panels.", "Swipe to the last page of the panel.").to_string(),
-            ),
-            Err(e) => {
-                log!("Widget: {e:#}");
-                (tr("Widget nicht installiert", "Widget not installed"), format!("{e}"))
+// ---------------------------------------------------------------- Dictation (Hex)
+
+fn hex() -> Option<PathBuf> {
+    let p = PathBuf::from(std::env::var_os("APPDATA")?).join(r"hex\bin\hex.com");
+    p.exists().then_some(p)
+}
+
+/// Hex runs while Tableston runs. Its own start with Windows would only be a second one.
+pub fn dictation(on: bool) {
+    let Some(hex) = hex() else { return };
+    std::thread::spawn(move || {
+        let run = |args: &[&str]| process::command(&hex.to_string_lossy()).args(args).output();
+        if on {
+            let _ = run(&["start"]);
+            let _ = run(&["launch-at-login", "off"]);
+            for pid in process::pids_of("hex.exe") {
+                hide_tray_icon(pid);
             }
-        };
-        crate::notify::once("widget", title, &text, Duration::ZERO);
+        } else {
+            let _ = run(&["quit"]);
+        }
     });
 }
 
-/// None = cancelled, Some(true) = with access to the files it asks for.
-fn ask(about: &str, files: bool) -> Option<bool> {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
-        MessageBoxW, IDNO, IDOK, IDYES, MB_ICONQUESTION, MB_OKCANCEL, MB_SETFOREGROUND, MB_YESNOCANCEL,
-    };
-    let mut text = format!(
-        "{about}\n\n{}",
-        tr(
-            "Dieses Widget installieren? Widgets sind Programme anderer Leute: nur installieren, wenn du ihnen vertraust.",
-            "Install this widget? Widgets are programs by other people: only install those you trust."
-        )
-    );
-    if files {
-        text += "\n\n";
-        text += tr(
-            "Es möchte außerdem die oben genannten Dateien lesen.\nJa – installieren und erlauben\nNein – ohne Zugriff auf die Dateien installieren",
-            "It also wants to read the files listed above.\nYes – install and allow it\nNo – install without access to the files",
-        );
-    }
-    let (t, c) = (crate::win::wide(&text), crate::win::wide(tr("iCUE-Widget", "iCUE widget")));
-    let kind = if files { MB_YESNOCANCEL } else { MB_OKCANCEL };
-    // SAFETY: both texts end with a zero and outlive the call
-    match unsafe { MessageBoxW(std::ptr::null_mut(), t.as_ptr(), c.as_ptr(), kind | MB_ICONQUESTION | MB_SETFOREGROUND) } {
-        IDYES => Some(true),
-        IDNO | IDOK => Some(false),
-        _ => None,
-    }
-}
-
-fn choose_file() -> Option<String> {
-    use windows_sys::Win32::UI::Controls::Dialogs::{
-        GetOpenFileNameW, OFN_EXPLORER, OFN_FILEMUSTEXIST, OFN_NOCHANGEDIR, OPENFILENAMEW,
-    };
-    let mut path = [0u16; 2048];
-    let filter: Vec<u16> = "iCUE (*.icuewidget)\0*.icuewidget\0\0".encode_utf16().collect();
-    let title = crate::win::wide(tr("iCUE-Widget auswählen", "Choose an iCUE widget"));
-    // SAFETY: all buffers outlive the call; nMaxFile is the length of `path`
-    unsafe {
-        let mut o: OPENFILENAMEW = std::mem::zeroed();
-        o.lStructSize = std::mem::size_of::<OPENFILENAMEW>() as u32;
-        o.lpstrFilter = filter.as_ptr();
-        o.lpstrFile = path.as_mut_ptr();
-        o.nMaxFile = path.len() as u32;
-        o.lpstrTitle = title.as_ptr();
-        o.Flags = OFN_EXPLORER | OFN_FILEMUSTEXIST | OFN_NOCHANGEDIR;
-        if GetOpenFileNameW(&mut o) == 0 {
-            return None;
+/// Tableston ends: so does the dictation. (Bridge and panel end by themselves, see `keep`.)
+pub fn stop() {
+    if crate::config::current().dictation {
+        if let Some(hex) = hex() {
+            let _ = process::command(&hex.to_string_lossy()).arg("quit").spawn();
         }
     }
-    let n = path.iter().position(|c| *c == 0)?;
-    Some(String::from_utf16_lossy(&path[..n]))
 }
 
 #[cfg(test)]

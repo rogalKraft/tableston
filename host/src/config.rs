@@ -118,6 +118,8 @@ pub struct Config {
     /// kamera; die Tablet-Kamera läuft nur, während eine App sie benutzt). Welche Kamera:
     /// `webcam_camera` beim jeweiligen Gerät, sonst die Frontkamera.
     pub webcam: bool,
+    /// Diktieren (Hex) mit Tableston starten und beenden
+    pub dictation: bool,
     /// „Nicht stören“ auf dem Tablet, solange es als Monitor läuft (braucht einmal die
     /// Erlaubnis auf dem Tablet; danach wird der vorherige Zustand wiederhergestellt)
     pub tablet_dnd: bool,
@@ -218,6 +220,7 @@ impl Default for Config {
             show_stats: false,
             follow_pc_power: true,
             webcam: false,
+            dictation: true,
             tablet_dnd: false,
             tablet_volume_keys: true,
             sparse_frames: true,
