@@ -204,18 +204,21 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
 
     /** Начало касания у края, пока неясно, свайп это или обычный жест */
     private var edgeDown: MotionEvent? = null
+    private var edge: Shell.Edge? = null
     private var edgeOpened = false
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
         if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
             edgeOpened = false
             edgeDown?.recycle()
-            edgeDown = if (shell.edgeStart(ev.x)) MotionEvent.obtain(ev) else null
+            // перо не трогаем: штрих от самого края должен дойти целиком
+            edge = if (ev.getToolType(0) == MotionEvent.TOOL_TYPE_FINGER) shell.edgeAt(ev.x, ev.y) else null
+            edgeDown = if (edge != null) MotionEvent.obtain(ev) else null
             if (edgeDown != null) return true
         }
         if (edgeOpened) return true // остаток свайпа никому не отдаём
         edgeDown?.let { down ->
-            when (shell.edgeSwipe(ev.x - down.x, ev.y - down.y)) {
+            when (shell.edgeSwipe(edge!!, ev.x - down.x, ev.y - down.y)) {
                 true -> edgeOpened = true
                 false -> route(down)
                 null -> when (ev.actionMasked) {

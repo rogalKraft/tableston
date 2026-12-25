@@ -139,15 +139,37 @@ class Shell(private val activity: Activity, private val root: FrameLayout, priva
 
     // --- Меню -------------------------------------------------------------------
 
-    /** Касание началось у правого края: возможно, это свайп, открывающий меню. */
-    fun edgeStart(x: Float): Boolean =
-        x >= root.width - dp(16) && scrim.visibility != View.VISIBLE && drawer.visibility != View.VISIBLE
+    enum class Edge { RIGHT, TOP, BOTTOM }
 
-    /** true = свайп влево, false = обычный жест, null = пока неясно. */
-    fun edgeSwipe(dx: Float, dy: Float): Boolean? = when {
-        dx < -dp(32) && -dx > Math.abs(dy) -> { openMenu(); true }
-        Math.abs(dy) > dp(12) -> false
+    /**
+     * Касание пальцем началось у края: возможно, это свайп оболочки или самого Android.
+     * Системный свайп (шторка, кнопки) Android отбирает на полпути. Если его начало уже ушло
+     * на ПК, там остаётся «зависший» жест: например, YouTube не возвращает видео на место.
+     */
+    fun edgeAt(x: Float, y: Float): Edge? = when {
+        scrim.visibility == View.VISIBLE || drawer.visibility == View.VISIBLE -> null
+        x >= root.width - dp(16) -> Edge.RIGHT
+        y < dp(24) -> Edge.TOP // столько же берёт себе Android
+        y >= root.height - dp(24) -> Edge.BOTTOM
         else -> null
+    }
+
+    /** true = свайп от края (ПК его не увидит), false = обычный жест, null = пока неясно. */
+    fun edgeSwipe(edge: Edge, dx: Float, dy: Float): Boolean? {
+        val away = when (edge) {
+            Edge.RIGHT -> -dx
+            Edge.TOP -> dy
+            Edge.BOTTOM -> -dy
+        }
+        val along = Math.abs(if (edge == Edge.RIGHT) dy else dx)
+        return when {
+            away > dp(if (edge == Edge.RIGHT) 32 else 12) && away > along -> {
+                if (edge == Edge.RIGHT) openMenu()
+                true
+            }
+            along > dp(12) -> false
+            else -> null
+        }
     }
 
     private fun openMenu() {
