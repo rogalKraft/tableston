@@ -139,7 +139,7 @@ fn translate(head: &str) -> Option<Request> {
 fn dress(html: &str) -> String {
     html.replacen("<title>PhoneBox", "<title>Tableston", 1)
         .replacen("<h1>PhoneBox</h1>", "<h1>Tableston</h1>", 1)
-        .replacen("</head>", &format!("{LOOK}</head>"), 1)
+        .replacen("</head>", &format!("{}</head>", LOOK.replace("/*THEME*/", &crate::theme::editor())), 1)
 }
 
 #[cfg(test)]

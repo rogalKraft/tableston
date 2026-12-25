@@ -238,11 +238,11 @@ fn open_locked(p: &Path) -> std::io::Result<std::fs::File> {
 /// Prüft Setup und Signatur. Liefert die gesperrt geöffnete Datei – solange sie offen
 /// bleibt, kann niemand das geprüfte Setup austauschen.
 pub fn verify_setup(setup: &Path, sig_text: &str) -> anyhow::Result<(Signed, std::fs::File)> {
-    let key = public_key().ok_or_else(|| anyhow::anyhow!("kein Update-Schlüssel eingebaut"))?;
-    let signed = parse_signed(sig_text).ok_or_else(|| anyhow::anyhow!("Signaturdatei ungültig"))?;
+    let key = public_key().ok_or_else(|| anyhow::anyhow!("no update key built in"))?;
+    let signed = parse_signed(sig_text).ok_or_else(|| anyhow::anyhow!("bad signature file"))?;
     let name = setup.file_name().and_then(|n| n.to_str()).unwrap_or("");
     if name != signed.file {
-        anyhow::bail!("Signatur gehört zu {}, nicht zu {name}", signed.file);
+        anyhow::bail!("signature belongs to {}, not to {name}", signed.file);
     }
     let mut f = open_locked(setup)?;
     let mut h = Sha256::new();
@@ -256,10 +256,10 @@ pub fn verify_setup(setup: &Path, sig_text: &str) -> anyhow::Result<(Signed, std
     }
     let digest: [u8; 32] = h.finalize().into();
     if digest != signed.sha256 {
-        anyhow::bail!("Prüfsumme des Setups passt nicht zur Signatur");
+        anyhow::bail!("checksum of the setup does not match the signature");
     }
     if !verify_ecdsa(&key, signed.message().as_bytes(), &signed.signature) {
-        anyhow::bail!("Unterschrift ungültig – nicht vom Tableston-Herausgeber");
+        anyhow::bail!("bad signature, not from the publisher of Tableston");
     }
     Ok((signed, f))
 }
@@ -387,7 +387,7 @@ fn https_get(
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"-.".contains(&b))
     {
-        return Err(anyhow::anyhow!("ungültige Adresse").into());
+        return Err(anyhow::anyhow!("bad address").into());
     }
     let w = crate::win::wide;
     let agent = w(&format!("Tableston/{}", env!("CARGO_PKG_VERSION")));
@@ -400,7 +400,7 @@ fn https_get(
             0,
         ));
         if session.0.is_null() {
-            return Err(anyhow::anyhow!("WinHTTP nicht verfügbar").into());
+            return Err(anyhow::anyhow!("WinHTTP not available").into());
         }
         WinHttpSetTimeouts(session.0, 15_000, 15_000, 30_000, 60_000);
         let whost = w(host);
@@ -480,7 +480,7 @@ fn https_get(
             }
             total += n as usize;
             if total > limit {
-                return Err(anyhow::anyhow!("Antwort zu groß").into());
+                return Err(anyhow::anyhow!("answer too large").into());
             }
             sink(&buf[..n as usize])?;
         }
@@ -527,7 +527,7 @@ pub fn available() -> Option<Release> {
 pub fn start(test: bool) {
     TEST.store(test, Ordering::Relaxed);
     if public_key().is_none() {
-        crate::log!("Updates: kein Update-Schlüssel eingebaut – automatische Updates aus");
+        crate::log!("Updates: no update key built in, automatic updates off");
         return;
     }
     if test {
@@ -560,7 +560,7 @@ fn check() {
     let release = match fetch_latest() {
         Ok(r) => r,
         Err(e) => {
-            crate::log!("Updates: Abfrage nicht möglich ({e:#})");
+            crate::log!("Updates: cannot ask ({e:#})");
             return;
         }
     };
@@ -569,10 +569,10 @@ fn check() {
         *g = newer.clone();
     }
     let Some(r) = newer else {
-        crate::log!("Updates: Tableston {} ist aktuell", installed());
+        crate::log!("Updates: Tableston {} is current", installed());
         return;
     };
-    crate::log!("Updates: Version {} verfügbar ({})", r.version, r.page);
+    crate::log!("Updates: version {} available ({})", r.version, r.page);
     let skipped = crate::config::current().update_skip == r.version;
     let already = NOTIFIED.lock().map(|g| *g == r.version).unwrap_or(false);
     if skipped || already {
@@ -624,7 +624,7 @@ pub fn notes_page(version: &str) -> Option<String> {
 /// bleibt.
 pub fn open_notes(version: &str) {
     let Some(r) = available().filter(|r| r.version == version) else {
-        crate::log!("Updates: „Was ist neu?“ für {version} – kein solches Update bekannt");
+        crate::log!("Updates: \"What's new?\" for {version}: no such update known");
         return;
     };
     // `page` ist beim Lesen geprüft (beginnt mit PAGE_PREFIX)
@@ -641,12 +641,12 @@ fn update_dir() -> PathBuf {
 /// Menü „Update installieren“ bzw. Knopf in der Benachrichtigung.
 pub fn install(version: &str) {
     let Some(r) = available() else {
-        crate::log!("Updates: kein Update bekannt – Klick ignoriert");
+        crate::log!("Updates: no update known, click ignored");
         return;
     };
     if r.version != version {
         crate::log!(
-            "Updates: Klick für {version}, verfügbar ist {} – ignoriert",
+            "Updates: click for {version}, available is {}, ignored",
             r.version
         );
         return;
@@ -699,7 +699,7 @@ fn download_and_run(r: &Release) -> anyhow::Result<()> {
                 ),
                 false,
             );
-            anyhow::bail!("Signatur nicht geladen");
+            anyhow::bail!("signature not loaded");
         }
     };
     let setup = dir.join(setup_name(&r.version));
@@ -723,7 +723,7 @@ fn download_and_run(r: &Release) -> anyhow::Result<()> {
             ),
             false,
         );
-        anyhow::bail!("Setup nicht geladen");
+        anyhow::bail!("setup not loaded");
     }
 
     let (signed, locked) = match verify_setup(&setup, &sig) {
@@ -738,7 +738,7 @@ fn download_and_run(r: &Release) -> anyhow::Result<()> {
                 ),
                 true,
             );
-            anyhow::bail!("Signaturprüfung fehlgeschlagen");
+            anyhow::bail!("signature check failed");
         }
     };
     if signed.version != r.version || !is_newer(&signed.version, installed()) {
@@ -751,16 +751,16 @@ fn download_and_run(r: &Release) -> anyhow::Result<()> {
             ),
             true,
         );
-        anyhow::bail!("Version {} nicht neuer", signed.version);
+        anyhow::bail!("version {} is not newer", signed.version);
     }
     crate::log!(
-        "Updates: Setup {} geprüft – Unterschrift gültig",
+        "Updates: setup {} checked, signature valid",
         signed.version
     );
 
     match run_setup(&setup) {
         Ok(()) => {
-            crate::log!("Updates: Setup gestartet – Tableston wird beendet");
+            crate::log!("Updates: setup started, Tableston closes");
             // Datei bleibt bis zum Programmende gesperrt (das Setup beendet Tableston ohnehin)
             std::mem::forget(locked);
             crate::tray::request_quit();

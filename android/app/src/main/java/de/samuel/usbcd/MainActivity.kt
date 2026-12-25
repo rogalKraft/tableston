@@ -70,6 +70,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Look.load(this)
         // порт один: второй экземпляр сменяет первый
         live?.takeIf { it !== this }?.let { it.server?.stop(); it.finishAndRemoveTask() }
         live = this

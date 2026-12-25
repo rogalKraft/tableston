@@ -53,13 +53,13 @@ pub fn enable() -> Result<()> {
             // startet aber schon genau dieses Programm – also behalten
             remove_run();
             crate::log!(
-                "Autostart: Aufgabe ließ sich nicht erneuern ({e:#}) – die vorhandene bleibt, sie startet Tableston wie bisher"
+                "Autostart: the task could not be renewed ({e:#}); the old one stays and starts Tableston as before"
             );
             Ok(())
         }
         Err(e) => {
             crate::log!(
-                "Autostart über die Aufgabenplanung nicht möglich ({e:#}) – Rückfall auf den Autostart-Eintrag"
+                "Autostart by a scheduled task is not possible ({e:#}), using the registry entry instead"
             );
             enable_run()
         }
@@ -87,7 +87,7 @@ pub fn check() -> bool {
     match create_task() {
         Ok(()) => {
             remove_run();
-            crate::log!("Autostart auf die Aufgabenplanung umgestellt (startet ohne Verzögerung)");
+            crate::log!("Autostart moved to a scheduled task (starts without delay)");
         }
         Err(e) => crate::log!("Autostart bleibt beim Autostart-Eintrag ({e:#})"),
     }
@@ -100,7 +100,7 @@ pub fn remove_all_tasks() {
         crate::process::command(&schtasks()).args(["/Query", "/FO", "CSV", "/NH"]),
         LIMIT,
     ) else {
-        crate::log!("Autostart-Aufgaben: Abfrage nicht möglich");
+        crate::log!("Autostart tasks: cannot be listed");
         return;
     };
     if !st.success() {
@@ -193,7 +193,7 @@ fn runs_exe(xml: &str, exe: &str) -> bool {
 }
 
 fn create_task() -> Result<()> {
-    let name = task_name().context("Nutzerkennung nicht lesbar")?;
+    let name = task_name().context("user id not readable")?;
     let sid = name.trim_start_matches(TASK_PREFIX).to_string();
     let exe = exe();
     let dir = std::path::Path::new(&exe)
@@ -205,7 +205,7 @@ fn create_task() -> Result<()> {
     let file: PathBuf = crate::config::data_dir().join("autostart-aufgabe.xml");
     let mut bytes = vec![0xFF, 0xFE];
     bytes.extend(xml.encode_utf16().flat_map(u16::to_le_bytes));
-    std::fs::write(&file, bytes).context("Aufgabenbeschreibung nicht schreibbar")?;
+    std::fs::write(&file, bytes).context("task description not writable")?;
     let r = crate::process::output_within_err(
         crate::process::command(&schtasks()).args([
             "/Create",
@@ -475,7 +475,7 @@ fn enable_run() -> Result<()> {
         )
     };
     if r != ERROR_SUCCESS {
-        bail!("Autostart-Eintrag nicht anlegbar (Fehler {r})");
+        bail!("autostart entry cannot be created (error {r})");
     }
     // eine frühere Abschaltung im Task-Manager aufheben
     let ak = wide(APPROVED);

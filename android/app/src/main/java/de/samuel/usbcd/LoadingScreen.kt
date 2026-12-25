@@ -32,26 +32,26 @@ class LoadingScreen(
     private fun text(size: Float, color: Int) = TextView(context).apply {
         typeface = Fonts.get(context, 500)
         textSize = size
-        setTextColor(context.getColor(color))
+        setTextColor(color)
         gravity = Gravity.CENTER
     }
 
     private fun build(): FrameLayout {
         val box = FrameLayout(context)
-        box.setBackgroundColor(context.getColor(R.color.ic_launcher_background))
+        box.setBackgroundColor(Look.back)
         val column = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
         }
         column.addView(ImageView(context).apply { setImageResource(R.drawable.ic_launcher_foreground) },
             LinearLayout.LayoutParams(dp(180), dp(180)))
-        status = text(26f, R.color.text_primary)
+        status = text(26f, Look.text)
         column.addView(status, LinearLayout.LayoutParams(-2, -2))
-        detail = text(15f, R.color.text_secondary)
+        detail = text(15f, Look.soft)
         column.addView(detail, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(12) })
         box.addView(column, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
         val (w, h) = DisplayInfo.landscapeSize(mode)
-        box.addView(text(12f, R.color.text_muted).apply {
+        box.addView(text(12f, Look.soft).apply {
             text = "${context.getString(R.string.app_name)} · " +
                 context.getString(R.string.display_info, w, h, "%.0f".format(mode.refreshRate))
         }, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = dp(24) })

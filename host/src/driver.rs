@@ -114,12 +114,12 @@ impl Drop for TempTrust {
         unsafe {
             if CertDeleteCertificateFromStore(self.added) != 0 {
                 crate::log!(
-                    "Treiber: „{}“ wieder aus den vertrauenswürdigen Herausgebern entfernt",
+                    "Driver: \"{}\" removed from the trusted publishers again",
                     self.name
                 );
             } else {
                 crate::log!(
-                    "Treiber: „{}“ konnte nicht wieder entfernt werden ({})",
+                    "Driver: \"{}\" could not be removed again ({})",
                     self.name,
                     std::io::Error::last_os_error()
                 );
@@ -193,12 +193,12 @@ fn trust_publisher_for(inf: &str) -> Option<TempTrust> {
         CMSG_SIGNER_CERT_INFO_PARAM, PKCS_7_ASN_ENCODING, X509_ASN_ENCODING,
     };
     let Some(cat) = catalog_of(inf) else {
-        crate::log!("Treiber: kein eindeutiger Signaturkatalog neben {inf}");
+        crate::log!("Driver: no single signature catalogue next to {inf}");
         return None;
     };
     if let Err(e) = signature_valid(&cat) {
         crate::log!(
-            "Treiber: Signatur des Katalogs nicht bestätigt (0x{:08X}) – Windows fragt ggf. nach",
+            "Driver: catalogue signature not confirmed (0x{:08X}), Windows may ask",
             e as u32
         );
         return None;
@@ -223,7 +223,7 @@ fn trust_publisher_for(inf: &str) -> Option<TempTrust> {
             null_mut(),
         ) == 0
         {
-            crate::log!("Treiber: Signaturkatalog nicht lesbar");
+            crate::log!("Driver: signature catalogue not readable");
             return None;
         }
         // Unterzeichner-Zertifikat aus dem Katalog
@@ -253,7 +253,7 @@ fn trust_publisher_for(inf: &str) -> Option<TempTrust> {
         CryptMsgClose(msg);
         CertCloseStore(cstore, 0);
         if signer.is_null() {
-            crate::log!("Treiber: Unterzeichner des Katalogs nicht gefunden");
+            crate::log!("Driver: signer of the catalogue not found");
             return None;
         }
         let mut nbuf = [0u16; 256];
@@ -267,7 +267,7 @@ fn trust_publisher_for(inf: &str) -> Option<TempTrust> {
         );
         let name = from_wide(&nbuf);
         if !KNOWN_PUBLISHERS.contains(&name.as_str()) {
-            crate::log!("Treiber: Herausgeber „{name}“ ist unbekannt – Windows fragt ggf. nach");
+            crate::log!("Driver: publisher \"{name}\" is unknown, Windows may ask");
             CertFreeCertificateContext(signer);
             return None;
         }
@@ -281,7 +281,7 @@ fn trust_publisher_for(inf: &str) -> Option<TempTrust> {
         );
         if store.is_null() {
             crate::log!(
-                "Treiber: Zertifikatspeicher nicht zu öffnen ({})",
+                "Driver: certificate store cannot be opened ({})",
                 std::io::Error::last_os_error()
             );
             CertFreeCertificateContext(signer);
@@ -300,7 +300,7 @@ fn trust_publisher_for(inf: &str) -> Option<TempTrust> {
             CertFreeCertificateContext(existing);
             CertFreeCertificateContext(signer);
             CertCloseStore(store, 0);
-            crate::log!("Treiber: „{name}“ ist bereits vertrauenswürdiger Herausgeber");
+            crate::log!("Driver: \"{name}\" is a trusted publisher already");
             return None;
         }
         let mut added: *mut CERT_CONTEXT = null_mut();
@@ -309,14 +309,14 @@ fn trust_publisher_for(inf: &str) -> Option<TempTrust> {
         CertFreeCertificateContext(signer);
         if !ok || added.is_null() {
             crate::log!(
-                "Treiber: „{name}“ nicht eintragbar ({})",
+                "Driver: \"{name}\" cannot be added ({})",
                 std::io::Error::last_os_error()
             );
             CertCloseStore(store, 0);
             return None;
         }
         crate::log!(
-            "Treiber: „{name}“ für die Installation vorübergehend als vertrauenswürdig eingetragen"
+            "Driver: \"{name}\" trusted for the time of the installation"
         );
         Some(TempTrust { store, added, name })
     }
@@ -324,7 +324,7 @@ fn trust_publisher_for(inf: &str) -> Option<TempTrust> {
 
 pub fn install(inf: &str, hwid: &str) -> Result<bool> {
     if !allowed(hwid) {
-        bail!("Hardware-ID {hwid} ist nicht freigegeben");
+        bail!("hardware id {hwid} is not allowed");
     }
     let inf_path = std::fs::canonicalize(inf)
         .map(|p| p.to_string_lossy().trim_start_matches(r"\\?\").to_string())
@@ -345,7 +345,7 @@ pub fn install(inf: &str, hwid: &str) -> Result<bool> {
                 null_mut(),
             ) == 0
             {
-                bail!("INF nicht lesbar: {inf_path}");
+                bail!("INF not readable: {inf_path}");
             }
             let devs = SetupDiCreateDeviceInfoList(&class_guid, null_mut());
             if devs == INVALID_HANDLE_VALUE as HDEVINFO {
@@ -378,7 +378,7 @@ pub fn install(inf: &str, hwid: &str) -> Result<bool> {
             SetupDiDestroyDeviceInfoList(devs);
             if !ok {
                 bail!(
-                    "Gerät {hwid} ({}) konnte nicht angelegt werden",
+                    "device {hwid} ({}) could not be created",
                     from_wide(&class_name)
                 );
             }
@@ -393,7 +393,7 @@ pub fn install(inf: &str, hwid: &str) -> Result<bool> {
         ) == 0
         {
             bail!(
-                "Treiberinstallation für {hwid} fehlgeschlagen (Fehler {})",
+                "driver installation for {hwid} failed (error {})",
                 std::io::Error::last_os_error()
             );
         }

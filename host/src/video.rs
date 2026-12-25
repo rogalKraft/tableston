@@ -488,9 +488,9 @@ pub fn stream(cfg: &Config, p: &StreamParams, sock: &mut TcpStream) -> Result<St
             // 10058 (WSAESHUTDOWN): Die Eingabe-Seite hat die Verbindung schon geschlossen,
             // weil das Tablet getrennt wurde oder sich nicht mehr gemeldet hat – kein Fehler.
             if e.raw_os_error() == Some(10058) {
-                crate::log!("Video-Verbindung beendet: Verbindung zum Tablet geschlossen");
+                crate::log!("Video connection ended: the tablet closed it");
             } else {
-                crate::log!("Video-Verbindung beendet: {e}");
+                crate::log!("Video connection ended: {e}");
             }
             break Err(crate::session::Disconnected.into());
         }
@@ -501,7 +501,7 @@ pub fn stream(cfg: &Config, p: &StreamParams, sock: &mut TcpStream) -> Result<St
             let secs = last_report.elapsed().as_secs_f32();
             if crate::session::LINK.sparse() {
                 crate::log!(
-                    "Video: {:.1} Bilder/s (nur bei Änderungen)",
+                    "Video: {:.1} frames/s (only on changes)",
                     frames as f32 / secs
                 );
             } else {
@@ -515,7 +515,7 @@ pub fn stream(cfg: &Config, p: &StreamParams, sock: &mut TcpStream) -> Result<St
     if matches!(res, Ok(StreamEnd::EncoderExited)) {
         for _ in 0..10 {
             if let Ok(Some(status)) = child.try_wait() {
-                crate::log!("ffmpeg endete mit {status}");
+                crate::log!("ffmpeg ended with {status}");
                 break;
             }
             std::thread::sleep(Duration::from_millis(50));
@@ -539,7 +539,7 @@ fn start_ffmpeg(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let mut child = crate::process::spawn_stream(&mut cmd, cfg.stream_priority)
-        .context("ffmpeg konnte nicht gestartet werden")?;
+        .context("ffmpeg could not be started")?;
     // Übertragung arbeitet in Echtzeit: auf dem Akku nicht drosseln
     crate::process::high_qos_current_thread();
 

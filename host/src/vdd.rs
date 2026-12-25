@@ -190,16 +190,16 @@ pub fn ensure_settings(
     pc: Option<(u32, u32)>,
 ) -> Result<bool> {
     if !mode_ok(w, h, hz) {
-        bail!("ungültiger Modus {w}x{h}@{hz}");
+        bail!("bad mode {w}x{h}@{hz}");
     }
     if size.is_some_and(|s| !crate::edid::size_ok(s)) {
-        bail!("ungültige Größe");
+        bail!("bad size");
     }
     let path = std::path::Path::new(SETTINGS_PATH);
     let edid_path = std::path::Path::new(EDID_PATH);
     // Verknüpfungen nie folgen: sonst ließe sich eine fremde Datei überschreiben
     if path.parent().is_some_and(is_reparse) || is_reparse(path) || is_reparse(edid_path) {
-        bail!("{SETTINGS_PATH}: Verknüpfung statt Datei – abgelehnt");
+        bail!("{SETTINGS_PATH}: a link instead of a file, refused");
     }
     // erst die Beschreibung, dann die Einstellung, die sie einschaltet
     let mut edid_changed = false;
@@ -208,7 +208,7 @@ pub fn ensure_settings(
         let bytes = crate::edid::build(w, h, s, pref);
         if std::fs::read(edid_path).ok().as_deref() != Some(&bytes[..]) {
             std::fs::write(edid_path, bytes)
-                .with_context(|| format!("{EDID_PATH} nicht beschreibbar"))?;
+                .with_context(|| format!("{EDID_PATH} not writable"))?;
             edid_changed = true;
         }
     }
@@ -229,7 +229,7 @@ pub fn ensure_settings(
     if !backup.exists() {
         let _ = std::fs::write(&backup, &old);
     }
-    std::fs::write(path, new).with_context(|| format!("{SETTINGS_PATH} nicht beschreibbar"))?;
+    std::fs::write(path, new).with_context(|| format!("{SETTINGS_PATH} not writable"))?;
     Ok(true)
 }
 
@@ -284,7 +284,7 @@ fn set_state(enable: bool) -> Result<()> {
     if ok == 0 {
         bail!(
             "Virtual Display Driver {}: {}",
-            if enable { "einschalten" } else { "ausschalten" },
+            if enable { "switch on" } else { "switch off" },
             std::io::Error::last_os_error()
         );
     }

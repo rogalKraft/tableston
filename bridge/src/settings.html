@@ -1,10 +1,18 @@
 <style>
   /* PhoneBox' own phone link, version and updates: the tablet comes through the bridge, updates with our setup */
-  #phone, #ver, #updTop, #openPhone { display: none !important; }
+  #phone, #ver, #updTop, #openPhone, #idxGuide, .hdr-field { display: none !important; }
+  /* sections about a phone, and ports that the bridge relies on */
+  #idxList [data-slug="phoneMic"], #idxList [data-slug="kiosk"], #idxList [data-slug="battery"], #idxList [data-slug="conn"], #idxList [data-slug="phones"], #idxList [data-slug="wifi"], #idxList [data-slug="localPort"], #idxList [data-slug="updates"], #idxList [data-slug="translations"], #idxList [data-slug="computerNotifications"], #idxList [data-slug="bridge"], #idxList [data-section="general"] { display: none !important; }
+  /* the colours of the window */
+  :root:root:root { /*THEME*/ }
+  /* inside of the window: it already has our name */
+  .framed #hdr > img, .framed #hdr > h1 { display: none; }
+  .framed, .framed body { background: transparent; }
   #tableston-credit { margin: 0; padding: 14px 20px; font-size: 12px; opacity: .65; text-align: center; }
   #tableston-credit a { color: inherit; }
 </style>
 <script>
+if (window.top !== window) document.documentElement.classList.add('framed');
 (() => {
   // Texts only. Commands and paths in PRE and CODE have to stay right, and scripts stay untouched.
   const skip = new Set(['SCRIPT', 'STYLE', 'PRE', 'CODE', 'TEXTAREA']);

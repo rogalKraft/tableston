@@ -69,6 +69,13 @@ pub fn tablet() -> serde_json::Value {
     })
 }
 
+/// Tells the tablet something, if it is there.
+pub fn send(line: String) {
+    if let Some(l) = SHARED.get().and_then(|sh| lock(&sh.link).as_ref().map(|l| l.tx.clone())) {
+        let _ = l.send(line);
+    }
+}
+
 pub fn set_mode(mode: &str) -> Result<()> {
     let sh = SHARED.get().context("the bridge is starting")?;
     match lock(&sh.link).as_ref() {
@@ -527,6 +534,7 @@ async fn control(sh: &Arc<Shared>, via: Via, addr: SocketAddr) -> Result<()> {
     sh.way.send_replace(Some(via));
     log(&format!("connected: {via:?} {addr}"));
     sh.trouble.store(false, SeqCst);
+    send(crate::theme::line());
     if via == Via::Usb {
         let sh = sh.clone();
         tokio::spawn(async move {

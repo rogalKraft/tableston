@@ -578,9 +578,9 @@ pub fn set_device(serial: &str, name: &str, use_it: bool) {
     crate::state::remove_pending(serial);
     crate::notify::reset("device-choice");
     if use_it {
-        crate::log!("Gerät {serial} ({name}) als Bildschirm zugelassen");
+        crate::log!("Device {serial} ({name}) may be used as a screen");
     } else {
-        crate::log!("Gerät {serial} ({name}) auf „nie verwenden“ gestellt");
+        crate::log!("Device {serial} ({name}) set to \"never use\"");
         crate::state::request_end_session();
         crate::notify::once(
             "device-choice",
@@ -606,7 +606,7 @@ fn handle_uri(uri: &str) {
         Some(Action::OpenLog) => open(&crate::config::data_dir().to_string_lossy()),
         Some(Action::ExtendDisplays) => match crate::display::extend_all() {
             Ok(()) => {
-                crate::log!("Anzeige auf „Erweitern“ umgestellt (Klick in der Meldung)");
+                crate::log!("Display set to \"Extend\" (click in the notification)");
                 crate::notify::reset("notextended");
                 crate::state::request_launch(); // sofort neu verbinden
             }
@@ -627,7 +627,7 @@ fn handle_uri(uri: &str) {
             if !crate::state::pending_devices().iter().any(|(p, _)| p == &s)
                 && !crate::config::current().devices.contains_key(&s) =>
         {
-            crate::log!("Tableston-Link für unbekanntes Gerät {s} ignoriert");
+            crate::log!("Tableston link for unknown device {s} ignored");
         }
         Some(Action::UseDevice(s)) => {
             let name = name_of(&s);
@@ -640,7 +640,7 @@ fn handle_uri(uri: &str) {
         Some(Action::UpdateInstall(v)) => crate::update::install(&v),
         Some(Action::UpdateNotes(v)) => crate::update::open_notes(&v),
         Some(Action::UpdateSkip(v)) => {
-            crate::log!("Update {v}: wird nicht mehr per Benachrichtigung angeboten");
+            crate::log!("Update {v}: no longer offered by notification");
             crate::config::update(|c| c.update_skip = v);
         }
     }
@@ -764,7 +764,7 @@ pub fn run(show_on_start: bool) {
             null(),
         );
         if hwnd.is_null() {
-            crate::log!("Taskleisten-Symbol: Fenster konnte nicht erstellt werden");
+            crate::log!("Tray icon: the window could not be created");
             return;
         }
         HWND_G.store(hwnd as usize, Ordering::Relaxed);

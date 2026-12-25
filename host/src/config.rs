@@ -313,7 +313,7 @@ impl Config {
         // Der Paketname landet in adb-Befehlen: nur gültige Android-Paketnamen zulassen
         if !valid_package(&self.android_package) {
             crate::log!(
-                "android_package {:?} ungültig – nutze Standard",
+                "android_package {:?} not valid, using the default",
                 self.android_package
             );
             self.android_package = Config::default().android_package;

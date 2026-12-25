@@ -27,6 +27,8 @@ addEventListener('message', (e) => {
   const { widget, language } = e.data, W = widget.translations || {};
   const tr = (k) => W[language]?.translation?.[k] ?? W.en?.translation?.[k] ?? k;
   const plugins = { Sensorsdataprovider: { getDefaultSensorIdBlock: (type) => ({ temperature: 'gpu-temp', load: 'cpu-load', power: 'gpu-power', fan: 'gpu-fan' })[type] ?? 'cpu-load' } };
+  window.iCUE = { iCUELanguage: language, fpsLimit: 30, isPreview: false, defaultTemperatureUnit: () => '\u00B0C', default24HourFormat: () => '24h',
+    defaultTimeZone: () => Intl.DateTimeFormat().resolvedOptions().timeZone, allTimeZones: () => Intl.supportedValuesOf('timeZone').map((z) => ({ key: z, value: z })) };
   for (const m of widget.modules || []) try { window[m.name] = new Function('tr', m.code)(tr); } catch {}
   const run = (s) => { if (s == null) return undefined; try { return new Function('tr', 'plugins', 'return (' + s + ')')(tr, plugins); } catch { return s; } };
   const text = (v) => String(v?.value ?? v?.label ?? v?.name ?? v?.key ?? v);

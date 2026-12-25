@@ -46,8 +46,8 @@ class Shell(private val activity: Activity, private val root: FrameLayout, priva
     private var mode = Mode.entries.firstOrNull { it.name == prefs.getString("mode", null) } ?: Mode.BOTH
 
     private val panel = WebView(activity)
-    private val panelNote = label(18f, TEXT).apply { gravity = Gravity.CENTER }
-    private val panelBox = FrameLayout(activity).apply { setBackgroundColor(BG) }
+    private val panelNote = label(18f, Look.text).apply { gravity = Gravity.CENTER }
+    private val panelBox = FrameLayout(activity).apply { setBackgroundColor(Look.back) }
     private val menu = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
     private val scrim = FrameLayout(activity).apply { setBackgroundColor(Color.argb(120, 0, 0, 0)); visibility = View.GONE }
     private val drawer = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
@@ -66,7 +66,7 @@ class Shell(private val activity: Activity, private val root: FrameLayout, priva
                 gravity = Gravity.CENTER_HORIZONTAL
                 setPadding(dp(4), dp(14), dp(4), dp(14))
                 addView(ImageView(activity), LinearLayout.LayoutParams(dp(56), dp(56)))
-                addView(label(14f, TEXT).apply { gravity = Gravity.CENTER; maxLines = 1 },
+                addView(label(14f, Look.text).apply { gravity = Gravity.CENTER; maxLines = 1 },
                     LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
             }
             (cell.getChildAt(0) as ImageView).setImageDrawable(apps[i].icon)
@@ -80,7 +80,7 @@ class Shell(private val activity: Activity, private val root: FrameLayout, priva
         root.addView(panelBox)
 
         scrim.setOnClickListener { closeOverlays() }
-        menu.background = round(CARD, 26)
+        menu.background = round(Look.card, 26)
         menu.setPadding(dp(12), dp(12), dp(12), dp(12))
         menu.isClickable = true
         scrim.addView(menu, FrameLayout.LayoutParams(dp(250), -2, Gravity.CENTER_VERTICAL or Gravity.END).apply { rightMargin = dp(20) })
@@ -94,6 +94,7 @@ class Shell(private val activity: Activity, private val root: FrameLayout, priva
         }
         layout()
         loadPanel()
+        Look.onChange = { root.post { restyle() } }
         Bridge.reportMode(mode.name)
         Bridge.onMode = { name -> Mode.entries.firstOrNull { it.name == name }?.let { root.post { setMode(it) } } }
     }
@@ -183,7 +184,7 @@ class Shell(private val activity: Activity, private val root: FrameLayout, priva
         item(R.string.mode_panel, mode == Mode.PANEL) { setMode(Mode.PANEL) }
         item(R.string.mode_monitor, mode == Mode.MONITOR) { setMode(Mode.MONITOR) }
         item(R.string.mode_both, mode == Mode.BOTH) { setMode(Mode.BOTH) }
-        menu.addView(View(activity).apply { setBackgroundColor(LINE) }, LinearLayout.LayoutParams(-1, dp(1)).apply {
+        menu.addView(View(activity).apply { setBackgroundColor(Look.line) }, LinearLayout.LayoutParams(-1, dp(1)).apply {
             topMargin = dp(8); bottomMargin = dp(8)
         })
         item(R.string.dictate, false) { closeOverlays(); voice.start() }
@@ -201,25 +202,38 @@ class Shell(private val activity: Activity, private val root: FrameLayout, priva
         menu.addView(button(text, active, onClick), LinearLayout.LayoutParams(-1, dp(54)))
     }
 
-    private fun button(text: Int, active: Boolean, onClick: () -> Unit) = label(17f, if (active) ACCENT else TEXT).apply {
+    private fun button(text: Int, active: Boolean, onClick: () -> Unit) = label(17f, if (active) Look.accent else Look.text).apply {
         setText(text)
         gravity = Gravity.CENTER_VERTICAL
         setPadding(dp(18), 0, dp(18), 0)
-        if (active) background = round(Color.argb(38, 240, 160, 96), 16)
+        if (active) background = round(Look.chosen, 16)
         setOnClickListener { onClick() }
     }
 
     private fun pinned(): Boolean =
         activity.getSystemService(ActivityManager::class.java).lockTaskModeState != ActivityManager.LOCK_TASK_MODE_NONE
 
+    /** Новая тема: меню строится при каждом открытии, остальное перекрашиваем. */
+    private fun restyle() {
+        closeOverlays()
+        menu.background = round(Look.card, 26)
+        panelBox.setBackgroundColor(Look.back)
+        panel.setBackgroundColor(Look.back)
+        panelNote.setBackgroundColor(Look.back)
+        panelNote.setTextColor(Look.text)
+        drawer.removeAllViews()
+        setupDrawer()
+        voice.restyle()
+    }
+
     // --- Приложения Android --------------------------------------------------------
 
     private fun setupDrawer() {
-        drawer.setBackgroundColor(Color.argb(244, 29, 18, 13))
+        drawer.setBackgroundColor(Look.drawer)
         drawer.setPadding(dp(40), dp(28), dp(40), 0)
         drawer.isClickable = true
         val head = LinearLayout(activity).apply { gravity = Gravity.CENTER_VERTICAL }
-        head.addView(label(28f, TEXT).apply { setText(R.string.apps) }, LinearLayout.LayoutParams(0, -2, 1f))
+        head.addView(label(28f, Look.text).apply { setText(R.string.apps) }, LinearLayout.LayoutParams(0, -2, 1f))
         head.addView(button(R.string.android_settings, false) { open(Intent(Settings.ACTION_SETTINGS)) }, LinearLayout.LayoutParams(-2, dp(48)))
         head.addView(button(R.string.make_home, false) { open(Intent(Settings.ACTION_HOME_SETTINGS)) }, LinearLayout.LayoutParams(-2, dp(48)))
         head.addView(button(R.string.close, true) { closeOverlays() }, LinearLayout.LayoutParams(-2, dp(48)))
@@ -276,7 +290,7 @@ class Shell(private val activity: Activity, private val root: FrameLayout, priva
 
     @SuppressLint("SetJavaScriptEnabled")
     private fun setupPanel() {
-        panel.setBackgroundColor(BG)
+        panel.setBackgroundColor(Look.back)
         panel.settings.javaScriptEnabled = true
         panel.settings.domStorageEnabled = true
         panel.settings.allowFileAccess = false
@@ -311,7 +325,7 @@ class Shell(private val activity: Activity, private val root: FrameLayout, priva
         }
         Bridge.onPanelCode = { code -> root.post { enterCode(code) } }
         panelBox.addView(panel, FrameLayout.LayoutParams(-1, -1))
-        panelNote.setBackgroundColor(BG)
+        panelNote.setBackgroundColor(Look.back)
         panelBox.addView(panelNote, FrameLayout.LayoutParams(-1, -1))
     }
 
@@ -359,6 +373,7 @@ class Shell(private val activity: Activity, private val root: FrameLayout, priva
         root.removeCallbacks(pair)
         Bridge.onPanelCode = null
         Bridge.onMode = null
+        Look.onChange = null
         panel.destroy()
     }
 
@@ -379,10 +394,5 @@ class Shell(private val activity: Activity, private val root: FrameLayout, priva
 
     companion object {
         private const val TAG = "Tableston"
-        private val BG = Color.rgb(29, 18, 13)
-        private val CARD = Color.rgb(49, 33, 25)
-        private val TEXT = Color.rgb(248, 235, 221)
-        private val ACCENT = Color.rgb(240, 160, 96)
-        private val LINE = Color.argb(46, 255, 220, 185)
     }
 }

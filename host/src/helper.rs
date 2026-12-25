@@ -203,7 +203,7 @@ fn execute(cmd: Cmd) -> Result<String> {
                     String::new()
                 };
                 crate::log!(
-                    "Virtueller Monitor: Modus {w}x{h}@{hz}{mm}{rec} eingetragen, Treiber neu geladen"
+                    "Virtual monitor: mode {w}x{h}@{hz}{mm}{rec} set, driver reloaded"
                 );
             }
             Ok(if changed { "changed" } else { "unchanged" }.into())
@@ -234,11 +234,11 @@ fn read_line(h: HANDLE) -> Result<String> {
         } == 0
             || n == 0
         {
-            bail!("Leitung getrennt");
+            bail!("pipe closed");
         }
         buf.extend_from_slice(&chunk[..n as usize]);
         if buf.len() > MAX_LINE {
-            bail!("Nachricht zu lang");
+            bail!("message too long");
         }
     }
     let end = buf.iter().position(|&b| b == b'\n').unwrap_or(buf.len());
@@ -263,7 +263,7 @@ fn write_line(h: HANDLE, s: &str) -> Result<()> {
             )
         } == 0
         {
-            bail!("Leitung getrennt");
+            bail!("pipe closed");
         }
         done += n as usize;
     }
@@ -489,12 +489,12 @@ unsafe extern "system" fn service_main(_argc: u32, _argv: *mut windows_sys::core
         windows_sys::Win32::System::Com::COINIT_MULTITHREADED as u32,
     );
     report(SERVICE_RUNNING, 0);
-    crate::log!("Tableston-Hilfsdienst {} gestartet", env!("CARGO_PKG_VERSION"));
+    crate::log!("Tableston helper {} started", env!("CARGO_PKG_VERSION"));
     let r = serve();
     if let Err(e) = &r {
         crate::log!("Hilfsdienst: {e:#}");
     }
-    crate::log!("Tableston-Hilfsdienst beendet");
+    crate::log!("Tableston helper ended");
     report(SERVICE_STOPPED, if r.is_ok() { 0 } else { 1 });
 }
 
@@ -530,7 +530,7 @@ fn serve() -> Result<()> {
         )
     } == 0
     {
-        bail!("Sicherheitsbeschreibung der Leitung ungültig");
+        bail!("bad security descriptor of the pipe");
     }
     let sa = SECURITY_ATTRIBUTES {
         nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
@@ -561,7 +561,7 @@ fn serve() -> Result<()> {
         if h == INVALID_HANDLE_VALUE {
             if !squat_logged {
                 crate::log!(
-                    "Leitung {PIPE_NAME} nicht anlegbar ({}) – belegt ein anderes Programm den Namen?",
+                    "pipe {PIPE_NAME} cannot be created ({}); does another program use the name?",
                     std::io::Error::last_os_error()
                 );
                 squat_logged = true;
@@ -585,14 +585,14 @@ fn serve() -> Result<()> {
             .map(|p| norm_path(&p))
             .unwrap_or_default();
         let resp = if client.is_empty() || client != me {
-            crate::log!("Auftrag von fremdem Programm abgelehnt: {client:?} (PID {pid})");
+            crate::log!("Request of another program refused: {client:?} (PID {pid})");
             "err denied".to_string()
         } else {
             match read_line(pipe.0) {
                 Err(_) => continue,
                 Ok(line) => match parse(&line) {
                     Err(e) => {
-                        crate::log!("Ungültiger Auftrag abgelehnt: {e}");
+                        crate::log!("Bad request refused: {e}");
                         format!("err {e}")
                     }
                     Ok(cmd) => {
@@ -621,7 +621,7 @@ fn serve() -> Result<()> {
 
 /// Legt den Dienst an bzw. aktualisiert ihn und startet ihn (`--install-service`).
 pub fn install() -> Result<()> {
-    let exe = std::env::current_exe().context("Pfad der exe")?;
+    let exe = std::env::current_exe().context("path of the exe")?;
     let exe = exe
         .to_string_lossy()
         .trim_start_matches(r"\\?\")
@@ -637,7 +637,7 @@ pub fn install() -> Result<()> {
         let scm = OpenSCManagerW(null(), null(), SC_MANAGER_ALL_ACCESS);
         if scm.is_null() {
             bail!(
-                "Dienstverwaltung nicht erreichbar ({})",
+                "service manager not reachable ({})",
                 std::io::Error::last_os_error()
             );
         }
@@ -661,7 +661,7 @@ pub fn install() -> Result<()> {
             if svc.is_null() {
                 let e = std::io::Error::last_os_error();
                 CloseServiceHandle(scm);
-                bail!("Dienst nicht anlegbar ({e})");
+                bail!("service cannot be created ({e})");
             }
         } else if ChangeServiceConfigW(
             svc,
@@ -677,7 +677,7 @@ pub fn install() -> Result<()> {
             display.as_ptr(),
         ) == 0
         {
-            crate::log!("Dienst aktualisieren: {}", std::io::Error::last_os_error());
+            crate::log!("Updating the service: {}", std::io::Error::last_os_error());
         }
         let d = SERVICE_DESCRIPTIONW {
             lpDescription: desc.as_mut_ptr(),
@@ -719,7 +719,7 @@ pub fn install() -> Result<()> {
         CloseServiceHandle(svc);
         CloseServiceHandle(scm);
         if !started {
-            bail!("Dienst nicht startbar ({e})");
+            bail!("service does not start ({e})");
         }
     }
     crate::log!("Hilfsdienst {SERVICE_NAME} eingerichtet ({exe})");

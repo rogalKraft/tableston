@@ -81,17 +81,27 @@ fn show(url: &str) -> Result<(), Box<dyn std::error::Error>> {
     // title bar in the colour of the pages (Windows 11; older versions ignore it)
     const CAPTION_COLOR: u32 = 35;
     const DARK_MODE: u32 = 20;
-    let h = window.hwnd() as *mut _;
-    for (what, value) in [(DARK_MODE, 1u32), (CAPTION_COLOR, 0x000D_121D)] {
-        // SAFETY: `value` is the four bytes the call reads
-        unsafe { DwmSetWindowAttribute(h, what, (&raw const value).cast(), 4) };
-    }
+    let place = window.hwnd() as usize;
+    let bar = move |r: u32, g: u32, b: u32| {
+        let dark = u32::from(r * 3 + g * 6 + b < 1280);
+        for (what, value) in [(DARK_MODE, dark), (CAPTION_COLOR, b << 16 | g << 8 | r)] {
+            // SAFETY: `value` is the four bytes the call reads; a closed window only makes it fail
+            unsafe { DwmSetWindowAttribute(place as *mut std::ffi::c_void, what, (&raw const value).cast(), 4) };
+        }
+    };
+    bar(BACK.0.into(), BACK.1.into(), BACK.2.into());
 
     let data = std::env::var_os("LOCALAPPDATA").map(|p| std::path::PathBuf::from(p).join("Tableston").join("window"));
     let mut context = WebContext::new(data);
     let view = WebViewBuilder::new_with_web_context(&mut context)
         .with_background_color(BACK)
         .with_url(url)
+        // "#rrggbb": the background of the chosen theme (ui/src/theme.ts)
+        .with_ipc_handler(move |m| {
+            if let Some(c) = m.body().strip_prefix('#').filter(|c| c.len() == 6).and_then(|c| u32::from_str_radix(c, 16).ok()) {
+                bar(c >> 16, c >> 8 & 0xff, c & 0xff);
+            }
+        })
         // links to other places open in the browser, never in here
         .with_navigation_handler(|to| {
             let stay = ours(&to) || to == "about:blank" || to.starts_with("about:srcdoc");

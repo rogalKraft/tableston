@@ -76,7 +76,7 @@ impl Adb {
             if crate::state::shutdown() {
                 let _ = child.kill();
                 let _ = child.wait();
-                bail!("adb {:?}: abgebrochen, Tableston wird beendet", args);
+                bail!("adb {:?}: stopped, Tableston is closing", args);
             }
             std::thread::sleep(pause);
             pause = (pause * 2).min(Duration::from_millis(50));
@@ -116,7 +116,7 @@ impl Adb {
             .and_then(|p| p.parse::<u16>().ok())
             .unwrap_or(5037);
         let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
-        let mut s = std::net::TcpStream::connect_timeout(&addr, timeout).context("adb-Dienst")?;
+        let mut s = std::net::TcpStream::connect_timeout(&addr, timeout).context("adb server")?;
         s.set_read_timeout(Some(timeout))?;
         s.set_write_timeout(Some(timeout))?;
         let request = |s: &mut std::net::TcpStream, msg: &str| -> Result<()> {
@@ -124,7 +124,7 @@ impl Adb {
             let mut status = [0u8; 4];
             s.read_exact(&mut status)?;
             if &status != b"OKAY" {
-                bail!("adb-Dienst lehnt ab: {}", String::from_utf8_lossy(&status));
+                bail!("adb server refuses: {}", String::from_utf8_lossy(&status));
             }
             Ok(())
         };

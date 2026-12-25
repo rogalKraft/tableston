@@ -22,6 +22,11 @@ cargo build --release
 cargo test
 cargo test --bin tableston-bridge only_web_addresses   # один тест, в bridge
 
+# в папке ui; мост вшивает ui\dist, поэтому страницы собираются до него
+npm ci
+npm run build
+npm run dev          # страницы без пересборки, ответы даёт работающий Tableston
+
 # в папке android
 $env:ANDROID_HOME="$env:LOCALAPPDATA\Android\Sdk"
 .\gradlew.bat --no-daemon assembleRelease testReleaseUnitTest
@@ -41,6 +46,7 @@ APK появляется в `android\app\build\outputs\apk\release\`, а есл�
 | `tableston.toml` | монитор, звук, перо, известные устройства |
 | `bridge.json` | связь с планшетом. **Содержит секретный ключ, не публикуйте** |
 | `actions.json` | необязательный: свои команды для кнопок |
+| `theme.txt` | выбранная тема |
 | `widgets.json`, `widget-data\` | что разрешено виджетам и их данные |
 | `panel\` | панель |
 | `tableston.log`, `bridge.log` | журналы |

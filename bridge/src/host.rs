@@ -221,6 +221,13 @@ fn store_path(id: &str) -> PathBuf {
     crate::dir().join("widget-data").join(format!("{id}.json"))
 }
 
+/// A removed widget: nobody else has the right to its file name (see `find`).
+pub fn forget(id: &str) {
+    if id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || ".-".contains(c)) {
+        let _ = std::fs::remove_file(store_path(id));
+    }
+}
+
 fn load(id: &str) -> Map<String, Value> {
     std::fs::read_to_string(store_path(id)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
 }
@@ -247,6 +254,20 @@ fn store(id: &str, changes: Map<String, Value>) -> Result<()> {
 }
 
 // --- Admission of the tablet's panel ---------------------------------------------------
+
+/// One request to PhoneBox: status and body. `head`: further header lines.
+pub async fn panel(method: &str, path: &str, head: &str, body: &[u8]) -> Result<(u16, Vec<u8>)> {
+    // another agent for trying things out
+    let at = std::env::var("TABLESTON_PANEL").unwrap_or_else(|_| PANEL.into());
+    let mut s = TcpStream::connect(&at).await?;
+    s.write_all(format!("{method} {path} HTTP/1.0\r\nHost: {at}\r\n{head}Content-Length: {}\r\n\r\n", body.len()).as_bytes()).await?;
+    s.write_all(body).await?;
+    let mut all = Vec::new();
+    tokio::time::timeout(Duration::from_secs(10), s.take(8 << 20).read_to_end(&mut all)).await??;
+    let end = all.windows(4).position(|w| w == b"\r\n\r\n").context("no answer")?;
+    let status = String::from_utf8_lossy(&all[..end]).split(' ').nth(1).and_then(|s| s.parse().ok()).context("strange answer")?;
+    Ok((status, all.split_off(end + 4)))
+}
 
 /// A one-time code of PhoneBox. Whoever holds the link to us may show the panel.
 pub async fn panel_code() -> Result<String> {

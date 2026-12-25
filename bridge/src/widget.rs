@@ -94,12 +94,139 @@ fn install(o: Options) -> Result<String> {
         std::fs::write(out, html)?;
         return Ok(w.about());
     }
-    let config = o.config.unwrap_or_else(|| crate::dir().join("panel").join("config.json"));
+    let config = o.config.unwrap_or_else(config);
     let text = std::fs::read_to_string(&config).with_context(|| config.display().to_string())?;
     let mut cfg: Value = serde_json::from_str(text.trim_start_matches('\u{feff}'))?;
     add_page(&mut cfg, &w.id, &w.name, html)?;
     save(&config, &serde_json::to_string_pretty(&cfg)?)?;
     Ok(w.about())
+}
+
+fn config() -> PathBuf {
+    crate::dir().join("panel").join("config.json")
+}
+
+/// JSON that may stand inside of a script
+fn script_json(v: &Value) -> String {
+    v.to_string().replace('<', "\\u003c").replace('\u{2028}', "\\u2028").replace('\u{2029}', "\\u2029")
+}
+
+// --- For the window (ui.rs) ---------------------------------------------------------------
+
+/// What a package is and wants, before the user decides.
+pub fn look(file: &Path) -> Result<Value> {
+    let w = Widget::new(read(file)?)?;
+    let about: Vec<String> = w.about().lines().map(|l| l.strip_prefix("files: ").unwrap_or(l).to_string()).collect();
+    Ok(json!({ "about": about.join("\n"), "files": !w.paths().is_empty() }))
+}
+
+pub fn put(file: &Path, allow_files: bool) -> Result<()> {
+    install(Options { source: file.into(), files: allow_files, ..Options::default() }).map(|_| ())
+}
+
+/// The data that runtime.js of a finished page gets, and where it stands in the page.
+fn data_of(html: &str) -> Option<(std::ops::Range<usize>, Value)> {
+    let start = html.find("})({\"uniqueId\"")? + 3;
+    let mut it = serde_json::Deserializer::from_str(&html[start..]).into_iter::<Value>();
+    let v = it.next()?.ok()?;
+    Some((start..start + it.byte_offset(), v))
+}
+
+fn html_of(page: &mut Value) -> Option<&mut Value> {
+    page["widgets"].as_array_mut()?.iter_mut().find(|w| w["type"] == "html").map(|w| &mut w["options"]["html"])
+}
+
+fn load(config: &Path) -> Result<Value> {
+    let text = std::fs::read_to_string(config).with_context(|| config.display().to_string())?;
+    Ok(serde_json::from_str(text.trim_start_matches('\u{feff}'))?)
+}
+
+/// All installed widgets with their settings.
+pub fn all() -> Result<Value> {
+    let mut cfg = load(&config())?;
+    let mut out = Vec::new();
+    for p in cfg["pages"].as_array_mut().into_iter().flatten() {
+        if !p["id"].as_str().is_some_and(|i| i.starts_with("icue-")) {
+            continue;
+        }
+        let Some((_, d)) = html_of(p).and_then(|h| data_of(h.as_str()?)) else { continue };
+        out.push(json!({
+            "page": p["id"], "title": p["title"], "enabled": p["enabled"], "properties": d["properties"], "settings": d["settings"],
+            "translations": d["translations"], "modules": d["modules"],
+        }));
+    }
+    Ok(out.into())
+}
+
+/// Any change of the panel's settings by us.
+pub fn edit(config: &Path, work: impl FnOnce(&mut Value) -> Result<()>) -> Result<()> {
+    // one change at a time, or the later one would undo the earlier
+    static BUSY: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = BUSY.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut cfg = load(config)?;
+    work(&mut cfg)?;
+    save(config, &serde_json::to_string_pretty(&cfg)?)
+}
+
+fn change(config: &Path, page: &str, work: impl FnOnce(&mut Vec<Value>, usize) -> Result<()>) -> Result<()> {
+    edit(config, |cfg| {
+        let pages = cfg["pages"].as_array_mut().context("config.json: pages")?;
+        let at = pages.iter().position(|p| p["id"] == page).filter(|_| page.starts_with("icue-")).context("no such widget")?;
+        work(pages, at)
+    })
+}
+
+pub fn show(page: &str, on: bool) -> Result<()> {
+    change(&config(), page, |pages, at| {
+        pages[at]["enabled"] = on.into();
+        Ok(())
+    })
+}
+
+pub fn set(page: &str, name: &str, value: &Value) -> Result<()> {
+    change(&config(), page, |pages, at| set_in(&mut pages[at], name, value))
+}
+
+fn set_in(page: &mut Value, name: &str, value: &Value) -> Result<()> {
+    if value.is_object() || value.is_null() || value.to_string().len() > 4000 {
+        bail!("bad value");
+    }
+    let html = html_of(page).context("no page")?;
+    let old = html.as_str().context("no page")?;
+    let (place, mut d) = data_of(old).context("this widget has to be installed again")?;
+    if !d["properties"].as_array().into_iter().flatten().any(|p| p["name"] == name) {
+        bail!("the widget has no setting {name:?}");
+    }
+    if !d["settings"].is_object() {
+        d["settings"] = json!({});
+    }
+    d["settings"][name] = value.clone();
+    *html = format!("{}{}{}", &old[..place.start], script_json(&d), &old[place.end..]).into();
+    Ok(())
+}
+
+/// The page, the key and what the widget has stored.
+pub fn remove(page: &str) -> Result<()> {
+    let mut id = String::new();
+    change(&config(), page, |pages, at| {
+        let mut p = pages.remove(at);
+        if let Some((_, d)) = html_of(&mut p).and_then(|h| data_of(h.as_str()?)) {
+            id = d["uniqueId"].as_str().and_then(|u| u.strip_prefix("tableston-")).unwrap_or("").into();
+        }
+        Ok(())
+    })?;
+    if id.is_empty() {
+        return Ok(());
+    }
+    let file = crate::dir().join("widgets.json");
+    if let Ok(mut all) = load(&file) {
+        if let Some(m) = all.as_object_mut() {
+            m.retain(|_, w| w["id"] != id.as_str());
+        }
+        save(&file, &serde_json::to_string_pretty(&all)?)?;
+    }
+    crate::host::forget(&id);
+    Ok(())
 }
 
 /// PhoneBox has the file open now and then.
@@ -318,7 +445,7 @@ impl Widget {
             .filter(|a| a.get("name").is_some_and(|n| n == "x-icue-property") && a.get("content").is_some_and(|c| rx("^[A-Za-z_][0-9A-Za-z_]*$").is_match(c)))
             .map(|a| {
                 let mut p = Map::new();
-                for (to, from) in [("name", "content"), ("type", "data-type"), ("label", "data-label"), ("default", "data-default"), ("values", "data-values"), ("min", "data-min")] {
+                for (to, from) in [("name", "content"), ("type", "data-type"), ("label", "data-label"), ("default", "data-default"), ("values", "data-values"), ("min", "data-min"), ("max", "data-max"), ("step", "data-step")] {
                     if let Some(v) = a.get(from) {
                         p.insert(to.into(), v.as_str().into());
                     }
@@ -435,7 +562,7 @@ impl Widget {
         if let Some(k) = key {
             w["key"] = k.into();
         }
-        let data = w.to_string().replace('<', "\\u003c").replace('\u{2028}', "\\u2028").replace('\u{2029}', "\\u2029");
+        let data = script_json(&w);
         let script = format!("<script>{}</script>", harmless(RUNTIME).replacen("(__WIDGET__)", &format!("({data})"), 1));
         match rx("(?i)<head[^>]*>").find(&html) {
             Some(m) => format!("{}{script}{}", &html[..m.end()], &html[m.end()..]),
@@ -610,6 +737,24 @@ mod tests {
         assert_eq!(w.find("../img/p.png?x#y", "css").as_deref(), Some("img/p.png"));
         assert_eq!(w.find("/img/p.png", "css").as_deref(), Some("img/p.png"));
         assert_eq!(w.find("https://a/img/p.png", ""), None);
+    }
+
+    #[test]
+    fn a_setting_changes_in_the_finished_page() {
+        let w = sample();
+        let mut c = json!({ "shortcuts": [], "pages": [] });
+        add_page(&mut c, "a.b", "N", w.page(Some("k"), &Map::new(), &Value::Null, "ru")).unwrap();
+        let page = &mut c["pages"][0];
+        let before = html_of(page).unwrap().as_str().unwrap().to_string();
+        set_in(page, "color", &json!("</script><b>")).unwrap();
+        let after = html_of(page).unwrap().as_str().unwrap().to_string();
+        let (place, d) = data_of(&after).unwrap();
+        assert_eq!(d["settings"], json!({ "color": "</script><b>" }));
+        assert!(!after[place.clone()].contains("</script"), "cannot leave the script");
+        let (old, was) = data_of(&before).unwrap();
+        assert_eq!((&before[..old.start], &before[old.end..], &was["files"]), (&after[..place.start], &after[place.end..], &d["files"]));
+        assert!(set_in(page, "other", &json!(1)).is_err());
+        assert!(set_in(page, "color", &json!({ "a": 1 })).is_err());
     }
 
     #[test]

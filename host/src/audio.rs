@@ -243,7 +243,7 @@ fn set_default_endpoint(id: &str, role: i32) -> Result<()> {
         r
     })
     .join()
-    .unwrap_or_else(|_| bail!("PolicyConfig-Thread abgestürzt"))
+    .unwrap_or_else(|_| bail!("PolicyConfig thread crashed"))
 }
 
 fn set_default_endpoint_sta(id: &str, role: i32) -> Result<()> {
@@ -312,7 +312,7 @@ pub fn prepare_system(name: &str, hide_output: bool) -> Result<String> {
                 "{} {}",
                 e.name,
                 if ok {
-                    "ausgeblendet"
+                    "hidden"
                 } else {
                     "nicht ausblendbar"
                 }
@@ -327,7 +327,7 @@ pub fn prepare_system(name: &str, hide_output: bool) -> Result<String> {
                     "{} {}",
                     e.name,
                     if ok {
-                        "ausgeblendet"
+                        "hidden"
                     } else {
                         "nicht ausblendbar"
                     }
@@ -445,11 +445,11 @@ impl Drop for Restore {
     fn drop(&mut self) {
         for (role, id) in &self.0 {
             if let Err(e) = set_default_endpoint(id, *role) {
-                crate::log!("Audio: Standardgerät nicht zurückgesetzt: {e:#}");
+                crate::log!("Audio: default device not restored: {e:#}");
             }
         }
         if !self.0.is_empty() {
-            crate::log!("Audio: vorheriges Standard-Wiedergabegerät wiederhergestellt");
+            crate::log!("Audio: previous default device restored");
         }
     }
 }
@@ -530,7 +530,7 @@ pub fn prepare_endpoint(cfg: &Config) {
     let _ = std::thread::spawn(move || unsafe {
         CoInitializeEx(std::ptr::null(), COINIT_MULTITHREADED as u32);
         match Enumerator::new().and_then(|en| find_endpoint(&cfg.audio_device_match, &en)) {
-            Ok(ep) => crate::log!("Audio: Tablet-Lautsprecher = \"{}\"", ep.name),
+            Ok(ep) => crate::log!("Audio: tablet speaker = \"{}\"", ep.name),
             Err(e) => crate::log!("Audio: {e:#}"),
         }
         CoUninitialize();
@@ -562,12 +562,12 @@ fn audio_thread(cfg: &Config, stop: &AtomicBool) -> Result<()> {
                 Ok(()) => {
                     let _ = sock.set_read_timeout(None);
                     if let Err(e) = capture_loop(cfg, &ep.dev, sock, stop) {
-                        crate::log!("Audio-Verbindung beendet: {e:#}");
+                        crate::log!("Audio connection ended: {e:#}");
                     }
                 }
                 Err(crate::auth::AuthError::NoApp) => {}
                 Err(e) => {
-                    crate::log!("Audio: Anmeldung am Tablet fehlgeschlagen ({e:?})");
+                    crate::log!("Audio: sign-in at the tablet failed ({e:?})");
                     std::thread::sleep(Duration::from_secs(2));
                 }
             }
@@ -593,7 +593,7 @@ impl MmcssAudio {
         let h = unsafe { AvSetMmThreadCharacteristicsW(wide("Audio").as_ptr(), &mut idx) };
         if h.is_null() {
             crate::log!(
-                "Audio: Windows-Audio-Vorrang (MMCSS) nicht verfügbar – läuft normal weiter"
+                "Audio: Windows audio priority (MMCSS) not available, running without it"
             );
         }
         MmcssAudio(h)
@@ -710,19 +710,19 @@ fn capture_loop(cfg: &Config, dev: &Com, mut sock: TcpStream, stop: &AtomicBool)
 
         let out_ch: u16 = channels.clamp(1, 2);
         crate::log!(
-            "Audio: {rate} Hz, {channels} Kanäle, {} → Tablet {out_ch} Kanäle; {}; Lautstärke {}",
+            "Audio: {rate} Hz, {channels} channels, {} → tablet {out_ch} channels; {}; volume {}",
             if is_float { "float" } else { "int" },
             if evented {
-                "ereignisgesteuert"
+                "event driven"
             } else {
                 "regelmäßig abgefragt"
             },
             if post_volume {
                 "von Windows angewendet"
             } else if manual_volume {
-                "gespiegelt"
+                "mirrored"
             } else {
-                "unverändert"
+                "unchanged"
             }
         );
         let afmt = serde_json::json!({ "rate": rate, "channels": out_ch }).to_string();
@@ -1007,7 +1007,7 @@ fn volume_thread(rx: std::sync::mpsc::Receiver<u8>) {
                 ev = match endpoint_volume() {
                     Ok(v) => Some(v),
                     Err(e) => {
-                        crate::log!("Lautstärketaste: {e:#}");
+                        crate::log!("Volume key: {e:#}");
                         break;
                     }
                 };
@@ -1030,7 +1030,7 @@ fn volume_thread(rx: std::sync::mpsc::Receiver<u8>) {
             }
         }
         if !done {
-            crate::log!("Lautstärketaste: Tablet-Lautsprecher nicht erreichbar");
+            crate::log!("Volume key: tablet speaker not reachable");
         }
     }
     drop(ev);

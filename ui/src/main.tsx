@@ -5,6 +5,7 @@ import { DictationPage } from './dictation';
 import { Home, PanelPage, ProgramPage, SoundPage, TabletPage, type PageProps } from './pages';
 import { Icon } from './parts';
 import { t } from './text';
+import { WidgetsPage } from './widgets';
 import './style.css';
 
 const PAGES: [id: string, title: string, page: ComponentType<PageProps>][] = [
@@ -13,6 +14,7 @@ const PAGES: [id: string, title: string, page: ComponentType<PageProps>][] = [
   ['sound', 'Звук', SoundPage],
   ['dictation', 'Диктовка', DictationPage],
   ['panel', 'Панель', PanelPage],
+  ['widgets', 'Виджеты', WidgetsPage],
   ['program', 'Программа', ProgramPage],
 ];
 

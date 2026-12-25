@@ -9,11 +9,10 @@ const THEMES = {
   umber:    { accent: '#e0a458', block: { t: '#ece5dc', m: '#ab9f92', l: 'rgba(255,240,220,.14)', a: '#e0a458', b: '#9cb380' } },
   terminal: { accent: '#2dd4bf', block: { t: '#7dff9b', m: '#3fa85a', l: 'rgba(80,255,130,.18)', a: '#4dff7c', b: '#c6ff4d', f: MONO } },
   paper:    { accent: '#2f6f62', block: { t: '#2a2824', m: '#6b655b', l: 'rgba(40,35,25,.14)', a: '#2f6f62', b: '#8a4f7d', light: true } },
-  // Уютные: свой фон, мягкие карточки, приветствие
-  hearth:   { base: 'umber', wall: 'hearth.jpg', accent: '#f0a060', block: { t: '#f8ebdd', m: '#c9ab93', l: 'rgba(255,220,185,.18)', a: '#f0a060', b: '#d9c27a', cozy: true } },
-  dusk:     { base: 'slate', wall: 'dusk.jpg', accent: '#f2c078', block: { t: '#f3eee6', m: '#b3b4c6', l: 'rgba(225,225,255,.17)', a: '#f2c078', b: '#b7a6e6', cozy: true } },
-  linen:    { base: 'paper', wall: 'linen.jpg', accent: '#a4532f', block: { t: '#35291f', m: '#6f5c49', l: 'rgba(80,50,20,.17)', a: '#b5623a', b: '#6f8052', cozy: true, light: true } },
 };
+
+// Уютные темы – общие с окном и планшетом: фон, мягкие карточки, приветствие
+for (const t of JSON.parse(fs.readFileSync(path.join(__dirname, 'themes.json'), 'utf8'))) THEMES[t.id] = { ...t.panel, wall: t.id + '.jpg' };
 
 const [, , file, name] = process.argv;
 const theme = THEMES[name];

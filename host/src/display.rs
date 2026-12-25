@@ -517,7 +517,7 @@ pub fn set_mode(
         ChangeDisplaySettingsExW(null(), null(), std::ptr::null_mut(), 0, null());
     }
     if let Some((x, y)) = pos.filter(|_| !pos_ok) {
-        crate::log!("Tablet-Monitor an Position {x},{y} gelegt");
+        crate::log!("Tablet monitor placed at {x},{y}");
     }
     Ok(())
 }
@@ -627,7 +627,7 @@ fn query_config(
             return Ok((paths, modes));
         }
     }
-    bail!("QueryDisplayConfig: Anzeigeaufbau ändert sich ständig")
+    bail!("QueryDisplayConfig: the display layout keeps changing")
 }
 
 /// GDI-Name der Quelle eines Pfads, z. B. "\\.\DISPLAY8".
@@ -680,7 +680,7 @@ pub fn attach_extended(d: &VirtualDisplay) -> Result<()> {
         })
         .collect();
     if ours.is_empty() {
-        bail!("kein Anzeigepfad für {} gefunden", d.device_name);
+        bail!("no display path for {}", d.device_name);
     }
     if active
         .iter()
@@ -695,7 +695,7 @@ pub fn attach_extended(d: &VirtualDisplay) -> Result<()> {
         .or_else(|| ours.first())
         .copied()
         .copied()
-        .ok_or_else(|| anyhow::anyhow!("kein Ausgang"))?;
+        .ok_or_else(|| anyhow::anyhow!("no output"))?;
 
     // Alle aktiven Pfade behalten – außer der Spiegelung auf diesen Ausgang
     let kept: Vec<DISPLAYCONFIG_PATH_INFO> = active

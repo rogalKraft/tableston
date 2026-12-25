@@ -386,12 +386,12 @@ impl Injector {
         };
         if pen_dev.is_null() || touch_dev.is_null() {
             crate::log!(
-                "Touch/Stift: Windows-Eingabegerät nicht anlegbar ({})",
+                "Touch/pen: Windows input device cannot be created ({})",
                 std::io::Error::last_os_error()
             );
         } else {
-            crate::log!("Touch/Stift: Eingabe vom Tablet aktiv");
-            crate::log!("Touch/Stift: Windows sieht {}", windows_view());
+            crate::log!("Touch/pen: input from the tablet is active");
+            crate::log!("Touch/pen: Windows sees {}", windows_view());
         }
         Injector {
             vd,
@@ -422,12 +422,12 @@ impl Injector {
             let (ox, oy) = crate::display::virtual_origin();
             let next = crate::display::current_placement(&self.vd).map(|p| to_virtual(p, ox, oy));
             if next.is_none() && self.area.is_some() {
-                crate::log!("Touch/Stift: Lage des Tablet-Monitors unbekannt");
+                crate::log!("Touch/pen: place of the tablet monitor unknown");
             }
             if next != self.area {
                 if let Some(a) = next {
                     crate::log!(
-                        "Touch/Stift: Tablet-Fläche {}x{} ab {},{} (Desktop-Ursprung {ox},{oy})",
+                        "Touch/pen: tablet area {}x{} at {},{} (desktop origin {ox},{oy})",
                         a.width,
                         a.height,
                         a.x,
@@ -438,7 +438,7 @@ impl Injector {
                         || fit_to_picture(0, 0, self.tablet, (w, h), PICTURE_CENTERED) != (0, 0)
                     {
                         crate::log!(
-                            "Touch/Stift: Windows-Auflösung {w}x{h} passt nicht zum Seitenverhältnis des Tablets ({}x{}) – Bild mit Rand, Eingaben werden auf den Bildbereich umgerechnet",
+                            "Touch/pen: Windows resolution {w}x{h} does not match the shape of the tablet ({}x{}); picture with bars, input is converted to the picture",
                             self.tablet.0,
                             self.tablet.1
                         );
@@ -477,7 +477,7 @@ impl Injector {
             self.errors += 1;
             if self.errors <= 3 {
                 crate::log!(
-                    "Touch/Stift an Windows übergeben: {}",
+                    "Touch/pen handed to Windows: {}",
                     std::io::Error::last_os_error()
                 );
             }

@@ -116,18 +116,18 @@ pub fn spawn_stream(cmd: &mut Command, boost: bool) -> std::io::Result<std::proc
                 ) != 0;
                 if resume_threads(child.id()) {
                     crate::log!(
-                        "Vorrang für ffmpeg: CPU {}",
+                        "Priority for ffmpeg: CPU {}",
                         if cpu {
-                            "höher als normal"
+                            "above normal"
                         } else {
-                            "unverändert"
+                            "unchanged"
                         }
                     );
                     raise_gpu_priority_soon(h);
                     return Ok(child);
                 }
             }
-            crate::log!("ffmpeg ließ sich nicht fortsetzen – Start ohne Vorrang");
+            crate::log!("ffmpeg could not be resumed, starting without priority");
             let _ = child.kill();
             let _ = child.wait();
             cmd.creation_flags(CREATE_NO_WINDOW);
@@ -206,7 +206,7 @@ unsafe fn raise_gpu_priority_soon(h: std::os::windows::io::RawHandle) {
         DUPLICATE_SAME_ACCESS,
     ) == 0
     {
-        crate::log!("GPU-Vorrang nicht gesetzt (kein Prozess-Handle) – läuft normal weiter");
+        crate::log!("GPU priority not set (no process handle), running without it");
         return;
     }
     let dup = dup as usize;
@@ -218,7 +218,7 @@ unsafe fn raise_gpu_priority_soon(h: std::os::windows::io::RawHandle) {
             match raise_gpu_priority(dup as _) {
                 Ok(level) => {
                     crate::log!(
-                        "Vorrang für ffmpeg: Grafikchip {level} (nach {} ms)",
+                        "Priority for ffmpeg: graphics chip {level} (after {} ms)",
                         start.elapsed().as_millis()
                     );
                     CloseHandle(dup as _);
@@ -228,7 +228,7 @@ unsafe fn raise_gpu_priority_soon(h: std::os::windows::io::RawHandle) {
             }
         }
         crate::log!(
-            "GPU-Vorrang nicht gesetzt (NTSTATUS 0x{:08x}) – läuft normal weiter",
+            "GPU priority not set (NTSTATUS 0x{:08x}), running without it",
             last as u32
         );
         CloseHandle(dup as _);

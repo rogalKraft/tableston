@@ -22,10 +22,10 @@ impl Monitor {
         if self.on && self.off_when_unplugged {
             match helper::vdd_off() {
                 Ok(()) => {
-                    log!("Virtueller Monitor ausgeschaltet");
+                    log!("Virtual monitor switched off");
                     wallpaper::restore_later();
                 }
-                Err(e) => log!("Monitor ausschalten: {e:#}"),
+                Err(e) => log!("Switching the monitor off: {e:#}"),
             }
         }
         self.on = false;
@@ -148,7 +148,7 @@ fn ask_new_device(serial: &str, name: &str) {
         "Neues Gerät erkannt – im Menü unter „Geräte“ bestätigen",
         "New device detected – confirm under “Devices” in the menu",
     ));
-    log!("Neues Gerät {serial} ({name}) – warte auf Zustimmung");
+    log!("New device {serial} ({name}), waiting for consent");
     notify::show(notify::Toast {
         title: tr("Neues Gerät erkannt", "New device detected").to_string(),
         text: format!(
@@ -339,7 +339,7 @@ fn visit(
         if st.state != "ignored" {
             st.state = "ignored".into();
             log!(
-                "{}: auf „nie verwenden“ gestellt – wird ignoriert",
+                "{}: set to \"never use\", ignored",
                 d.serial
             );
             monitor.off();
@@ -411,7 +411,7 @@ fn report_state(d: &adb::Device, st: &mut Dev, known: bool) {
     if st.state != d.state {
         st.state = d.state.clone();
         if d.state == "unauthorized" {
-            log!("{}: USB-Debugging noch nicht erlaubt", d.serial);
+            log!("{}: USB debugging not allowed yet", d.serial);
             state::set_status(tr(
                 "Auf dem Tablet USB-Debugging erlauben",
                 "Allow USB debugging on the tablet",
@@ -435,7 +435,7 @@ fn report_state(d: &adb::Device, st: &mut Dev, known: bool) {
                 Duration::from_secs(600),
             );
         } else {
-            log!("{}: Zustand {}", d.serial, d.state);
+            log!("{}: state {}", d.serial, d.state);
         }
     }
 }
@@ -459,7 +459,7 @@ fn admit_unknown(adb: &Adb, cfg: &Config, serial: &str, st: &mut Dev, launch_req
             );
         });
         log!(
-            "{}: Tableston-App vorhanden – „{name}“ als Bildschirm zugelassen",
+            "{}: Tableston app found, \"{name}\" may be used as a screen",
             serial
         );
     } else {
@@ -477,7 +477,7 @@ fn switch_off(adb: &Adb, serial: &str, st: &mut Dev, monitor: &mut Monitor) {
     st.asleep = true;
     monitor.force_off();
     let _ = adb.on(serial, &["shell", "input", "keyevent", "KEYCODE_SLEEP"]);
-    log!("Tablet ausgeschaltet (Menü)");
+    log!("Tablet switched off by the user");
     state::set_status(tr(
         "Tablet ausgeschaltet – Menü → „Tablet wieder einschalten“",
         "Tablet switched off – menu → “Switch tablet back on”",
@@ -491,9 +491,9 @@ fn ensure_app(adb: &Adb, cfg: &Config, serial: &str, st: &mut Dev) -> Option<u32
     if let Some((apk, bundled)) = bundled_app() {
         if !matches!(installed, Some(v) if v >= bundled) && !st.install_failed {
             let what = if installed.is_some() {
-                "aktualisiert"
+                "updated"
             } else {
-                "installiert"
+                "installed"
             };
             let title = if installed.is_some() {
                 tr("Tableston-App wird aktualisiert", "Updating the Tableston app")
@@ -501,7 +501,7 @@ fn ensure_app(adb: &Adb, cfg: &Config, serial: &str, st: &mut Dev) -> Option<u32
                 tr("Tableston-App wird installiert", "Installing the Tableston app")
             };
             log!(
-                "Tablet {}: Tableston-App wird {what} (Version {bundled})",
+                "Tablet {}: Tableston app is being {what} (version {bundled})",
                 serial
             );
             state::set_status(tr(
@@ -526,7 +526,7 @@ fn ensure_app(adb: &Adb, cfg: &Config, serial: &str, st: &mut Dev) -> Option<u32
                         || msg.contains("INCONSISTENT_CERTIFICATES"))
                 {
                     // anders signierte Fassung (z. B. aus Android Studio): ersetzen
-                    log!("Vorhandene App anders signiert – wird ersetzt");
+                    log!("The installed app has another signature and is replaced");
                     let _ = adb.on(serial, &["uninstall", &cfg.android_package]);
                     // Die alte App ist jetzt weg – scheitert die Installation, darf Tableston
                     // nicht so tun, als wäre sie noch da.
@@ -548,7 +548,7 @@ fn ensure_app(adb: &Adb, cfg: &Config, serial: &str, st: &mut Dev) -> Option<u32
                     log!("Hersteller des Tablets: {maker}");
                     if storage_full(&msg) {
                         if let Some(mb) = free_mb(adb, serial) {
-                            log!("Freier Speicher auf dem Tablet: {mb} MB");
+                            log!("Free storage on the tablet: {mb} MB");
                         }
                     }
                     let hint = install_hint(&maker, &msg, timed_out);
@@ -567,7 +567,7 @@ fn ensure_app(adb: &Adb, cfg: &Config, serial: &str, st: &mut Dev) -> Option<u32
 
 /// Keine App auf dem Tablet: melden und später erneut versuchen.
 fn app_missing(serial: &str, st: &mut Dev) {
-    log!("{}: Tableston-App nicht installiert", serial);
+    log!("{}: Tableston app not installed", serial);
     state::set_status(tr(
         "Tablet angeschlossen – Tableston-App fehlt",
         "Tablet connected – Tableston app missing",
@@ -597,7 +597,7 @@ fn after_session(
             monitor.off();
             if !st.app_closed {
                 st.app_closed = true;
-                log!("Tablet {}: Tableston-App ist geschlossen", serial);
+                log!("Tablet {}: Tableston app is closed", serial);
                 state::set_status(tr(
                     "Tablet angeschlossen – Anzeige beendet",
                     "Tablet connected – display stopped",

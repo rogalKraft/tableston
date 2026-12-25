@@ -101,7 +101,7 @@ fn connect_hello(cfg: &Config, launched: bool) -> Result<(TcpStream, Hello)> {
                 Ok(()) => {
                     if let Ok((T_HELLO, payload)) = read_frame_max(&mut s, 64 << 10) {
                         let mut hello: Hello =
-                            serde_json::from_slice(&payload).context("HELLO ungültig")?;
+                            serde_json::from_slice(&payload).context("bad HELLO")?;
                         if let Err(e) = hello.validate() {
                             bail!(
                                 "{}: {e}",
@@ -366,13 +366,13 @@ fn run_inner(cfg: &Config, adb: &Adb, serial: &str, launch: bool) -> Result<()> 
     let size = crate::edid::size_from_dpi(w, h, hello.xdpi, hello.ydpi);
     match size {
         Some(s) => crate::log!(
-            "Display des Tablets: {:.1}″ ({}×{} mm) – Windows wählt die Skalierung danach",
+            "Tablet display: {:.1}″ ({}×{} mm); Windows chooses its scaling by it",
             crate::edid::diagonal_inch(s),
             s.w,
             s.h
         ),
         None if hello.xdpi > 0.0 => crate::log!(
-            "Größe des Tablet-Displays unplausibel ({:.0}/{:.0} Pixel pro Zoll) – Windows-Skalierung wie bisher",
+            "Size of the tablet display not plausible ({:.0}/{:.0} pixels per inch), Windows scaling as before",
             hello.xdpi,
             hello.ydpi
         ),
@@ -386,7 +386,7 @@ fn run_inner(cfg: &Config, adb: &Adb, serial: &str, launch: bool) -> Result<()> 
     if light {
         let (lw, lh) = crate::vdd::light_mode(w, h, hz);
         crate::log!(
-            "Kein Hardware-Encoder – Windows empfiehlt {lw}x{lh} statt {w}x{h} (flüssiger, das Tablet rechnet hoch)"
+            "No hardware encoder: Windows recommends {lw}x{lh} instead of {w}x{h} (smoother, the tablet scales it up)"
         );
     }
     // Auflösung des PC-Bildschirms zusätzlich anbieten: beim Duplizieren nimmt Windows
@@ -395,20 +395,20 @@ fn run_inner(cfg: &Config, adb: &Adb, serial: &str, launch: bool) -> Result<()> 
     let changed = match crate::helper::vdd_on(w, h, hz, size, light, pc_res) {
         // älterer Hilfsdienst kennt Größe, Empfehlung bzw. PC-Auflösung noch nicht: ohne sie
         Err(e) if (size.is_some() || pc_res.is_some()) && e.to_string().contains("ungültig") => {
-            crate::log!("Hilfsdienst kennt die Zusatzangaben nicht ({e}) – ohne sie weiter");
+            crate::log!("The helper does not know the extra values ({e}), going on without them");
             crate::helper::vdd_on(w, h, hz, None, false, None)?
         }
         r => r?,
     };
     if changed {
-        crate::log!("Virtueller Monitor auf {w}x{h}@{hz} eingestellt, Treiber neu geladen");
+        crate::log!("Virtual monitor set to {w}x{h}@{hz}, driver reloaded");
     }
     cleanup.display_on = true;
 
     let (vd, hmon) = attach_monitor(cfg, w, h, hz)?;
     TOPOLOGY_CHANGED.store(false, std::sync::atomic::Ordering::SeqCst);
     if let Some((mw, mh, mhz)) = display::mode_of(&vd.device_name) {
-        crate::log!("Windows-Modus des Tablet-Monitors: {mw}x{mh} @ {mhz} Hz");
+        crate::log!("Windows mode of the tablet monitor: {mw}x{mh} @ {mhz} Hz");
     }
     if display::mirrored(&vd) {
         mirrored_notice();
@@ -416,7 +416,7 @@ fn run_inner(cfg: &Config, adb: &Adb, serial: &str, launch: bool) -> Result<()> 
     // in der Windows-Auflösung übertragen; ist sie kleiner, rechnet das Tablet hoch
     let (sw, sh) = stream_size(&vd.device_name, w, h, hz);
     if (sw, sh) != (w, h) {
-        crate::log!("Übertragung in {sw}x{sh}, das Tablet rechnet auf {w}x{h} hoch");
+        crate::log!("Sending {sw}x{sh}, the tablet scales it up to {w}x{h}");
     }
 
     // Windows verliert bei neuen Monitoren gern das Hintergrundbild → wiederherstellen
@@ -448,7 +448,7 @@ fn run_inner(cfg: &Config, adb: &Adb, serial: &str, launch: bool) -> Result<()> 
         .get(serial)
         .and_then(|d| d.stream_fallback.clone());
     let Some(idx) = ladder::start_index(&steps, remembered.as_ref(), &sig, unix_now()) else {
-        crate::log!("Gemerkt: dieses Tablet kann das Bild nicht dekodieren (Zeile stream_fallback in tableston.toml löschen = neu probieren)");
+        crate::log!("Remembered: this tablet cannot decode the picture (delete the line stream_fallback in tableston.toml to try again)");
         send_unsupported(&mut sock);
         return Err(Unsupported.into());
     };
@@ -457,7 +457,7 @@ fn run_inner(cfg: &Config, adb: &Adb, serial: &str, launch: bool) -> Result<()> 
     }
     if steps.len() > 1 {
         crate::log!(
-            "Übertragungsstufen: {}",
+            "Steps: {}",
             steps
                 .iter()
                 .map(super::ladder::Step::label)
@@ -467,7 +467,7 @@ fn run_inner(cfg: &Config, adb: &Adb, serial: &str, launch: bool) -> Result<()> 
     }
     if idx > 0 {
         crate::log!(
-            "Gemerkt: bessere Stufen scheiterten auf diesem Tablet – beginne mit {}",
+            "Remembered: better steps failed on this tablet, starting with {}",
             steps[idx].label()
         );
     }
@@ -478,7 +478,7 @@ fn run_inner(cfg: &Config, adb: &Adb, serial: &str, launch: bool) -> Result<()> 
         let c = cap_size((sw, sh), (step.width, step.height));
         if c != (sw, sh) {
             crate::log!(
-                "Übertragung in {}x{} (größte Stufe, die dieses Tablet schafft), Windows bleibt bei {sw}x{sh}",
+                "Sending {}x{} (the largest step this tablet can do), Windows stays at {sw}x{sh}",
                 c.0,
                 c.1
             );
@@ -506,7 +506,7 @@ fn run_inner(cfg: &Config, adb: &Adb, serial: &str, launch: bool) -> Result<()> 
         Duration::from_secs(120),
     );
     crate::log!(
-        "Stream: {codec:?} über {encoder:?}, {sw}x{sh} @ {fps} fps, {} Mbit/s",
+        "Stream: {codec:?} by {encoder:?}, {sw}x{sh} @ {fps} fps, {} Mbit/s",
         bitrate / 1_000_000
     );
 
@@ -530,20 +530,20 @@ fn run_inner(cfg: &Config, adb: &Adb, serial: &str, launch: bool) -> Result<()> 
     LINK.set_sparse(!params.dup_frames);
     LINK.set_probing(params.probe);
     if params.probe {
-        crate::log!("Erstes Verbinden: Dekoder des Tablets wird geprüft");
+        crate::log!("First connection: testing the decoder of the tablet");
         // ohne Antwort (z. B. ältere App) nach 6 s normal weiter
         let generation = LINK.next_probe();
         std::thread::spawn(move || {
             std::thread::sleep(Duration::from_secs(6));
             if LINK.is_current_probe(generation) && LINK.probing() {
-                crate::log!("Dekoder-Prüfung ohne Ergebnis – gleichmäßiger Bildstrom");
+                crate::log!("Decoder test without a result, using a steady stream");
                 LINK.set_probing(false);
                 crate::state::request_reconnect();
             }
         });
     }
     if !params.dup_frames {
-        crate::log!("Bilder nur bei Änderungen (Dekoder des Tablets gibt jedes Bild sofort aus)");
+        crate::log!("Frames only on changes (the decoder of the tablet shows every frame at once)");
     }
     let ctx = Ctx {
         serial,
@@ -621,7 +621,7 @@ fn connect(cfg: &Config, adb: &Adb, serial: &str, launch: bool) -> Result<(TcpSt
 
     Ok(match connect_hello(cfg, launch) {
         Err(e) if e.downcast_ref::<NeedsToken>().is_some() => {
-            crate::log!("Tablet-App kennt das Sitzungsgeheimnis nicht – wird damit neu gestartet");
+            crate::log!("The app does not know the secret of this session and is started again with it");
             start_app(cfg, adb, serial)?;
             connect_hello(cfg, true)?
         }
@@ -645,7 +645,7 @@ fn pc_resolution(cfg: &Config) -> Option<(u32, u32)> {
 /// genau das), aber oft ungewollt – einmal darauf hinweisen, mit Knopf zum Erweitern.
 fn mirrored_notice() {
     use crate::i18n::tr;
-    crate::log!("Windows spiegelt den Tablet-Monitor („Duplizieren“) – das Tablet zeigt dasselbe wie der PC-Bildschirm");
+    crate::log!("Windows mirrors the tablet monitor (\"Duplicate\"), the tablet shows the same as the PC screen");
     crate::notify::once_with(
         "mirrored",
         tr(
@@ -684,7 +684,7 @@ fn attach_monitor(cfg: &Config, w: u32, h: u32, hz: u32) -> Result<(display::Vir
         std::thread::sleep(Duration::from_millis(300));
     };
     crate::log!(
-        "Virtueller Monitor: {} ({})",
+        "Virtual monitor: {} ({})",
         vd.device_name,
         vd.description
     );
@@ -697,18 +697,18 @@ fn attach_monitor(cfg: &Config, w: u32, h: u32, hz: u32) -> Result<(display::Vir
             Ok(()) => {
                 vd = display::wait_attached(&vd, Duration::from_secs(4));
                 crate::log!(
-                    "Tablet-Monitor war nicht Teil des Desktops – als erweiterter Bildschirm angehängt: {}",
+                    "The tablet monitor was not part of the desktop, attached as an extended screen: {}",
                     vd.attached
                 );
             }
-            Err(e) => crate::log!("Tablet-Monitor anhängen: {e:#}"),
+            Err(e) => crate::log!("Attaching the tablet monitor: {e:#}"),
         }
     }
     // Gespiegelt hängt das Tablet am Ausgang des PC-Bildschirms: dessen Auflösung und Lage
     // nicht anfassen (sonst bekäme der PC-Bildschirm die Auflösung des Tablets)
     if vd.mirrored {
         crate::log!(
-            "Tablet-Monitor wird gespiegelt (an {}) – Auflösung und Lage bleiben, wie Windows sie gewählt hat",
+            "The tablet monitor is mirrored (at {}); resolution and place stay as Windows chose them",
             vd.device_name
         );
         // … außer es ist noch die Tablet-Auflösung, die ältere Versionen dort eingestellt
@@ -717,9 +717,9 @@ fn attach_monitor(cfg: &Config, w: u32, h: u32, hz: u32) -> Result<(display::Vir
             if let Some((pw, ph)) = crate::vdd::mirror_fix((cw, ch), w, h, hz, pc_resolution(cfg)) {
                 match display::set_resolution(&vd.device_name, pw, ph) {
                     Ok(()) => crate::log!(
-                        "Gespiegelt in {cw}x{ch} (Seitenverhältnis des Tablets, PC-Bildschirm mit Balken) – auf die Auflösung des PC-Bildschirms {pw}x{ph} gestellt"
+                        "Mirrored in {cw}x{ch} (shape of the tablet, PC screen with bars), set to the resolution of the PC screen {pw}x{ph}"
                     ),
-                    Err(e) => crate::log!("Auflösung beim Spiegeln anpassen: {e:#}"),
+                    Err(e) => crate::log!("Changing the resolution for mirroring: {e:#}"),
                 }
             }
         }
@@ -745,7 +745,7 @@ fn attach_monitor(cfg: &Config, w: u32, h: u32, hz: u32) -> Result<(display::Vir
             break hm;
         }
         if Instant::now() > deadline {
-            crate::log!("{} ist nicht Teil des Desktops", vd.device_name);
+            crate::log!("{} is not part of the desktop", vd.device_name);
             return Err(NotExtended.into());
         }
         std::thread::sleep(Duration::from_millis(300));
@@ -771,7 +771,7 @@ fn pick_encoder(cfg: &Config, vd: &display::VirtualDisplay) -> (Encoder, Encoder
         .map(|g| encoder.vendor_id().unwrap_or(g.vendor_id));
     if let Some(g) = &render {
         crate::log!(
-            "Grafikchip des Tablet-Monitors: {} (0x{:04x}) → Aufnahme und {encoder:?} dort{}",
+            "Graphics chip of the tablet monitor: {} (0x{:04x}), capture and {encoder:?} there{}",
             g.name,
             g.vendor_id,
             if encoder != fallback_encoder {
@@ -817,7 +817,7 @@ impl Live {
     fn encoder_exited(&mut self, ctx: &Ctx, started: Instant) -> Result<()> {
         if crate::state::windows_ending() {
             // Windows hat ffmpeg beim Herunterfahren beendet – nicht neu starten
-            crate::log!("Windows wird beendet – Bildübertragung nicht neu gestartet");
+            crate::log!("Windows is shutting down, the picture is not started again");
             return Err(Disconnected.into());
         }
         // ffmpeg endet, weil Windows den Anzeige-Aufbau geändert hat (Duplizieren ↔
@@ -829,7 +829,7 @@ impl Live {
         if let Some(why) = topology_change(ctx.vd, &topology()) {
             // Flag setzen, damit der LayoutWatcher es nicht ein zweites Mal meldet
             if !TOPOLOGY_CHANGED.swap(true, std::sync::atomic::Ordering::SeqCst) {
-                crate::log!("Anzeige-Aufbau in Windows geändert ({why}) – Tablet wird neu verbunden");
+                crate::log!("Display layout changed in Windows ({why}), connecting the tablet again");
             }
             return Err(Disconnected.into());
         }
@@ -846,7 +846,7 @@ impl Live {
                 )
             );
         }
-        crate::log!("ffmpeg beendet – Neustart ({}/5)", self.restarts);
+        crate::log!("ffmpeg ended, starting again ({}/5)", self.restarts);
         // Aufnahme auf dem Grafikchip des Tablet-Monitors klappt nicht → zurück zur
         // bisherigen Wahl (Windows-Standard, Encoder des Hauptbildschirms)
         if self.restarts >= 2 && self.params.capture_gpu.is_some() {
@@ -855,7 +855,7 @@ impl Live {
                 self.params.encoder = ctx.fallback_encoder;
             }
             crate::log!(
-                "Aufnahme auf dem Grafikchip des Tablet-Monitors ausgeschaltet – weiter mit {:?}",
+                "Capture on the graphics chip of the tablet monitor switched off, going on with {:?}",
                 self.params.encoder
             );
         }
@@ -875,7 +875,7 @@ impl Live {
             self.params.fps = self.step.fps;
             self.restarts = 1;
             crate::log!(
-                "Hardware-Encoder startet nicht – weiter mit dem Software-Encoder: {}",
+                "The hardware encoder does not start, going on with the software encoder: {}",
                 self.step.label()
             );
         }
@@ -893,7 +893,7 @@ impl Live {
         // dann gilt ggf. ein neues Monitor-Handle
         if let Some(hm) = display::hmonitor_for(&ctx.vd.device_name) {
             if hm != self.params.hmonitor {
-                crate::log!("Tablet-Monitor neu erkannt");
+                crate::log!("Tablet monitor found again");
                 self.params.hmonitor = hm;
             }
         }
@@ -922,7 +922,7 @@ impl Live {
             let failed = self.step.label();
             self.idx += 1;
             if self.idx >= self.steps.len() {
-                crate::log!("Tablet kann {failed} nicht anzeigen ({reason}) – keine weitere Stufe");
+                crate::log!("The tablet cannot show {failed} ({reason}), no further step");
                 if self.cur.test_decoder_fail == 0 {
                     remember_fallback(ctx.serial, None, &ctx.sig);
                 }
@@ -937,7 +937,7 @@ impl Live {
                 remember_fallback(ctx.serial, Some(self.step.clone()), &ctx.sig);
             }
             crate::log!(
-                "Tablet kann {failed} nicht anzeigen ({reason}) – weiter mit {}",
+                "The tablet cannot show {failed} ({reason}), going on with {}",
                 self.step.label()
             );
         }
@@ -953,7 +953,7 @@ impl Live {
                 if dup {
                     "Wieder gleichmäßiger Bildstrom (Dekoder hält Bilder fest)"
                 } else {
-                    "Bilder nur bei Änderungen (Dekoder des Tablets gibt jedes Bild sofort aus)"
+                    "Frames only on changes (the decoder of the tablet shows every frame at once)"
                 }
             );
             self.params.dup_frames = dup;
@@ -988,9 +988,9 @@ impl Live {
             }
         }
         crate::log!(
-            "Neue Einstellungen: {} Mbit/s, Ton {}",
+            "New settings: {} Mbit/s, sound {}",
             self.params.bitrate / 1_000_000,
-            if self.cur.audio_enabled { "an" } else { "aus" }
+            if self.cur.audio_enabled { "on" } else { "off" }
         );
         Ok(())
     }
@@ -1124,9 +1124,9 @@ fn on_decoder_report(p: &[u8]) {
     };
     if LINK.probing() {
         crate::log!(
-            "Dekoder des Tablets geprüft: {}",
+            "Decoder of the tablet tested: {}",
             if prompt {
-                "gibt jedes Bild sofort aus"
+                "shows every frame at once"
             } else {
                 "hält Bilder fest"
             }
@@ -1135,7 +1135,7 @@ fn on_decoder_report(p: &[u8]) {
         LINK.set_probing(false);
         crate::state::request_reconnect(); // Prüfung beenden, passende Übertragungsart
     } else if !prompt && LINK.sparse() {
-        crate::log!("Ein Bild hing im Dekoder – zurück zum gleichmäßigen Bildstrom");
+        crate::log!("A frame got stuck in the decoder, back to a steady stream");
         store(false);
         crate::state::request_reconnect();
     }
@@ -1153,7 +1153,7 @@ fn on_key_request() {
         return;
     }
     *last = Some(Instant::now());
-    crate::log!("Tablet braucht ein Schlüsselbild – Encoder neu gestartet");
+    crate::log!("The tablet needs a key frame, encoder started again");
     crate::state::request_reconnect();
 }
 
@@ -1196,7 +1196,7 @@ fn resize(
     }
     if (sw, sh) != (params.width, params.height) {
         crate::log!(
-            "Auflösung des Tablet-Monitors: {sw}x{sh} (vorher {}x{})",
+            "Resolution of the tablet monitor: {sw}x{sh} (was {}x{})",
             params.width,
             params.height
         );
@@ -1220,7 +1220,7 @@ fn stream_fps(cfg: &Config, hello: &Hello, step: &Step, size: (u32, u32)) -> u32
 fn log_fps(step: &Step, size: (u32, u32), fps: u32) {
     if fps > step.fps {
         crate::log!(
-            "Bildrate bei {}x{}: {fps} statt {} – der Decoder schafft bei dieser Größe mehr",
+            "Frame rate at {}x{}: {fps} instead of {}, the decoder can do more at this size",
             size.0,
             size.1,
             step.fps
@@ -1246,8 +1246,8 @@ struct InputReader {
 impl InputReader {
     /// `tablet`: Größe des Tablet-Displays (Touch/Stift auf den Bildbereich umrechnen).
     fn start(sock: &TcpStream, vd: display::VirtualDisplay, tablet: (u32, u32)) -> Result<Self> {
-        let mut rd = sock.try_clone().context("Video-Verbindung")?;
-        let keep = sock.try_clone().context("Video-Verbindung")?;
+        let mut rd = sock.try_clone().context("video connection")?;
+        let keep = sock.try_clone().context("video connection")?;
         crate::camera::session_started();
         std::thread::spawn(move || {
             let mut injector: Option<crate::input::Injector> = None;
@@ -1265,7 +1265,7 @@ impl InputReader {
                             std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
                         ) {
                             crate::log!(
-                                "Tablet meldet sich seit {} s nicht – Verbindung wird beendet",
+                                "The tablet has been silent for {} s, closing the connection",
                                 IDLE.as_secs()
                             );
                         }
@@ -1303,9 +1303,9 @@ impl InputReader {
                     crate::proto::T_KEY_REQUEST => on_key_request(),
                     crate::proto::T_SELFTEST => match crate::proto::self_test_lines(&p) {
                         Some(lines) if !lines.is_empty() => {
-                            crate::log!("Tablet-Selbsttest:\n{}", lines.join("\n"));
+                            crate::log!("Self-test of the tablet:\n{}", lines.join("\n"));
                         }
-                        _ => crate::log!("Tablet-Selbsttest unlesbar ({} Bytes) – ignoriert", p.len()),
+                        _ => crate::log!("Self-test of the tablet not readable ({} bytes), ignored", p.len()),
                     },
                     _ => {}
                 }
@@ -1389,10 +1389,10 @@ pub fn system_ending_soon(closing_us: bool) {
     ) {
         Ok(_) => {
             SLEPT_FOR_ENDING.store(true, Ordering::SeqCst);
-            crate::log!("Windows wird beendet – Tablet-Display aus");
+            crate::log!("Windows is shutting down, tablet display off");
         }
         Err(e) => {
-            crate::log!("Windows wird beendet – Tablet-Display ließ sich nicht ausschalten: {e:#}")
+            crate::log!("Windows is shutting down, the tablet display could not be switched off: {e:#}")
         }
     }
 }
@@ -1412,7 +1412,7 @@ pub fn system_ending_cancelled() {
     if !SLEPT_FOR_ENDING.swap(false, Ordering::SeqCst) {
         return;
     }
-    crate::log!("Herunterfahren abgebrochen – Tablet-Display wieder an");
+    crate::log!("Shutdown cancelled, tablet display on again");
     if let Some((_, serial)) = ACTIVE.lock().ok().and_then(|g| g.clone()) {
         std::thread::spawn(move || {
             let _ = Adb::shell_direct(
@@ -1450,14 +1450,14 @@ impl PowerWatcher {
                     };
                     match adb.on(&serial, &["shell", "input", "keyevent", key]) {
                         Ok(_) => crate::log!(
-                            "Tablet-Display {}",
+                            "Tablet display {}",
                             if dark {
-                                "aus (PC-Bildschirm aus/gesperrt)"
+                                "off (PC screen off or locked)"
                             } else {
                                 "wieder an"
                             }
                         ),
-                        Err(e) => crate::log!("Tablet-Display schalten: {e:#}"),
+                        Err(e) => crate::log!("Switching the tablet display: {e:#}"),
                     }
                 }
                 std::thread::sleep(Duration::from_millis(300));
@@ -1489,11 +1489,11 @@ fn detached_by_windows() -> bool {
 /// Duplizieren), geht das Display an und es wird neu verbunden. Endet immer mit Err.
 fn wait_detached(adb: &Adb, serial: &str, sock: &mut TcpStream) -> Result<()> {
     crate::log!(
-        "Windows zeigt nur den PC-Bildschirm – Tablet-Bild aus, bis der Tablet-Monitor wieder angezeigt wird (Windows-Taste + P)"
+        "Windows only uses the PC screen; tablet picture off until the tablet monitor is back (Windows key + P)"
     );
     let key = |k: &str| {
         if let Err(e) = adb.on(serial, &["shell", "input", "keyevent", k]) {
-            crate::log!("Tablet-Display schalten: {e:#}");
+            crate::log!("Switching the tablet display: {e:#}");
         }
     };
     key("KEYCODE_SLEEP");
@@ -1514,7 +1514,7 @@ fn wait_detached(adb: &Adb, serial: &str, sock: &mut TcpStream) -> Result<()> {
             }
         }
         if !detached_by_windows() {
-            crate::log!("Tablet-Monitor wird wieder angezeigt – Tablet wird neu verbunden");
+            crate::log!("The tablet monitor is back, connecting the tablet again");
             break Disconnected.into();
         }
     };
@@ -1588,7 +1588,7 @@ impl LayoutWatcher {
                 if topo_last == Some(topo.clone()) {
                     if let Some(why) = topology_change(&vd, &topo) {
                         if !TOPOLOGY_CHANGED.swap(true, Ordering::SeqCst) {
-                            crate::log!("Anzeige-Aufbau in Windows geändert ({why}) – Tablet wird neu verbunden");
+                            crate::log!("Display layout changed in Windows ({why}), connecting the tablet again");
                             crate::state::request_reconnect();
                         }
                     }
@@ -1615,7 +1615,7 @@ impl LayoutWatcher {
                             free = saved.is_none_or(|s| s == p);
                             if !free {
                                 crate::log!(
-                                    "Tablet-Monitor liegt nicht an der gemerkten Stelle – die gemerkte bleibt, bis du ihn verschiebst"
+                                    "The tablet monitor is not at its remembered place; the remembered one stays until you move it"
                                 );
                             }
                         }
@@ -1635,7 +1635,7 @@ impl LayoutWatcher {
                     }
                     crate::config::update(|c| c.display_position = Some(p));
                     crate::log!(
-                        "Position des Tablet-Monitors gemerkt: {},{} ({}x{})",
+                        "Place of the tablet monitor remembered: {},{} ({}x{})",
                         p.x,
                         p.y,
                         p.width,

@@ -174,6 +174,8 @@ export function PanelPage() {
   return <iframe className="editor" src="/" title={t('Редактор панели')} />;
 }
 
+const THEMES: Record<string, string> = { hearth: 'Камин', dusk: 'Сумерки', linen: 'Лён' };
+
 // --- Program --------------------------------------------------------------------------------
 
 export function ProgramPage({ state, host, act }: PageProps) {
@@ -186,6 +188,17 @@ export function ProgramPage({ state, host, act }: PageProps) {
           <button type="button" onClick={() => void act('folder')}>{t('Открыть')}</button>
         </Row>
         <Row label={t('Версия')} hint={state.tablet?.app ? `${t('приложение на планшете')}: ${state.tablet.app}` : undefined}><span className="value">{host.version}</span></Row>
+      </Card>
+      <Card title={t('Оформление')} note={t('Одно на окно, панель и меню планшета.')}>
+        <div className="themes" role="radiogroup" aria-label={t('Оформление')}>
+          {state.theme.all.map((x) => (
+            <label key={x.id}>
+              <input type="radio" name="theme" checked={x.id === state.theme.now.id} onChange={() => void act('theme', x.id)} />
+              <span className="room" style={{ backgroundImage: `url("/tableston/wall-${x.id}.jpg")`, ['--a' as string]: x.colors.accent }}><i style={{ background: x.colors.card }} /></span>
+              <span>{t(THEMES[x.id] ?? x.id)}</span>
+            </label>
+          ))}
+        </div>
       </Card>
       <Card title={t('О программе')} note={t('Свободная программа, лицензия GPL-3.0. Без гарантий.')}>
         <ul className="credits">

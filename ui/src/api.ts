@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { wear } from './theme';
 
 export type Mode = 'PANEL' | 'MONITOR' | 'BOTH';
 
@@ -43,7 +44,10 @@ export interface Tablet {
   mode: Mode | null;
 }
 
+export interface Theme { id: string; light: boolean; colors: Record<string, string> }
+
 export interface State {
+  theme: { now: Theme; all: Theme[] };
   host: Host | null;
   tablet: Tablet | null;
   dictation: { installed: boolean };
@@ -60,6 +64,7 @@ export function useTableston() {
   const [error, setError] = useState('');
   // answers that were on their way before a click must not undo what the click shows
   const round = useRef(0);
+  const known = useRef<State | null>(null);
 
   const load = useCallback(async () => {
     const mine = ++round.current;
@@ -67,6 +72,8 @@ export function useTableston() {
       const r = await fetch('api/state', { headers: HEADERS, cache: 'no-store' });
       const s = (await r.json()) as State;
       if (mine !== round.current) return;
+      wear(s.theme.now);
+      known.current = s;
       setState(s);
       setLost(!s.host);
     } catch {
@@ -85,6 +92,11 @@ export function useTableston() {
   const act: Act = useCallback(async (what, value, key) => {
     round.current++;
     // show the new value at once, the next answer confirms it
+    if (what === 'theme') {
+      const now = known.current?.theme.all.find((x) => x.id === value);
+      if (now) wear(now);
+      setState((s) => (s && now ? { ...s, theme: { ...s.theme, now } } : s));
+    }
     setState((s) => {
       if (!s?.host) return s;
       if (what === 'set' && key) return { ...s, host: { ...s.host, settings: { ...s.host.settings, [key]: value } } };

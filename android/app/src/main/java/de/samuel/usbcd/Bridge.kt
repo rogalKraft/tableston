@@ -274,6 +274,7 @@ object Bridge {
                     line == "ping" -> c.send("pong")
                     line.startsWith("voice ") -> onVoice?.invoke(line.drop(6))
                     line.startsWith("code ") -> onPanelCode?.invoke(line.drop(5))
+                    line.startsWith("theme ") -> Look.take(line.drop(6))
                     line.startsWith("mode ") -> onMode?.invoke(line.drop(5))
                     // said <номер> <текст> | unsaid <номер>
                     line.startsWith("said ") || line.startsWith("unsaid ") -> {

@@ -265,7 +265,7 @@ pub fn init() {
         );
         let n = notifier();
         if n.is_none() {
-            crate::log!("Windows-Benachrichtigungen nicht verfügbar – nutze Info-Blasen");
+            crate::log!("Windows notifications not available, using balloons");
         }
         let logo = logo_path().exists().then(|| file_uri(&logo_path()));
         let mut warned = false;
@@ -275,7 +275,7 @@ pub fn init() {
                 .is_some_and(|n| show_winrt(n, &build_xml(&t, logo.as_deref())));
             if !ok {
                 if !warned && n.is_some() {
-                    crate::log!("Benachrichtigung nicht anzeigbar – nutze Info-Blase");
+                    crate::log!("Notification cannot be shown, using a balloon");
                     warned = true;
                 }
                 crate::tray::balloon_fallback(&t.title, &t.text);
@@ -389,7 +389,7 @@ pub fn once_with(
         g.retain(|(k, _)| k != key);
         g.push((key.to_string(), std::time::Instant::now()));
     }
-    crate::log!("Hinweis: {title} – {}", text.replace('\n', " "));
+    crate::log!("Notice: {title} – {}", text.replace('\n', " "));
     // Fehler mit Ton und „Log öffnen“, Statusmeldungen leise
     let problem = matches!(
         key,

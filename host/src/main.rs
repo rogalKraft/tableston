@@ -90,7 +90,7 @@ fn admin_command(args: &[String]) -> bool {
                 )
             };
             if let Err(e) = audio::restore_system() {
-                log!("Audio zurücksetzen: {e:#}");
+                log!("Resetting audio: {e:#}");
             }
             true
         }
@@ -99,7 +99,7 @@ fn admin_command(args: &[String]) -> bool {
             match driver::install(&args[1], &args[2]) {
                 Ok(reboot) => {
                     log!(
-                        "Treiber {} installiert{}",
+                        "Driver {} installed{}",
                         args[2],
                         if reboot { " (Neustart nötig)" } else { "" }
                     );
@@ -118,7 +118,7 @@ fn admin_command(args: &[String]) -> bool {
         Some("--remove-device") if args.len() >= 2 => {
             admin_log("setup.log");
             let n = driver::remove(&args[1]);
-            log!("{n} Gerät(e) {} entfernt", args[1]);
+            log!("{n} device(s) {} removed", args[1]);
             true
         }
         _ => false,
@@ -214,11 +214,11 @@ fn main() {
         return;
     }
 
-    log!("Tableston {} gestartet", env!("CARGO_PKG_VERSION"));
+    log!("Tableston {} started", env!("CARGO_PKG_VERSION"));
     if first == Some(autostart::LOGON_ARG) {
         match autostart::secs_since_logon() {
-            Some(s) => log!("Autostart: {s:.1} s nach der Windows-Anmeldung gestartet"),
-            None => log!("Autostart: gestartet"),
+            Some(s) => log!("Autostart: started {s:.1} s after the Windows sign-in"),
+            None => log!("Autostart: started"),
         }
     }
     notify::init();
@@ -241,12 +241,12 @@ fn main() {
     tray::run(false); // blockiert bis „Beenden“
     state::set_shutdown();
     services::stop();
-    log!("Tableston wird beendet …");
+    log!("Tableston is closing …");
     let t = Instant::now();
     while !worker.is_finished() && t.elapsed() < Duration::from_secs(8) {
         std::thread::sleep(Duration::from_millis(100));
     }
-    log!("Tableston beendet");
+    log!("Tableston closed");
 }
 
 fn single_instance() -> bool {
@@ -281,7 +281,7 @@ fn prepare(cfg: &Config) {
             log!("Hilfsdienst {v} erreichbar");
             if cfg.disable_display_when_unplugged {
                 if let Err(e) = helper::vdd_off() {
-                    log!("Monitor ausschalten: {e:#}");
+                    log!("Switching the monitor off: {e:#}");
                 }
             }
             wallpaper::remember();

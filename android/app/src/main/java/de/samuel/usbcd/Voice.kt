@@ -4,7 +4,6 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.pm.PackageManager
-import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.media.AudioFormat
 import android.media.AudioRecord
@@ -24,15 +23,15 @@ import kotlin.concurrent.thread
  * и текст печатается туда, где стоит курсор. На планшете ничего не сохраняется.
  */
 class Voice(private val activity: Activity) {
-    private val status = text(17f, TEXT)
-    private val done = text(16f, ACCENT).apply { setText(R.string.voice_done); setOnClickListener { finish() } }
-    private val cancel = text(16f, MUTED).apply { setText(R.string.voice_cancel); setOnClickListener { stop() } }
+    private val status = text(17f, Look.text)
+    private val done = text(16f, Look.accent).apply { setText(R.string.voice_done); setOnClickListener { finish() } }
+    private val cancel = text(16f, Look.soft).apply { setText(R.string.voice_cancel); setOnClickListener { stop() } }
 
     /** Плашка сверху: состояние и кнопки */
     val view = LinearLayout(activity).apply {
         gravity = Gravity.CENTER_VERTICAL
         setPadding(dp(22), 0, dp(10), 0)
-        background = GradientDrawable().apply { setColor(CARD); cornerRadius = dp(28).toFloat() }
+        background = GradientDrawable().apply { setColor(Look.card); cornerRadius = dp(28).toFloat() }
         isClickable = true
         visibility = View.GONE
         addView(status)
@@ -41,6 +40,13 @@ class Voice(private val activity: Activity) {
             b.setPadding(dp(16), 0, dp(16), 0)
             addView(b, LinearLayout.LayoutParams(-2, -1))
         }
+    }
+
+    fun restyle() {
+        view.background = GradientDrawable().apply { setColor(Look.card); cornerRadius = dp(28).toFloat() }
+        status.setTextColor(Look.text)
+        done.setTextColor(Look.accent)
+        cancel.setTextColor(Look.soft)
     }
 
     @Volatile private var recording = false
@@ -179,10 +185,6 @@ class Voice(private val activity: Activity) {
         const val REQUEST = 8
         private const val RATE = 16000
         private const val MAX_SECONDS = 300
-        private val CARD = Color.rgb(49, 33, 25)
-        private val TEXT = Color.rgb(248, 235, 221)
-        private val MUTED = Color.rgb(201, 171, 147)
-        private val ACCENT = Color.rgb(240, 160, 96)
 
         /** PCM 16 бит, 16 кГц, моно → WAV */
         fun wav(pcm: ByteArray): ByteArray = ByteBuffer.allocate(44 + pcm.size).order(ByteOrder.LITTLE_ENDIAN).apply {

@@ -236,7 +236,7 @@ pub fn restore_later() {
         })
         .flatten();
         if let Some(n) = done.filter(|n| *n > 0) {
-            crate::log!("Hintergrundbild auf {n} Bildschirm(en) wiederhergestellt");
+            crate::log!("Wallpaper restored on {n} screen(s)");
         }
     });
 }

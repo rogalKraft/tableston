@@ -3,6 +3,8 @@
 //!
 //!   GET  /tableston/api/state   everything the pages show
 //!   GET  /tableston/api/dictation   for its page only, it asks Hex
+//!   GET  /tableston/api/widgets
+//!   POST /tableston/api/widget  a package; the answer says what it wants
 //!   POST /tableston/api/do      {"do": …, "key": …, "value": …}
 //!
 //! Both need the header "X-Tableston: 1". A foreign web page cannot send it without asking us
@@ -14,6 +16,10 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
 
 const MAX_BODY: usize = 64 * 1024;
+const MAX_WIDGET: usize = 16 << 20;
+
+/// A widget that waits for the answer of the user: token, file
+static WAITING: std::sync::Mutex<Option<(String, std::path::PathBuf)>> = std::sync::Mutex::new(None);
 
 pub struct Answer {
     pub status: &'static str,
@@ -37,7 +43,6 @@ const FILES: &[(&str, &str, &[u8])] = &[
     page!("index.html", "text/html; charset=utf-8"),
     page!("app.js", "text/javascript; charset=utf-8"),
     page!("app.css", "text/css; charset=utf-8"),
-    page!("hearth.jpg", "image/jpeg"),
 ];
 
 /// `rest`: bytes of the body that came together with the head.
@@ -46,6 +51,10 @@ pub async fn serve(s: &mut TcpStream, head: &str, rest: &[u8]) -> Result<Answer>
     let (method, target) = (first.next().unwrap_or(""), first.next().unwrap_or(""));
     let path = target.split('?').next().unwrap_or("").strip_prefix("/tableston/").unwrap_or("");
     let Some(call) = path.strip_prefix("api/") else {
+        // wall-<theme>.jpg
+        if let Some(w) = path.strip_prefix("wall-").and_then(|n| crate::theme::wall(n.strip_suffix(".jpg")?)) {
+            return Ok(Answer { status: "200 OK", kind: "image/jpeg", body: w.to_vec() });
+        }
         let name = if path.is_empty() { "index.html" } else { path };
         return Ok(match FILES.iter().find(|(n, ..)| *n == name) {
             Some((_, kind, body)) if method == "GET" => Answer { status: "200 OK", kind, body: body.to_vec() },
@@ -59,13 +68,13 @@ pub async fn serve(s: &mut TcpStream, head: &str, rest: &[u8]) -> Result<Answer>
     let r = match (method, call) {
         ("GET", "state") => Ok(state().await),
         ("GET", "dictation") => Ok(crate::dictation::state().await),
+        ("GET", "widgets") => blocking(crate::widget::all).await,
+        ("POST", "widget") => match body(s, header("content-length"), rest, MAX_WIDGET).await {
+            Ok(b) => blocking(move || look(&b)).await,
+            Err(e) => Err(e),
+        },
         ("POST", "do") => {
-            let n: usize = header("content-length").and_then(|v| v.parse().ok()).filter(|n| *n <= MAX_BODY).context("length")?;
-            let mut body = rest.to_vec();
-            body.truncate(n);
-            let have = body.len();
-            body.resize(n, 0);
-            tokio::time::timeout(Duration::from_secs(5), s.read_exact(&mut body[have..])).await??;
+            let body = body(s, header("content-length"), rest, MAX_BODY).await?;
             match serde_json::from_slice(&body) {
                 Ok(v) => act(&v).await,
                 Err(e) => Err(e.into()),
@@ -79,11 +88,70 @@ pub async fn serve(s: &mut TcpStream, head: &str, rest: &[u8]) -> Result<Answer>
     })
 }
 
+async fn body(s: &mut TcpStream, length: Option<&str>, rest: &[u8], max: usize) -> Result<Vec<u8>> {
+    let n: usize = length.and_then(|v| v.parse().ok()).context("length")?;
+    if n > max {
+        bail!("too large");
+    }
+    let mut body = rest.to_vec();
+    body.truncate(n);
+    let have = body.len();
+    body.resize(n, 0);
+    tokio::time::timeout(Duration::from_secs(20), s.read_exact(&mut body[have..])).await??;
+    Ok(body)
+}
+
+async fn blocking<T: Send + 'static>(work: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
+    tokio::task::spawn_blocking(work).await?
+}
+
+fn waiting() -> std::sync::MutexGuard<'static, Option<(String, std::path::PathBuf)>> {
+    WAITING.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Keeps the package until the user has decided and tells what it wants.
+fn look(package: &[u8]) -> Result<Value> {
+    drop_waiting();
+    let mut k = [0u8; 16];
+    getrandom::getrandom(&mut k).map_err(|e| anyhow::anyhow!("random: {e}"))?;
+    let token = crate::hex(&k);
+    let file = std::env::temp_dir().join(format!("tableston-{token}.icuewidget"));
+    std::fs::write(&file, package)?;
+    *waiting() = Some((token.clone(), file.clone()));
+    let mut about = crate::widget::look(&file).inspect_err(|_| drop_waiting())?;
+    about["token"] = token.into();
+    Ok(about)
+}
+
+fn drop_waiting() {
+    if let Some((_, file)) = waiting().take() {
+        let _ = std::fs::remove_file(file);
+    }
+}
+
+fn widget(what: &str, key: &str, value: &Value) -> Result<()> {
+    let on = || value.as_bool().context("true or false");
+    match what {
+        "install" => {
+            let allow = on()?;
+            let file = waiting().as_ref().filter(|(t, _)| t == key).map(|(_, f)| f.clone()).context("choose the file again")?;
+            let r = crate::widget::put(&file, allow);
+            drop_waiting();
+            r
+        }
+        "show" => crate::widget::show(key, on()?),
+        "set" => crate::widget::set(key, value["name"].as_str().unwrap_or(""), &value["value"]),
+        "remove" => crate::widget::remove(key),
+        _ => bail!("unknown request"),
+    }
+}
+
 async fn state() -> Value {
     let host = host(&json!({ "do": "state" })).await.unwrap_or(Value::Null);
     json!({
         "host": host,
         "tablet": crate::link::tablet(),
+        "theme": crate::theme::state(),
         "dictation": { "installed": crate::dictation::installed() },
     })
 }
@@ -91,6 +159,13 @@ async fn state() -> Value {
 async fn act(r: &Value) -> Result<Value> {
     if r["do"] == "dictation" {
         return crate::dictation::act(r["key"].as_str().unwrap_or(""), &r["value"]).await.map(|()| Value::Null);
+    }
+    if let Some(what) = r["do"].as_str().and_then(|d| d.strip_prefix("widget-")) {
+        let (what, key, value) = (what.to_string(), r["key"].as_str().unwrap_or("").to_string(), r["value"].clone());
+        return blocking(move || widget(&what, &key, &value)).await.map(|()| Value::Null);
+    }
+    if r["do"] == "theme" {
+        return crate::theme::set(r["value"].as_str().unwrap_or("")).await.map(|()| Value::Null);
     }
     let run = |name: &str| crate::actions::run(name).map_err(anyhow::Error::msg).map(|()| Value::Null);
     match (r["do"].as_str().unwrap_or(""), r["value"].as_str().unwrap_or("")) {

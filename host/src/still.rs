@@ -93,7 +93,7 @@ impl Stills {
                 Ok(None) | Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                     self.pending = None;
                     self.enabled = false;
-                    crate::log!("Standbilder verlustfrei: Aufnahme klappt nicht – für diese Übertragung aus");
+                    crate::log!("Lossless stills: capture does not work, off for this session");
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => {}
             }

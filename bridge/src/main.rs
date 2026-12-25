@@ -13,6 +13,7 @@ mod host;
 mod link;
 mod settings;
 mod shim;
+mod theme;
 mod ui;
 mod voice;
 mod widget;

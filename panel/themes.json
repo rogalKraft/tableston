@@ -1,0 +1,20 @@
+[
+  {
+    "id": "hearth",
+    "light": false,
+    "colors": { "back": "#1d120d", "card": "#312119", "raised": "#46301f", "text": "#f8ebdd", "soft": "#c9ab93", "accent": "#f0a060", "ink": "#2a170b", "clay": "#b5623a", "good": "#a9c08c" },
+    "panel": { "base": "umber", "accent": "#f0a060", "block": { "t": "#f8ebdd", "m": "#c9ab93", "l": "rgba(255,220,185,.18)", "a": "#f0a060", "b": "#d9c27a", "cozy": true } }
+  },
+  {
+    "id": "dusk",
+    "light": false,
+    "colors": { "back": "#1d2233", "card": "#2a3047", "raised": "#3b4260", "text": "#f3eee6", "soft": "#b3b4c6", "accent": "#f2c078", "ink": "#2b1e08", "clay": "#8d7cc0", "good": "#a5c79b" },
+    "panel": { "base": "slate", "accent": "#f2c078", "block": { "t": "#f3eee6", "m": "#b3b4c6", "l": "rgba(225,225,255,.17)", "a": "#f2c078", "b": "#b7a6e6", "cozy": true } }
+  },
+  {
+    "id": "linen",
+    "light": true,
+    "colors": { "back": "#eadbc4", "card": "#fbf4e6", "raised": "#ecdcc3", "text": "#35291f", "soft": "#6f5c49", "accent": "#a4532f", "ink": "#fff8ef", "clay": "#6f8052", "good": "#4d6a34" },
+    "panel": { "base": "paper", "accent": "#a4532f", "block": { "t": "#35291f", "m": "#6f5c49", "l": "rgba(80,50,20,.17)", "a": "#b5623a", "b": "#6f8052", "cozy": true, "light": true } }
+  }
+]

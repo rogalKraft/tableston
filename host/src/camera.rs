@@ -309,7 +309,7 @@ pub fn labels(cams: &[CamChoice]) -> Vec<String> {
 
 pub fn on_tablet_cameras(payload: &[u8]) {
     let Some(cams) = parse_cameras(payload) else {
-        crate::log!("Webcam: Kameraliste vom Tablet unlesbar – ignoriert");
+        crate::log!("Webcam: camera list of the tablet not readable, ignored");
         return;
     };
     let selected = crate::session::active_serial().and_then(|serial| {
@@ -331,7 +331,7 @@ pub fn on_tablet_cameras(payload: &[u8]) {
         .collect();
     let chosen = effective(&cams, selected.as_deref()).map(|c| c.id.clone());
     crate::log!(
-        "Webcam: Kameras am Tablet: {} – für die Webcam: {}",
+        "Webcam: cameras of the tablet: {}; for the webcam: {}",
         if text.is_empty() {
             "keine".to_string()
         } else {
@@ -367,7 +367,7 @@ pub fn choose(id: &str) {
         }
     });
     with(|s| s.selected = Some(id.to_string()));
-    crate::log!("Webcam: Kamera {id} gewählt");
+    crate::log!("Webcam: camera {id} chosen");
 }
 
 /// T_CAM_STATE vom Tablet: {"state": "on"|"off"|"asking"|"denied"|"none"|"error", …}
@@ -380,7 +380,7 @@ pub fn on_tablet_state(payload: &[u8]) {
         "on" => {
             let (w, h, r) = (num("width"), num("height"), num("rotation"));
             if !(16..=4096).contains(&w) || !(16..=4096).contains(&h) || r % 90 != 0 || r >= 360 {
-                crate::log!("Webcam: ungültige Angaben vom Tablet: {w}x{h}, {r}°");
+                crate::log!("Webcam: bad data from the tablet: {w}x{h}, {r}°");
                 TabletCam::Error
             } else {
                 TabletCam::On {
@@ -396,7 +396,7 @@ pub fn on_tablet_state(payload: &[u8]) {
         "none" => TabletCam::NoFrontCamera,
         _ => TabletCam::Error,
     };
-    crate::log!("Webcam: Tablet meldet {state:?}");
+    crate::log!("Webcam: tablet reports {state:?}");
     if state == TabletCam::Denied {
         crate::notify::once(
             "camdenied",
@@ -559,7 +559,7 @@ fn start_decoder(rotation: u32) {
     let mut child = match child {
         Ok(c) => c,
         Err(e) => {
-            crate::log!("Webcam: FFmpeg startet nicht: {e}");
+            crate::log!("Webcam: FFmpeg does not start: {e}");
             return;
         }
     };
@@ -597,11 +597,11 @@ fn start_decoder(rotation: u32) {
                 .map_while(Result::ok)
                 .take(50)
             {
-                crate::log!("Webcam-FFmpeg: {line}");
+                crate::log!("Webcam FFmpeg: {line}");
             }
         });
     }
-    crate::log!("Webcam: Bild vom Tablet wird dekodiert (Drehung {rotation}°)");
+    crate::log!("Webcam: decoding the tablet's picture (rotation {rotation}°)");
     with(|s| {
         // gespeicherte SPS/PPS zuerst, dann ab dem nächsten Schlüsselbild
         if !s.codec_config.is_empty() {
@@ -722,7 +722,7 @@ fn manager() {
         if enabled && cam.is_none() && !failed_for {
             match dll::start(camera_name()) {
                 Ok(c) => {
-                    crate::log!("Webcam „{}“ angelegt", camera_name());
+                    crate::log!("Webcam \"{}\" created", camera_name());
                     cam = Some(c);
                     with(|s| s.created = true);
                     if !pipe_started {
@@ -775,7 +775,7 @@ fn manager() {
                 s.created = false;
                 s.consumer = false;
             });
-            crate::log!("Webcam entfernt");
+            crate::log!("Webcam removed");
         }
     }
 }
@@ -923,7 +923,7 @@ fn pipe_server() {
         )
     } == 0
     {
-        crate::log!("Webcam: Sicherheitsbeschreibung ungültig");
+        crate::log!("Webcam: bad security descriptor");
         return;
     }
     let sa = SECURITY_ATTRIBUTES {
@@ -956,7 +956,7 @@ fn pipe_server() {
             let e = unsafe { GetLastError() };
             if !warned {
                 warned = true;
-                crate::log!("Webcam: Pipe belegt oder nicht anlegbar (Fehler {e})");
+                crate::log!("Webcam: pipe in use or cannot be created (error {e})");
                 if e == ERROR_ACCESS_DENIED {
                     crate::notify::once(
                         "security",
@@ -976,7 +976,7 @@ fn pipe_server() {
         let connected = unsafe { ConnectNamedPipe(pipe, null_mut()) } != 0
             || unsafe { GetLastError() } == ERROR_PIPE_CONNECTED;
         if connected && with(|s| s.enabled && s.created) && !crate::state::shutdown() {
-            crate::log!("Webcam: eine App benutzt die Kamera");
+            crate::log!("Webcam: a program uses the camera");
             // Tablet-Kamera läuft evtl. noch (App hat kurz neu verbunden) → gleich dekodieren
             let running = with(|s| {
                 s.consumer = true;
@@ -1022,7 +1022,7 @@ fn pipe_server() {
                 s.decoder = None; // FFmpeg beenden, keine Kamerabilder mehr annehmen
                 s.latest = None;
             });
-            crate::log!("Webcam: keine App benutzt die Kamera mehr");
+            crate::log!("Webcam: no program uses the camera any more");
         }
         unsafe {
             DisconnectNamedPipe(pipe);
@@ -1125,7 +1125,7 @@ fn load_fonts() {
                 AddFontMemResourceEx(f.as_ptr().cast(), f.len() as u32, std::ptr::null(), &n)
             };
             if h.is_null() {
-                crate::log!("Webcam: Schrift nicht ladbar – nutze Segoe UI");
+                crate::log!("Webcam: font cannot be loaded, using Segoe UI");
             }
         }
     });
