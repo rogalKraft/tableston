@@ -1,0 +1,331 @@
+package de.samuel.usbcd
+
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.app.ActivityManager
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ResolveInfo
+import android.graphics.Color
+import android.graphics.drawable.Drawable
+import android.graphics.drawable.GradientDrawable
+import android.net.http.SslError
+import android.provider.Settings
+import android.util.Log
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.CookieManager
+import android.webkit.SslErrorHandler
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.BaseAdapter
+import android.widget.FrameLayout
+import android.widget.GridView
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.TextView
+import java.security.MessageDigest
+import kotlin.concurrent.thread
+
+/**
+ * Tableston: оболочка вокруг экрана ПК.
+ * - режимы: панель (PhoneBox в WebView), монитор, вместе
+ * - меню свайпом от правого края, список приложений Android, закрепление экрана
+ *
+ * [stage] – область с картинкой ПК; оболочка только меняет её размер.
+ */
+class Shell(private val activity: Activity, private val root: FrameLayout, private val stage: View) {
+    enum class Mode { PANEL, MONITOR, BOTH }
+
+    private class App(val label: String, val icon: Drawable, val info: ResolveInfo)
+
+    private val prefs = activity.getSharedPreferences("shell", Context.MODE_PRIVATE)
+    private var mode = Mode.entries.firstOrNull { it.name == prefs.getString("mode", null) } ?: Mode.BOTH
+
+    private val panel = WebView(activity)
+    private val panelNote = label(18f, TEXT).apply { gravity = Gravity.CENTER }
+    private val panelBox = FrameLayout(activity).apply { setBackgroundColor(BG) }
+    private val menu = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+    private val scrim = FrameLayout(activity).apply { setBackgroundColor(Color.argb(120, 0, 0, 0)); visibility = View.GONE }
+    private val drawer = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
+    private var apps = emptyList<App>()
+    private var panelFailed = false
+
+    // до init: setupDrawer() уже использует адаптер
+    private val adapter = object : BaseAdapter() {
+        override fun getCount() = apps.size
+        override fun getItem(i: Int) = apps[i]
+        override fun getItemId(i: Int) = i.toLong()
+        override fun getView(i: Int, old: View?, parent: ViewGroup): View {
+            val cell = old as? LinearLayout ?: LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL
+                setPadding(dp(4), dp(14), dp(4), dp(14))
+                addView(ImageView(activity), LinearLayout.LayoutParams(dp(56), dp(56)))
+                addView(label(14f, TEXT).apply { gravity = Gravity.CENTER; maxLines = 1 },
+                    LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+            }
+            (cell.getChildAt(0) as ImageView).setImageDrawable(apps[i].icon)
+            (cell.getChildAt(1) as TextView).text = apps[i].label
+            return cell
+        }
+    }
+
+    init {
+        setupPanel()
+        root.addView(panelBox)
+
+        scrim.setOnClickListener { closeOverlays() }
+        menu.background = round(CARD, 26)
+        menu.setPadding(dp(12), dp(12), dp(12), dp(12))
+        menu.isClickable = true
+        scrim.addView(menu, FrameLayout.LayoutParams(dp(250), -2, Gravity.CENTER_VERTICAL or Gravity.END).apply { rightMargin = dp(20) })
+        root.addView(scrim, FrameLayout.LayoutParams(-1, -1))
+
+        setupDrawer()
+        root.addView(drawer, FrameLayout.LayoutParams(-1, -1))
+        root.addOnLayoutChangeListener { _, l, t, r, b, ol, ot, or, ob ->
+            if (r - l != or - ol || b - t != ob - ot) root.post { layout() }
+        }
+        layout()
+        loadPanel()
+    }
+
+    // --- Режимы -------------------------------------------------------------------
+
+    fun setMode(m: Mode) {
+        mode = m
+        prefs.edit().putString("mode", m.name).apply()
+        closeOverlays()
+        layout()
+    }
+
+    private fun layout() {
+        val w = root.width
+        val h = root.height
+        if (w == 0 || h == 0) return
+        // «Вместе»: картинка ПК слева с сохранением пропорций, панель – колонкой справа
+        val side = if (mode == Mode.BOTH) w * 3 / 10 else 0
+        val sw = w - side
+        val sh = if (side > 0) h * sw / w else h
+        stage.layoutParams = FrameLayout.LayoutParams(sw, sh, Gravity.CENTER_VERTICAL or Gravity.START)
+        panelBox.layoutParams = when (mode) {
+            Mode.BOTH -> FrameLayout.LayoutParams(side, -1, Gravity.END)
+            else -> FrameLayout.LayoutParams(-1, -1)
+        }
+        val shown = mode != Mode.MONITOR
+        panelBox.visibility = if (shown) View.VISIBLE else View.GONE
+        if (shown) panel.onResume() else panel.onPause()
+    }
+
+    /** Точка (в координатах окна) принадлежит картинке ПК, а не оболочке. */
+    fun stageTakes(x: Float, y: Float): Boolean {
+        if (mode == Mode.PANEL || scrim.visibility == View.VISIBLE || drawer.visibility == View.VISIBLE) return false
+        return hit(stage, x, y)
+    }
+
+    private fun hit(v: View, x: Float, y: Float) = x >= v.x && x < v.x + v.width && y >= v.y && y < v.y + v.height
+
+    /** true = что-то было открыто и закрылось. */
+    fun closeOverlays(): Boolean {
+        val open = scrim.visibility == View.VISIBLE || drawer.visibility == View.VISIBLE
+        scrim.visibility = View.GONE
+        drawer.visibility = View.GONE
+        return open
+    }
+
+    // --- Меню -------------------------------------------------------------------
+
+    /** Касание началось у правого края: возможно, это свайп, открывающий меню. */
+    fun edgeStart(x: Float): Boolean =
+        x >= root.width - dp(16) && scrim.visibility != View.VISIBLE && drawer.visibility != View.VISIBLE
+
+    /** true = свайп влево, false = обычный жест, null = пока неясно. */
+    fun edgeSwipe(dx: Float, dy: Float): Boolean? = when {
+        dx < -dp(32) && -dx > Math.abs(dy) -> { openMenu(); true }
+        Math.abs(dy) > dp(12) -> false
+        else -> null
+    }
+
+    private fun openMenu() {
+        menu.removeAllViews()
+        item(R.string.mode_panel, mode == Mode.PANEL) { setMode(Mode.PANEL) }
+        item(R.string.mode_monitor, mode == Mode.MONITOR) { setMode(Mode.MONITOR) }
+        item(R.string.mode_both, mode == Mode.BOTH) { setMode(Mode.BOTH) }
+        menu.addView(View(activity).apply { setBackgroundColor(LINE) }, LinearLayout.LayoutParams(-1, dp(1)).apply {
+            topMargin = dp(8); bottomMargin = dp(8)
+        })
+        item(R.string.apps, false) { openDrawer() }
+        item(if (pinned()) R.string.unpin else R.string.pin, pinned()) {
+            closeOverlays()
+            if (pinned()) activity.stopLockTask() else activity.startLockTask()
+        }
+        scrim.visibility = View.VISIBLE
+        menu.translationX = dp(270).toFloat()
+        menu.animate().translationX(0f).setDuration(180).start()
+    }
+
+    private fun item(text: Int, active: Boolean, onClick: () -> Unit) {
+        menu.addView(button(text, active, onClick), LinearLayout.LayoutParams(-1, dp(54)))
+    }
+
+    private fun button(text: Int, active: Boolean, onClick: () -> Unit) = label(17f, if (active) ACCENT else TEXT).apply {
+        setText(text)
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(dp(18), 0, dp(18), 0)
+        if (active) background = round(Color.argb(38, 240, 160, 96), 16)
+        setOnClickListener { onClick() }
+    }
+
+    private fun pinned(): Boolean =
+        activity.getSystemService(ActivityManager::class.java).lockTaskModeState != ActivityManager.LOCK_TASK_MODE_NONE
+
+    // --- Приложения Android --------------------------------------------------------
+
+    private fun setupDrawer() {
+        drawer.setBackgroundColor(Color.argb(244, 29, 18, 13))
+        drawer.setPadding(dp(40), dp(28), dp(40), 0)
+        drawer.isClickable = true
+        val head = LinearLayout(activity).apply { gravity = Gravity.CENTER_VERTICAL }
+        head.addView(label(28f, TEXT).apply { setText(R.string.apps) }, LinearLayout.LayoutParams(0, -2, 1f))
+        head.addView(button(R.string.android_settings, false) { open(Intent(Settings.ACTION_SETTINGS)) }, LinearLayout.LayoutParams(-2, dp(48)))
+        head.addView(button(R.string.make_home, false) { open(Intent(Settings.ACTION_HOME_SETTINGS)) }, LinearLayout.LayoutParams(-2, dp(48)))
+        head.addView(button(R.string.close, true) { closeOverlays() }, LinearLayout.LayoutParams(-2, dp(48)))
+        drawer.addView(head)
+        drawer.addView(GridView(activity).apply {
+            numColumns = 8
+            adapter = this@Shell.adapter
+            isVerticalScrollBarEnabled = false
+            setOnItemClickListener { _, _, i, _ ->
+                val a = apps[i].info.activityInfo
+                open(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setClassName(a.packageName, a.name))
+            }
+        }, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(18) })
+    }
+
+    private fun openDrawer() {
+        closeOverlays()
+        drawer.visibility = View.VISIBLE
+        val pm = activity.packageManager
+        thread(name = "apps") {
+            val list = pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
+                .filter { it.activityInfo.packageName != activity.packageName }
+                .map { App(it.loadLabel(pm).toString(), it.loadIcon(pm), it) }
+                .sortedBy { it.label.lowercase() }
+            activity.runOnUiThread { apps = list; adapter.notifyDataSetChanged() }
+        }
+    }
+
+    private fun open(i: Intent) {
+        // закреплённый экран не пускает другие приложения
+        if (pinned()) activity.stopLockTask()
+        closeOverlays()
+        try {
+            activity.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (e: Exception) {
+            Log.w(TAG, "start ${i.component}", e)
+        }
+    }
+
+    // --- Панель PhoneBox -------------------------------------------------------------
+
+    /**
+     * Адрес панели и отпечаток сертификата приходят с ПК через ".Connect" –
+     * его может открыть только adb-shell (см. Auth).
+     */
+    fun takeConfig(intent: Intent?) {
+        if (intent?.component?.className?.endsWith(".Connect") != true) return
+        val url = intent.getStringExtra("panel_url") ?: return
+        val pin = intent.getStringExtra("panel_pin") ?: return
+        if (!url.startsWith("https://") || pin.length != 64) return
+        prefs.edit().putString("url", url).putString("pin", pin.lowercase()).apply()
+        loadPanel()
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun setupPanel() {
+        panel.setBackgroundColor(BG)
+        panel.settings.javaScriptEnabled = true
+        panel.settings.domStorageEnabled = true
+        panel.settings.allowFileAccess = false
+        panel.settings.allowContentAccess = false
+        CookieManager.getInstance().setAcceptCookie(true)
+        panel.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest): Boolean =
+                r.isForMainFrame && !samePanel(r.url.toString())
+
+            override fun onReceivedSslError(v: WebView, h: SslErrorHandler, e: SslError) {
+                val der = e.certificate.x509Certificate?.encoded
+                val sha = der?.let { MessageDigest.getInstance("SHA-256").digest(it).joinToString("") { b -> "%02x".format(b) } }
+                if (sha != null && sha == prefs.getString("pin", null) && samePanel(e.url)) h.proceed() else h.cancel()
+            }
+
+            override fun onPageStarted(v: WebView, url: String?, icon: android.graphics.Bitmap?) { panelFailed = false }
+
+            override fun onReceivedError(v: WebView, r: WebResourceRequest, e: WebResourceError) {
+                if (!r.isForMainFrame) return
+                panelFailed = true
+                note(R.string.panel_offline)
+                root.removeCallbacks(retry)
+                root.postDelayed(retry, 5000)
+            }
+
+            override fun onPageFinished(v: WebView, url: String?) {
+                if (!panelFailed) panelNote.visibility = View.GONE
+            }
+        }
+        panelBox.addView(panel, FrameLayout.LayoutParams(-1, -1))
+        panelNote.setBackgroundColor(BG)
+        panelBox.addView(panelNote, FrameLayout.LayoutParams(-1, -1))
+    }
+
+    private val retry = Runnable { loadPanel() }
+
+    private fun samePanel(url: String): Boolean {
+        val own = prefs.getString("url", null)?.let { android.net.Uri.parse(it) } ?: return false
+        val u = android.net.Uri.parse(url)
+        return u.scheme == own.scheme && u.authority == own.authority
+    }
+
+    private fun loadPanel() {
+        val url = prefs.getString("url", null)
+        if (url == null) note(R.string.panel_setup) else panel.loadUrl(url)
+    }
+
+    private fun note(text: Int) {
+        panelNote.setText(text)
+        panelNote.visibility = View.VISIBLE
+    }
+
+    fun release() {
+        root.removeCallbacks(retry)
+        panel.destroy()
+    }
+
+    // --- Мелочи ----------------------------------------------------------------------
+
+    private fun dp(v: Int) = (v * activity.resources.displayMetrics.density).toInt()
+
+    private fun round(color: Int, radius: Int) = GradientDrawable().apply {
+        setColor(color)
+        cornerRadius = dp(radius).toFloat()
+    }
+
+    private fun label(size: Float, color: Int) = TextView(activity).apply {
+        typeface = Fonts.get(activity, 500)
+        textSize = size
+        setTextColor(color)
+    }
+
+    companion object {
+        private const val TAG = "Tableston"
+        private val BG = Color.rgb(29, 18, 13)
+        private val CARD = Color.rgb(49, 33, 25)
+        private val TEXT = Color.rgb(248, 235, 221)
+        private val ACCENT = Color.rgb(240, 160, 96)
+        private val LINE = Color.argb(46, 255, 220, 185)
+    }
+}
