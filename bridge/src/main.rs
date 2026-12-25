@@ -10,6 +10,7 @@ mod cursor;
 mod dictation;
 mod facts;
 mod host;
+mod language;
 mod link;
 mod settings;
 mod shim;

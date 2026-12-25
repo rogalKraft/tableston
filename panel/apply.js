@@ -23,7 +23,7 @@ const original = file + '.original';
 if (!fs.existsSync(original)) fs.copyFileSync(file, original);
 
 const html = fs.readFileSync(path.join(__dirname, 'ai-block.html'), 'utf8')
-  .replace('{/*THEME*/}', JSON.stringify(theme.block));
+  .replace('{/*THEME*/}', JSON.stringify(theme.block)).replace('/*LANG*/', 'ru'); // язык потом выставит мост (language.rs)
 
 cfg.display.theme = theme.base || name;
 cfg.display.accent = theme.accent;

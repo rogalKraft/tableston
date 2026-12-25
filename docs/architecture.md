@@ -34,10 +34,16 @@ host.rs  :8768  <── мост <── «host N»  ── приложение
 - экран, звук, перо, устройства и автозапуск – у `Tableston.exe` через `host/src/control.rs`: локальный порт и случайный ключ, которые мост получает при запуске;
 - планшет и его режим – из `link.rs`, строка `mode` идёт в обе стороны;
 - диктовка – `dictation.rs` управляет Hex из командной строки;
-- виджеты – `widget.rs`, темы – `theme.rs` и `panel/themes.json`;
+- виджеты – `widget.rs`, темы – `theme.rs` и `panel/themes.json`, язык – `language.rs`;
 - редактор панели – `settings.rs` показывает страницу PhoneBox в наших цветах.
 
 Запросы принимаются только от своих страниц: проверяются Host и Origin, нужен заголовок `X-Tableston`. Подписи и значения по умолчанию виджетов – это код их авторов, он выполняется в рамке без прав (`ui/src/widgets.tsx`).
+
+## Языки
+
+Интерфейс есть на русском и английском. Выбор хранится в `language.txt`, без него действует язык Windows. `bridge/src/language.rs` передаёт его окну, панели (названия страниц и кнопок, если их не меняли) и планшету строкой `lang`; меню у часов читает файл само (`host/src/i18n.rs`).
+
+Тексты лежат в `ui/src/text.ts`, `host/src/russian.rs`, `panel/ai-block.html`, `bridge/src/language.rs` и в `android/app/src/main/res/values` и `values-ru`.
 
 ## Мост
 

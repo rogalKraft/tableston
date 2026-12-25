@@ -57,6 +57,9 @@ pub async fn serve(s: &mut TcpStream, head: &str, rest: &[u8]) -> Result<Answer>
         }
         let name = if path.is_empty() { "index.html" } else { path };
         return Ok(match FILES.iter().find(|(n, ..)| *n == name) {
+            Some((_, kind, body)) if method == "GET" && name == "index.html" => {
+                Answer { status: "200 OK", kind, body: crate::language::mark(&String::from_utf8_lossy(body)).into_bytes() }
+            }
             Some((_, kind, body)) if method == "GET" => Answer { status: "200 OK", kind, body: body.to_vec() },
             _ => Answer { status: "404 Not Found", kind: "text/plain", body: Vec::new() },
         });
@@ -152,6 +155,7 @@ async fn state() -> Value {
         "host": host,
         "tablet": crate::link::tablet(),
         "theme": crate::theme::state(),
+        "language": crate::language::state(),
         "dictation": { "installed": crate::dictation::installed() },
     })
 }
@@ -166,6 +170,10 @@ async fn act(r: &Value) -> Result<Value> {
     }
     if r["do"] == "theme" {
         return crate::theme::set(r["value"].as_str().unwrap_or("")).await.map(|()| Value::Null);
+    }
+    if r["do"] == "language" {
+        crate::language::set(r["value"].as_str().unwrap_or("")).await?;
+        return host(&json!({ "do": "language" })).await; // the menu next to the clock
     }
     let run = |name: &str| crate::actions::run(name).map_err(anyhow::Error::msg).map(|()| Value::Null);
     match (r["do"].as_str().unwrap_or(""), r["value"].as_str().unwrap_or("")) {

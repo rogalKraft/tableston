@@ -12,6 +12,8 @@
   #tableston-credit a { color: inherit; }
 </style>
 <script>
+const LANG = '/*LANG*/';
+try { localStorage.setItem('pb-lang', LANG); } catch { /* it then takes the language of the browser */ }
 if (window.top !== window) document.documentElement.classList.add('framed');
 (() => {
   // Texts only. Commands and paths in PRE and CODE have to stay right, and scripts stay untouched.
@@ -39,7 +41,7 @@ if (window.top !== window) document.documentElement.classList.add('framed');
   addEventListener('DOMContentLoaded', () => {
     const p = document.createElement('p');
     p.id = 'tableston-credit';
-    p.innerHTML = (/^ru/.test(navigator.language) ? 'Панель работает на' : 'The panel runs on')
+    p.innerHTML = (LANG === 'ru' ? 'Панель работает на' : 'The panel runs on')
       + ' <a href="https://github.com/ersinkoc/phonebox" target="_blank" rel="noreferrer">PhoneBox</a> © Ersin KOÇ, MIT';
     document.body.append(p);
   });

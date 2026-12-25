@@ -184,6 +184,13 @@ export function ProgramPage({ state, host, act }: PageProps) {
       <h1>{t('Программа')}</h1>
       <Card>
         <Toggle label={t('Запускать вместе с Windows')} on={host.settings.autostart} onChange={set(act, 'autostart')} />
+        <Row label={t('Язык интерфейса')} hint={t('Окно, панель и планшет.')}>
+          <select aria-label={t('Язык интерфейса')} value={state.language.chosen} onChange={(e) => void act('language', e.target.value)}>
+            <option value="auto">{t('Как в Windows')}</option>
+            <option value="ru">Русский</option>
+            <option value="en">English</option>
+          </select>
+        </Row>
         <Row label={t('Папка настроек и журналов')}>
           <button type="button" onClick={() => void act('folder')}>{t('Открыть')}</button>
         </Row>

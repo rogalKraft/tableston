@@ -76,7 +76,7 @@ pub async fn set(id: &str) -> Result<()> {
     Ok(())
 }
 
-async fn version() -> Option<String> {
+pub async fn version() -> Option<String> {
     let (_, body) = crate::host::panel("GET", "/api/state", "", b"").await.ok()?;
     // a number beyond what JavaScript keeps exact: take it as it is written
     let v: Value = serde_json::from_slice(&body).ok()?;

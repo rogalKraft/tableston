@@ -50,10 +50,7 @@ pub fn run(args: &[&str]) -> i32 {
     }
 }
 
-fn russian() -> bool {
-    // SAFETY: no arguments, returns a number; 0x19 is the primary language id of Russian
-    unsafe { windows_sys::Win32::Globalization::GetUserDefaultUILanguage() & 0x3ff == 0x19 }
-}
+use crate::language::russian;
 
 fn say<'a>(ru: &'a str, en: &'a str) -> &'a str {
     if russian() { ru } else { en }

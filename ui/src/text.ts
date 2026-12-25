@@ -48,12 +48,14 @@ const EN: Record<string, string> = {
   'Процессор, загрузка': 'Processor, load', 'Процессор, температура': 'Processor, temperature', 'Процессор, мощность': 'Processor, power', 'Видеокарта, загрузка': 'Graphics, load', 'Видеокарта, температура': 'Graphics, temperature', 'Видеокарта, мощность': 'Graphics, power', 'Видеокарта, вентилятор': 'Graphics, fan', 'Видеокарта, память': 'Graphics, memory', 'Память': 'Memory',
   // program
   'Запускать вместе с Windows': 'Start with Windows', 'Папка настроек и журналов': 'Folder with settings and logs', 'Открыть': 'Open', 'Версия': 'Version', 'приложение на планшете': 'app on the tablet',
+  'Язык интерфейса': 'Language', 'Окно, панель и планшет.': 'Window, panel and tablet.',
   'Оформление': 'Look', 'Одно на окно, панель и меню планшета.': 'One for the window, the panel and the menus of the tablet.', 'Камин': 'Hearth', 'Сумерки': 'Dusk', 'Лён': 'Linen',
   'О программе': 'About', 'Свободная программа, лицензия GPL-3.0. Без гарантий.': 'Free software, licence GPL-3.0. No warranty.', 'Основана на': 'Based on', 'Исходный код': 'Source code',
   // general
   'Tableston не отвечает': 'Tableston does not answer', 'Программа закрыта или запускается. Окно оживёт само.': 'The program is closed or starting. This window comes back by itself.', 'Не получилось': 'That did not work',
 };
 
-const russian = /^ru/i.test(navigator.language);
-document.documentElement.lang = russian ? 'ru' : 'en';
+// the bridge writes the chosen language into the page (bridge/src/language.rs)
+export const language = document.documentElement.lang === 'en' ? 'en' : 'ru';
+const russian = language === 'ru';
 export const t = (s: string) => (russian ? s : (EN[s] ?? s));

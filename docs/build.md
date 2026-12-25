@@ -46,7 +46,7 @@ APK появляется в `android\app\build\outputs\apk\release\`, а есл�
 | `tableston.toml` | монитор, звук, перо, известные устройства |
 | `bridge.json` | связь с планшетом. **Содержит секретный ключ, не публикуйте** |
 | `actions.json` | необязательный: свои команды для кнопок |
-| `theme.txt` | выбранная тема |
+| `theme.txt`, `language.txt` | выбранные тема и язык |
 | `widgets.json`, `widget-data\` | что разрешено виджетам и их данные |
 | `panel\` | панель |
 | `tableston.log`, `bridge.log` | журналы |

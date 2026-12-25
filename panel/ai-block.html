@@ -45,6 +45,8 @@
 <div id="ses"></div>
 <script>
   const THEME = {/*THEME*/};
+  const LANG = '/*LANG*/';
+  const tr = (ru, en) => LANG === 'en' ? en : ru;
   const root = document.documentElement;
   for (const k of ['t', 'm', 'l', 'a', 'b', 'f']) if (THEME[k]) root.style.setProperty('--' + k, THEME[k]);
   // PhoneBox задаёт блоку тёмную схему; на светлой теме это даёт чёрный фон
@@ -63,20 +65,20 @@
   };
   const span = ms => {
     const m = Math.max(0, Math.round(ms / 60000));
-    if (m < 60) return m + ' мин';
+    if (m < 60) return m + tr(' мин', ' min');
     const h = Math.floor(m / 60);
-    return h < 24 ? h + ' ч ' + (m % 60) + ' мин' : Math.floor(h / 24) + ' д ' + (h % 24) + ' ч';
+    return h < 24 ? h + tr(' ч ', ' h ') + (m % 60) + tr(' мин', ' min') : Math.floor(h / 24) + tr(' д ', ' d ') + (h % 24) + tr(' ч', ' h');
   };
 
   function limit(l, color) {
     const d = el(), now = Date.now(), pct = Math.round(l.percent || 0);
     const c = pct >= 95 ? '#ff6b5e' : pct >= 80 ? '#f5b041' : color;
-    d.append(el('s', l.windowSec <= 18000 ? '5 часов' : 'Неделя'), el('n', pct + '%'));
+    d.append(el('s', l.windowSec <= 18000 ? tr('5 часов', '5 hours') : tr('Неделя', 'Week')), el('n', pct + '%'));
     const bar = el('bar'), i = el('', null, 'i');
     i.style.width = Math.min(100, pct) + '%';
     i.style.setProperty('--c', c);
     bar.append(i);
-    d.append(bar, el('s', l.resetsAt > now ? (innerWidth <= 420 ? 'через ' : 'сброс через ') + span(l.resetsAt - now) : 'сброс: нет данных'));
+    d.append(bar, el('s', l.resetsAt > now ? (innerWidth <= 420 ? tr('через ', 'in ') : tr('сброс через ', 'resets in ')) + span(l.resetsAt - now) : tr('сброс: нет данных', 'reset: no data')));
     return d;
   }
 
@@ -87,7 +89,7 @@
     for (const p of (quotas && quotas.providers || []).filter(p => SHOW.includes(p.id))) {
       const box = el('p'), h = el('h');
       h.append(el('', p.name, 'b'), el('s', p.plan || '', 'span'));
-      if (p.updatedAt && now - p.updatedAt > 36e5) h.append(el('s r', 'данные ' + span(now - p.updatedAt) + ' назад', 'span'));
+      if (p.updatedAt && now - p.updatedAt > 36e5) h.append(el('s r', tr('данные ', 'data from ') + span(now - p.updatedAt) + tr(' назад', ' ago'), 'span'));
       const g = el('lims');
       (p.limits || []).slice(0, 2).forEach(l => g.append(limit(l, p.id === 'claude' ? 'var(--a)' : 'var(--b)')));
       box.append(h, g);
@@ -98,15 +100,15 @@
     list.sort((a, b) => order[a.k] - order[b.k]);
     if (THEME.cozy) {
       const hr = new Date().getHours(), waits = list.filter(i => i.k === 'wait').length, busy = list.filter(i => i.k === 'busy').length;
-      const hello = hr < 5 ? 'Тихой ночи' : hr < 12 ? 'Доброе утро' : hr < 18 ? 'Добрый день' : 'Добрый вечер';
-      const mood = waits ? 'Вас ждут, загляните в сеансы' : busy ? 'Работа идёт, можно выпить чаю' : 'Дома всё спокойно';
+      const hello = hr < 5 ? tr('Тихой ночи', 'Quiet night') : hr < 12 ? tr('Доброе утро', 'Good morning') : hr < 18 ? tr('Добрый день', 'Good afternoon') : tr('Добрый вечер', 'Good evening');
+      const mood = waits ? tr('Вас ждут, загляните в сеансы', 'Someone is waiting for you, see the sessions') : busy ? tr('Работа идёт, можно выпить чаю', 'Work goes on, time for a cup of tea') : tr('Дома всё спокойно', 'All quiet at home');
       document.getElementById('hi').replaceChildren(el('', hello, 'b'), el('s', mood, 'span'));
     }
-    if (!list.length) s.append(el('none', 'Активных сеансов нет'));
+    if (!list.length) s.append(el('none', tr('Активных сеансов нет', 'No active sessions')));
     for (const { x, k } of list) {
       const row = el('row ' + k), t = el('txt');
-      t.append(el('', x.name || x.title || 'Сеанс'), el('s', [x.tool, x.project].filter(Boolean).join(' · ')));
-      const st = el('st', { wait: 'ждёт вас', busy: 'работает', idle: 'свободен' }[k]);
+      t.append(el('', x.name || x.title || tr('Сеанс', 'Session')), el('s', [x.tool, x.project].filter(Boolean).join(' · ')));
+      const st = el('st', { wait: tr('ждёт вас', 'waits for you'), busy: tr('работает', 'working'), idle: tr('свободен', 'idle') }[k]);
       if (x.since) st.append(el('s', span(now - x.since)));
       row.append(el('dot'), t, st);
       s.append(row);

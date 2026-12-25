@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { language } from './text';
 import { wear } from './theme';
 
 export type Mode = 'PANEL' | 'MONITOR' | 'BOTH';
@@ -48,6 +49,7 @@ export interface Theme { id: string; light: boolean; colors: Record<string, stri
 
 export interface State {
   theme: { now: Theme; all: Theme[] };
+  language: { chosen: 'auto' | 'ru' | 'en'; now: 'ru' | 'en' };
   host: Host | null;
   tablet: Tablet | null;
   dictation: { installed: boolean };
@@ -72,6 +74,8 @@ export function useTableston() {
       const r = await fetch('api/state', { headers: HEADERS, cache: 'no-store' });
       const s = (await r.json()) as State;
       if (mine !== round.current) return;
+      // the page brings its language along
+      if (s.language.now !== language) return location.reload();
       wear(s.theme.now);
       known.current = s;
       setState(s);

@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+
+    <string name="mode_panel">Панель</string>
+    <string name="mode_monitor">Монитор</string>
+    <string name="mode_both">Вместе</string>
+    <string name="dictate">Диктовка</string>
+    <string name="voice_listening">Говорите… %1$s</string>
+    <string name="voice_done">Готово</string>
+    <string name="voice_cancel">Отмена</string>
+    <string name="voice_thinking">Распознаю…</string>
+    <string name="voice_empty">Ничего не расслышал</string>
+    <string name="voice_failed">Не удалось распознать на ПК</string>
+    <string name="voice_no_engine">Включите диктовку на ПК: Tableston → «Диктовка»</string>
+    <string name="voice_no_model">На ПК ещё не загружена модель: Tableston → «Диктовка»</string>
+    <string name="voice_no_pc">Нет связи с ПК</string>
+    <string name="voice_no_mic">Нет доступа к микрофону</string>
+    <string name="apps">Приложения</string>
+    <string name="pin">Закрепить экран</string>
+    <string name="unpin">Открепить экран</string>
+    <string name="android_settings">Настройки Android</string>
+    <string name="make_home">Домашний экран</string>
+    <string name="close">Закрыть</string>
+    <string name="panel_offline">Панель ждёт компьютер…</string>
+    <string name="panel_setup">Панель ещё не привязана к компьютеру</string>
+
+    <string name="waiting">Жду компьютер</string>
+    <string name="waiting_detail">Экран появится сам, как только ПК подключится.</string>
+    <string name="display_info">%1$d × %2$d · %3$s Гц</string>
+    <string name="connected">Подключено</string>
+    <string name="starting">%1$s\nЗапускаю картинку…</string>
+    <string name="unsupported">Картинка не поддерживается</string>
+    <string name="unsupported_detail">Планшет не может показать изображение с ПК даже в меньшем разрешении.\nПодробности в журнале на ПК.</string>
+    <string name="port_busy">Соединение занято</string>
+    <string name="port_busy_detail">Другое приложение использует это соединение.\nЗакройте его.</string>
+    <string name="stats_format">%1$.0f к/с · %2$.1f Мбит/с\nДекодер %3$.1f мс · канал %4$.1f мс\n%5$s</string>
+    <string name="stats_wait">Измеряю…</string>
+    <string name="volume_level">Громкость %1$d %%</string>
+    <string name="volume_muted">Без звука</string>
+    <string name="dnd_permission">Tableston: разрешите доступ к режиму «Не беспокоить», чтобы уведомления не закрывали экран.</string>
+</resources>

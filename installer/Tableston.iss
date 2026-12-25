@@ -41,7 +41,7 @@ WizardImageFile=wizard\large-*.png
 WizardImageFileDynamicDark=wizard\large-*.png
 WizardSmallImageFile=wizard\small-*.png
 WizardSmallImageFileDynamicDark=wizard\small-*.png
-ShowLanguageDialog=auto
+ShowLanguageDialog=yes
 LanguageDetectionMethod=uilanguage
 CloseApplications=no
 UsedUserAreasWarning=no
@@ -49,7 +49,6 @@ UsedUserAreasWarning=no
 [Languages]
 Name: "en"; MessagesFile: "compiler:Default.isl"; InfoBeforeFile: "before-install.en.txt"
 Name: "ru"; MessagesFile: "compiler:Languages\Russian.isl"; InfoBeforeFile: "before-install.ru.txt"
-Name: "de"; MessagesFile: "compiler:Languages\German.isl"; InfoBeforeFile: "before-install.en.txt"
 
 [CustomMessages]
 TaskVbCable=Install the virtual speaker for sound on the tablet (VB-CABLE, downloaded from vb-audio.com)
@@ -384,6 +383,10 @@ begin
   CloseToNetwork('{app}\panel\tableston-panel.exe');
   CloseToNetwork('{app}\platform-tools\adb.exe');
 
+  // the language chosen here is the one of the program, until another one is chosen there
+  ExecAsOriginalUser(ExpandConstant('{cmd}'),
+    '/c mkdir "%LOCALAPPDATA%\Tableston" 2>nul & if not exist "%LOCALAPPDATA%\Tableston\language.txt" (echo ' + ActiveLanguage + ')>"%LOCALAPPDATA%\Tableston\language.txt"',
+    '', SW_HIDE, ewWaitUntilTerminated, R);
   // as the signed-in user, without administrator rights
   if WizardIsTaskSelected('autostart') then
     ExecAsOriginalUser(Host, '--autostart on', '', SW_HIDE, ewWaitUntilTerminated, R)

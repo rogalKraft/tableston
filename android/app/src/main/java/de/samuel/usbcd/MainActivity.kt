@@ -68,9 +68,15 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
             .apply { setReferenceCounted(false) }
     }
 
+    override fun attachBaseContext(base: android.content.Context) {
+        super.attachBaseContext(base)
+        Words.config(base)?.let { applyOverrideConfiguration(it) }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Look.load(this)
+        Words.onChange = { runOnUiThread { if (!isDestroyed) recreate() } }
         // порт один: второй экземпляр сменяет первый
         live?.takeIf { it !== this }?.let { it.server?.stop(); it.finishAndRemoveTask() }
         live = this
@@ -564,7 +570,10 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     }
 
     override fun onDestroy() {
-        if (live === this) live = null
+        if (live === this) {
+            live = null
+            Words.onChange = null
+        }
         ui.removeCallbacks(penGone)
         ui.removeCallbacks(statsTick)
         ui.removeCallbacks(hidePill)

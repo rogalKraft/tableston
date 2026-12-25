@@ -128,6 +128,7 @@ async fn serve() -> Result<()> {
     crate::cursor::init();
     tokio::spawn(crate::host::run());
     tokio::spawn(crate::settings::run());
+    tokio::spawn(crate::language::settle());
     tokio::spawn(async {
         let mut t = tokio::time::interval(Duration::from_millis(120));
         loop {
@@ -416,6 +417,8 @@ async fn watch_adb(sh: Arc<Shared>) {
 }
 
 async fn track(sh: &Shared) -> Result<()> {
+    // a server that starts only now would write its greeting into the list
+    let _ = adb(sh).arg("start-server").output().await;
     let mut child = adb(sh)
         .arg("track-devices")
         .stdout(std::process::Stdio::piped())
@@ -535,6 +538,7 @@ async fn control(sh: &Arc<Shared>, via: Via, addr: SocketAddr) -> Result<()> {
     log(&format!("connected: {via:?} {addr}"));
     sh.trouble.store(false, SeqCst);
     send(crate::theme::line());
+    send(crate::language::line());
     if via == Via::Usb {
         let sh = sh.clone();
         tokio::spawn(async move {

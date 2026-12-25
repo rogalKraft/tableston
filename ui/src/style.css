@@ -45,6 +45,7 @@ main.page-panel { padding: 0; }
 .card h2 { margin-bottom: 6px; }
 .note, small, .status { color: var(--soft); }
 .note { max-width: 62ch; }
+main > .note { max-width: 780px; }
 .row { display: flex; align-items: center; justify-content: space-between; gap: 12px 24px; flex-wrap: wrap; min-height: 56px; padding: 10px 0; }
 .row + .row { border-top: 1px solid var(--line); }
 .row-text { flex: 1 1 220px; display: grid; }

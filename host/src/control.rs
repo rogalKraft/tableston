@@ -61,6 +61,7 @@ fn answer(r: &Value) -> Result<Value> {
             let serial = r["key"].as_str().filter(|s| crate::notify::valid_serial(s)).context("serial")?;
             tray::set_device(serial, &tray::name_of(serial), v.as_bool().context("true or false")?);
         }
+        "language" => crate::i18n::reload(),
         "folder" => tray::open(&config::data_dir().to_string_lossy()),
         "windows" => match v.as_str() {
             Some(p @ ("display" | "sound")) => tray::open(&format!("ms-settings:{p}")),
