@@ -14,7 +14,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/rogalKraft/tableston/releases"><img src="https://img.shields.io/badge/%D0%A1%D0%BA%D0%B0%D1%87%D0%B0%D1%82%D1%8C-%D0%B4%D0%BB%D1%8F%20Windows%2011-f0a060?style=for-the-badge" alt="Скачать для Windows 11"></a>
+  <a href="https://github.com/rogalKraft/tableston/releases/latest"><img src="https://img.shields.io/badge/%D0%A1%D0%BA%D0%B0%D1%87%D0%B0%D1%82%D1%8C-%D0%B4%D0%BB%D1%8F%20Windows%2011-f0a060?style=for-the-badge" alt="Скачать для Windows 11"></a>
 </p>
 
 <p align="center">
@@ -40,7 +40,7 @@
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/img/panel.jpg" alt="Панель на планшете: кнопки диктовки, экрана и звука"><br><sub>Кнопки на планшете: диктовка, экран, звук</sub></td>
+    <td width="50%"><img src="docs/img/panel.jpg" alt="Панель на планшете: кнопки диктовки, клавиатуры, экрана и звука"><br><sub>Кнопки на планшете: диктовка, клавиатура, экран, звук</sub></td>
     <td width="50%"><img src="docs/img/dict.jpg" alt="Окно Tableston, раздел «Диктовка»"><br><sub>Диктовка: язык, модель, клавиша, микрофон</sub></td>
   </tr>
   <tr>
@@ -54,7 +54,7 @@
 ## Установка
 
 > [!NOTE]
-> **[Скачать установщик](https://github.com/rogalKraft/tableston/releases)**: файл `Tableston-Setup-<версия>.exe`. Он собран на серверах GitHub из кода этого репозитория, рядом лежит контрольная сумма `.sha256`.
+> **[Скачать установщик](https://github.com/rogalKraft/tableston/releases/latest)**: файл `Tableston-Setup-<версия>.exe`. Он собран на серверах GitHub из кода этого репозитория, рядом лежат контрольная сумма `.sha256` и подпись для автообновления `.sig`.
 >
 > У программы пока нет платной подписи издателя, поэтому Windows может показать «Система Windows защитила ваш компьютер». Если файл скачан отсюда, нажмите «Подробнее» → «Выполнить в любом случае».
 
@@ -134,8 +134,9 @@ Tableston turns an Android tablet into a second touch screen and a desk panel fo
 - **Panel:** clock, weather, music, sensors, keys and iCUE widgets next to the monitor or instead of it.
 - **Dictation:** speak into the PC or the tablet, the text appears at the cursor. Recognition runs on your PC.
 - **Keyboard:** an on-screen keyboard on the tablet types on the PC, English and Russian.
+- **Updates:** the program tells you about a new version and installs it when you agree.
 
-**[Download the setup](https://github.com/rogalKraft/tableston/releases).** It is built on GitHub from this repository and has no publisher signature yet, so Windows may show “Windows protected your PC”: choose More info → Run anyway. Run the setup, turn on USB debugging on the tablet, plug in the cable once and press “Use as a screen”. The interface is in English and Russian, switch it under Program → Language.
+**[Download the setup](https://github.com/rogalKraft/tableston/releases/latest).** It is built on GitHub from this repository and has no publisher signature yet, so Windows may show “Windows protected your PC”: choose More info → Run anyway. Run the setup, turn on USB debugging on the tablet, plug in the cable once and press “Use as a screen”. The interface is in English and Russian, switch it under Program → Language.
 
 Tested with a Galaxy Tab S6 (Android 12) and an NVIDIA graphics card only.
 
