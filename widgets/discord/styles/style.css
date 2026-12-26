@@ -14,7 +14,7 @@ button:disabled { cursor: default; }
 #app { height: 100%; display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(300px, 1fr); gap: 16px; padding: 18px; }
 #call { display: flex; flex-direction: column; min-height: 0; padding: 10px 6px 0; }
 #call h1 { margin: 0; font-size: 28px; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#call header small { color: var(--soft); font-size: 15px; }
+#where small { color: var(--soft); font-size: 15px; }
 #people { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: none; display: flex; flex-wrap: wrap; align-content: safe center; justify-content: center; gap: 22px 26px; padding: 16px 0; --size: 132px; }
 #people[data-count="some"] { --size: 96px; gap: 16px 20px; }
 #people[data-count="many"] { --size: 68px; gap: 10px 12px; }
