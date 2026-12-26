@@ -4,6 +4,7 @@
 //!   GET  /tableston/api/state   everything the pages show
 //!   GET  /tableston/api/dictation   for its page only, it asks Hex
 //!   GET  /tableston/api/widgets
+//!   GET  /tableston/api/panel-pages   what stands where (place.rs)
 //!   GET  /tableston/api/own-widgets   those that come with Tableston (own.rs)
 //!   POST /tableston/api/widget  a package; the answer says what it wants
 //!   POST /tableston/api/media?<page>&<setting>&<png|mp4|…>  a picture for a widget; its name
@@ -75,6 +76,7 @@ pub async fn serve(s: &mut TcpStream, head: &str, rest: &[u8]) -> Result<Answer>
         ("GET", "state") => Ok(state().await),
         ("GET", "dictation") => Ok(crate::dictation::state().await),
         ("GET", "widgets") => blocking(crate::widget::all).await,
+        ("GET", "panel-pages") => blocking(crate::widget::pages).await,
         ("GET", "own-widgets") => blocking(crate::widget::own).await,
         ("POST", "widget") => match body(s, header("content-length"), rest, MAX_WIDGET).await {
             Ok(b) => blocking(move || look(&b)).await,
@@ -169,6 +171,7 @@ fn widget(what: &str, key: &str, value: &Value) -> Result<Value> {
         "show" => crate::widget::show(key, on()?)?,
         "set" => crate::widget::set(key, value["name"].as_str().unwrap_or(""), &value["value"])?,
         "access" => crate::widget::access(key, access)?,
+        "place" => crate::widget::place(key, value["page"].as_str(), value["beside"].as_str())?,
         "remove" => crate::widget::remove(key)?,
         _ => bail!("unknown request"),
     }

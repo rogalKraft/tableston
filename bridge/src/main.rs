@@ -13,6 +13,7 @@ mod host;
 mod keys;
 mod near;
 mod own;
+mod place;
 mod language;
 mod link;
 mod settings;

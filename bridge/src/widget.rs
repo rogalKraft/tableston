@@ -83,7 +83,7 @@ pub fn run(args: &[&str]) -> i32 {
 
 use crate::language::russian;
 
-fn say<'a>(ru: &'a str, en: &'a str) -> &'a str {
+pub fn say<'a>(ru: &'a str, en: &'a str) -> &'a str {
     if russian() { ru } else { en }
 }
 
@@ -206,8 +206,8 @@ pub fn access(page: &str, access: Access) -> Result<()> {
 /// A picture for a setting of the type media-selector; its value is made by the window.
 pub fn media(page: &str, property: &str, kind: &str, body: &[u8]) -> Result<String> {
     let mut cfg = load(&config())?;
-    let p = cfg["pages"].as_array_mut().into_iter().flatten().find(|p| p["id"] == page).context("no such widget")?;
-    let d = html_of(p).and_then(|h| data_of(h.as_str()?)).context("this widget has to be installed again")?.1;
+    let at = find_in(&cfg, page).context("no such widget")?;
+    let d = html_at(&mut cfg, at).and_then(|h| data_of(h.as_str()?)).context("this widget has to be installed again")?.1;
     if !d["properties"].as_array().into_iter().flatten().any(|p| p["name"] == property && p["type"] == "media-selector") {
         bail!("the widget has no picture {property:?}");
     }
@@ -262,8 +262,21 @@ fn data_of(html: &str) -> Option<(std::ops::Range<usize>, Value)> {
     Some((start..start + it.byte_offset(), v))
 }
 
-fn html_of(page: &mut Value) -> Option<&mut Value> {
-    page["widgets"].as_array_mut()?.iter_mut().find(|w| w["type"] == "html").map(|w| &mut w["options"]["html"])
+/// Where the widget stands: its page and its place in the list there. `page` is the name it goes by
+/// everywhere (page_id): that of its own page, or that of its block on another one (place.rs).
+fn find_in(cfg: &Value, page: &str) -> Option<(usize, usize)> {
+    if !page.starts_with("icue-") {
+        return None;
+    }
+    cfg["pages"].as_array()?.iter().enumerate().find_map(|(i, p)| {
+        let own = p["id"] == page;
+        let at = p["widgets"].as_array()?.iter().position(|w| w["type"] == "html" && (own || w["id"] == page))?;
+        Some((i, at))
+    })
+}
+
+fn html_at(cfg: &mut Value, (page, at): (usize, usize)) -> Option<&mut Value> {
+    cfg["pages"].get_mut(page)?["widgets"].get_mut(at).map(|w| &mut w["options"]["html"])
 }
 
 fn load(config: &Path) -> Result<Value> {
@@ -273,18 +286,21 @@ fn load(config: &Path) -> Result<Value> {
 
 /// All installed widgets with their settings.
 pub fn all() -> Result<Value> {
-    let mut cfg = load(&config())?;
+    let cfg = load(&config())?;
     let granted = load(&crate::dir().join("widgets.json")).unwrap_or(Value::Null);
     let mut out = Vec::new();
-    for p in cfg["pages"].as_array_mut().into_iter().flatten() {
-        if !p["id"].as_str().is_some_and(|i| i.starts_with("icue-")) {
-            continue;
-        }
-        let Some((d, old)) = html_of(p).and_then(|h| h.as_str()).and_then(|h| data_of(h).map(|(_, d)| { let old = is_old(h, &d); (d, old) })) else { continue };
-        let has = allowed(&granted, p["id"].as_str().unwrap_or(""));
+    let blocks = cfg["pages"].as_array().into_iter().flatten().flat_map(|p| p["widgets"].as_array().into_iter().flatten().map(move |w| (p, w)));
+    for (p, w) in blocks {
+        let own = p["id"].as_str().is_some_and(|i| i.starts_with("icue-"));
+        let Some(name) = (if own { p["id"].as_str() } else { w["id"].as_str() }).filter(|i| i.starts_with("icue-") && w["type"] == "html") else { continue };
+        let Some(h) = w["options"]["html"].as_str() else { continue };
+        let Some((_, d)) = data_of(h) else { continue };
+        let old = is_old(h, &d);
+        let has = allowed(&granted, name);
+        let title = if own { &p["title"] } else { &d["name"] };
         out.push(json!({
             "wants": d["wants"], "access": { "files": has.files, "near": has.near },
-            "page": p["id"], "title": p["title"], "enabled": p["enabled"], "properties": d["properties"], "settings": d["settings"],
+            "page": name, "title": title, "enabled": p["enabled"], "on": if own { Value::Null } else { p["title"].clone() }, "properties": d["properties"], "settings": d["settings"],
             "translations": d["translations"], "modules": d["modules"], "groups": d["groups"], "old": old,
         }));
     }
@@ -301,30 +317,72 @@ pub fn edit(config: &Path, work: impl FnOnce(&mut Value) -> Result<()>) -> Resul
     save(config, &serde_json::to_string_pretty(&cfg)?)
 }
 
-fn change(config: &Path, page: &str, work: impl FnOnce(&mut Vec<Value>, usize) -> Result<()>) -> Result<()> {
+fn change(config: &Path, page: &str, work: impl FnOnce(&mut Value, (usize, usize)) -> Result<()>) -> Result<()> {
     edit(config, |cfg| {
-        let pages = cfg["pages"].as_array_mut().context("config.json: pages")?;
-        let at = pages.iter().position(|p| p["id"] == page).filter(|_| page.starts_with("icue-")).context("no such widget")?;
-        work(pages, at)
+        let at = find_in(cfg, page).context("no such widget")?;
+        work(cfg, at)
     })
 }
 
+/// Only for a widget with a page of its own: the others on a page have to stay.
 pub fn show(page: &str, on: bool) -> Result<()> {
-    change(&config(), page, |pages, at| {
-        pages[at]["enabled"] = on.into();
+    change(&config(), page, |cfg, (p, _)| {
+        if cfg["pages"][p]["id"] != page {
+            bail!("this widget is a block of another page");
+        }
+        cfg["pages"][p]["enabled"] = on.into();
         Ok(())
     })
 }
 
-pub fn set(page: &str, name: &str, value: &Value) -> Result<()> {
-    change(&config(), page, |pages, at| set_in(&mut pages[at], name, value))
+/// The pages of the panel with everything on them.
+pub fn pages() -> Result<Value> {
+    crate::place::map(&load(&config())?)
 }
 
-fn set_in(page: &mut Value, name: &str, value: &Value) -> Result<()> {
+/// Moves a widget. `to`: a page of the panel, or None for a page of its own; `beside`: the block
+/// that gives away half of its place, or None for a free one.
+pub fn place(page: &str, to: Option<&str>, beside: Option<&str>) -> Result<()> {
+    change(&config(), page, |cfg, at| place_in(cfg, page, at, to, beside))
+}
+
+fn place_in(cfg: &mut Value, page: &str, (p, w): (usize, usize), to: Option<&str>, beside: Option<&str>) -> Result<()> {
+    if beside == Some(page) {
+        bail!("beside itself");
+    }
+    // put together on a copy: a refusal must not leave half of the work
+    let mut new = cfg.clone();
+    let own = cfg["pages"][p]["id"] == page;
+    let html = cfg["pages"][p]["widgets"][w]["options"]["html"].clone();
+    let title = if own { cfg["pages"][p]["title"].clone() } else { data_of(html.as_str().unwrap_or("")).map_or(Value::Null, |(_, d)| d["name"].clone()) };
+    let pages = new["pages"].as_array_mut().context("config.json: pages")?;
+    if own {
+        if to.is_none() {
+            return Ok(());
+        }
+        pages.remove(p);
+    } else {
+        crate::place::take(&mut pages[p], page)?;
+    }
+    match to {
+        None => pages.push(own_page(page, title.as_str().unwrap_or(page), html)),
+        Some(id) => {
+            let target = pages.iter_mut().find(|t| t["id"] == id && !id.starts_with("icue-")).context("no such page")?;
+            crate::place::add(target, json!({ "id": page, "type": "html", "options": { "html": html, "swipe": true } }), beside)?;
+        }
+    }
+    *cfg = new;
+    Ok(())
+}
+
+pub fn set(page: &str, name: &str, value: &Value) -> Result<()> {
+    change(&config(), page, |cfg, at| set_in(html_at(cfg, at).context("no page")?, name, value))
+}
+
+fn set_in(html: &mut Value, name: &str, value: &Value) -> Result<()> {
     if value.is_object() || value.is_null() || value.to_string().len() > 4000 {
         bail!("bad value");
     }
-    let html = html_of(page).context("no page")?;
     let old = html.as_str().context("no page")?;
     let (place, mut d) = data_of(old).context("this widget has to be installed again")?;
     if !d["properties"].as_array().into_iter().flatten().any(|p| p["name"] == name) {
@@ -341,10 +399,15 @@ fn set_in(page: &mut Value, name: &str, value: &Value) -> Result<()> {
 /// The page, the key and what the widget has stored.
 pub fn remove(page: &str) -> Result<()> {
     let mut id = String::new();
-    change(&config(), page, |pages, at| {
-        let mut p = pages.remove(at);
-        if let Some((_, d)) = html_of(&mut p).and_then(|h| data_of(h.as_str()?)) {
+    change(&config(), page, |cfg, at| {
+        if let Some((_, d)) = html_at(cfg, at).and_then(|h| data_of(h.as_str()?)) {
             id = d["uniqueId"].as_str().and_then(|u| u.strip_prefix("tableston-")).unwrap_or("").into();
+        }
+        let pages = cfg["pages"].as_array_mut().context("config.json: pages")?;
+        if pages[at.0]["id"] == page {
+            pages.remove(at.0);
+        } else {
+            crate::place::take(&mut pages[at.0], page)?;
         }
         Ok(())
     })?;
@@ -725,7 +788,7 @@ impl Widget {
             .collect();
         let translations = self.files.get("translation.json").and_then(|b| serde_json::from_str::<Value>(&text(b)).ok()).unwrap_or(json!({}));
         let mut w = json!({
-            "uniqueId": format!("tableston-{}", self.id), "language": language, "properties": properties, "settings": set,
+            "uniqueId": format!("tableston-{}", self.id), "name": self.name, "language": language, "properties": properties, "settings": set,
             "translations": translations, "modules": self.modules(), "groups": self.groups(&self.text("index.html")), "files": files, "plugins": self.wanted,
             "state": { "pc": state["pc"], "media": state["media"] }, "format": FORMAT,
             "wants": { "files": !self.paths().is_empty(), "near": !self.near().places().is_empty() },
@@ -957,20 +1020,23 @@ fn add_page(cfg: &mut Value, id: &str, name: &str, html: String) -> Result<()> {
             keys.push(json!({ "id": id, "label": label, "icon": icon, "cmd": "builtin:keys", "args": key, "toggle": false, "subPageHold": false }));
         }
     }
-    let page_id = page_id(id);
-    let pages = cfg["pages"].as_array_mut().context("config.json: pages")?;
-    let at = pages.iter().position(|p| p["id"] == page_id.as_str()).unwrap_or_else(|| {
-        let title: String = name.chars().take(30).collect();
-        pages.push(json!({
-            "id": page_id, "title": title, "icon": "🧩", "enabled": true, "upright": true,
-            "widgets": [{ "id": "widget", "type": "html", "x": 0, "y": 0, "w": 12, "h": 6, "upright": { "x": 0, "y": 0, "w": 6, "h": 12 }, "options": {} }],
-        }));
-        pages.len() - 1
-    });
-    let w = pages[at]["widgets"].as_array_mut().and_then(|w| w.iter_mut().find(|w| w["type"] == "html")).context("config.json: widgets")?;
-    w["options"]["html"] = html.into();
-    w["options"]["swipe"] = true.into();
+    let page = page_id(id);
+    // installed again: it stays where the user has put it
+    if let Some((p, w)) = find_in(cfg, &page) {
+        let o = &mut cfg["pages"][p]["widgets"][w]["options"];
+        o["html"] = html.into();
+        o["swipe"] = true.into();
+        return Ok(());
+    }
+    cfg["pages"].as_array_mut().context("config.json: pages")?.push(own_page(&page, name, html.into()));
     Ok(())
+}
+
+fn own_page(id: &str, name: &str, html: Value) -> Value {
+    json!({
+        "id": id, "title": name.chars().take(30).collect::<String>(), "icon": "🧩", "enabled": true, "upright": true,
+        "widgets": [{ "id": "widget", "type": "html", "x": 0, "y": 0, "w": 12, "h": 6, "upright": { "x": 0, "y": 0, "w": 6, "h": 12 }, "options": { "html": html, "swipe": true } }],
+    })
 }
 
 #[cfg(test)]
@@ -1112,10 +1178,10 @@ mod tests {
         let w = sample();
         let mut c = json!({ "shortcuts": [], "pages": [] });
         add_page(&mut c, "a.b", "N", w.page(Some("k"), &Map::new(), &Value::Null, "ru")).unwrap();
-        let page = &mut c["pages"][0];
-        let before = html_of(page).unwrap().as_str().unwrap().to_string();
+        let page = &mut c["pages"][0]["widgets"][0]["options"]["html"];
+        let before = page.as_str().unwrap().to_string();
         set_in(page, "color", &json!("</script><b>")).unwrap();
-        let after = html_of(page).unwrap().as_str().unwrap().to_string();
+        let after = page.as_str().unwrap().to_string();
         let (place, d) = data_of(&after).unwrap();
         assert_eq!(d["settings"], json!({ "color": "</script><b>" }));
         assert_eq!(d["groups"], json!([{ "title": "tr('A')", "properties": ["color"] }]));
@@ -1134,6 +1200,28 @@ mod tests {
         assert!(is_old(&html.replacen("__tablestonModule", "x", 1), &d), "another runtime");
         assert!(is_old(&html, &json!({ "format": 0 })));
         assert!(!is_old(&html, &json!({})), "0.12.0 did not write it");
+    }
+
+    #[test]
+    fn a_widget_moves_between_pages_and_blocks() {
+        let start = json!({ "shortcuts": [], "pages": [{ "id": "home", "title": "Home", "widgets": [{ "id": "clock", "type": "clock", "x": 0, "y": 0, "w": 12, "h": 6 }] }] });
+        let mut c = start.clone();
+        let html = |colour: &str| sample().page(Some("k"), &Map::from_iter([("color".to_string(), json!(colour))]), &Value::Null, "ru");
+        add_page(&mut c, "a.b", "Name", html("#111")).unwrap();
+        let go = |c: &mut Value, to: Option<&str>, beside: Option<&str>| { let at = find_in(c, "icue-a-b").unwrap(); place_in(c, "icue-a-b", at, to, beside) };
+        let before = c.clone();
+        assert!(go(&mut c, Some("home"), None).is_err(), "no room");
+        assert!(go(&mut c, Some("icue-a-b"), None).is_err() && go(&mut c, Some("nowhere"), None).is_err());
+        assert_eq!(c, before, "a refusal changes nothing");
+        go(&mut c, Some("home"), Some("clock")).unwrap();
+        assert_eq!((c["pages"].as_array().unwrap().len(), find_in(&c, "icue-a-b")), (1, Some((0, 1))));
+        assert_eq!(c["pages"][0]["widgets"][0]["w"], 6);
+        // an update finds it there
+        add_page(&mut c, "a.b", "Name", html("#222")).unwrap();
+        assert_eq!(c["pages"].as_array().unwrap().len(), 1);
+        assert_eq!(data_of(html_at(&mut c, (0, 1)).unwrap().as_str().unwrap()).unwrap().1["settings"]["color"], "#222");
+        go(&mut c, None, None).unwrap();
+        assert_eq!((&c["pages"][0], &c["pages"][1]["title"], &c["pages"][1]["id"]), (&start["pages"][0], &json!("N"), &json!("icue-a-b")));
     }
 
     #[test]

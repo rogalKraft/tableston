@@ -9,6 +9,8 @@ interface Widget {
   page: string;
   title: string;
   enabled: boolean;
+  /** title of the page it is a block of; none: it has a page of its own */
+  on?: string | null;
   old?: boolean;
   wants?: Access | null;
   access?: Access;
@@ -19,6 +21,8 @@ interface Widget {
   groups?: { title?: string; info?: string; properties?: string[] }[] | null;
 }
 interface Known { label: string; value: unknown; options: { key: string; value: string }[]; min: number; max: number; step: number }
+interface Block { id: string; type: string; x: number; y: number; w: number; h: number; divides: boolean }
+interface PanelPage { id: string; title: string; enabled: boolean; room: boolean; blocks: Block[] }
 interface Own { name: string; title: string; page: string; installed: boolean }
 interface Question extends Access { token: string; about: string }
 
@@ -195,6 +199,34 @@ function Sensors({ label, value, onChange }: { label: string; value: unknown; on
   );
 }
 
+/** Blocks of the panel that come up most; others show the name PhoneBox has for them. */
+const BLOCKS: Record<string, string> = {
+  clock: 'Часы', analog: 'Часы', worldclock: 'Мировое время', media: 'Музыка', 'ai-block': 'Лимиты ИИ', quotas: 'Лимиты ИИ', sessions: 'Сеансы ИИ', shortcuts: 'Ярлыки', 'monitor-keys': 'Кнопки монитора', chart: 'График', meters: 'Датчики', gauge: 'Датчик', stat: 'Датчик',
+  processes: 'Процессы', forecast: 'Прогноз', weather: 'Погода', calendar: 'Календарь', agenda: 'Дела', pomodoro: 'Помидор', timer: 'Таймер', note: 'Заметка', checklist: 'Список дел', volume: 'Громкость', github: 'GitHub', photos: 'Фото', image: 'Картинка', html: 'Свой блок',
+};
+
+/** The pages of the panel as they lie on the tablet: our own blocks and widgets of iCUE in one grid. */
+function PanelMap({ pages, widgets, moving, onBlock, onRoom }: { pages: PanelPage[]; widgets: Widget[]; moving?: string; onBlock: (page: PanelPage, block: Block) => void; onRoom?: (page: PanelPage) => void }) {
+  const title = (b: Block) => widgets.find((w) => w.page === b.id)?.title ?? t(BLOCKS[b.id] ?? BLOCKS[b.type] ?? b.type);
+  return (
+    <div className="map">
+      {pages.map((p) => (
+        <section key={p.id} aria-label={p.title} className={p.enabled ? '' : 'hidden-page'}>
+          <h3>{p.title}</h3>
+          <div className="screen">
+            {p.blocks.map((b) => {
+              const theirs = widgets.some((w) => w.page === b.id);
+              return <button type="button" key={b.id} className={`${theirs ? 'theirs' : ''} ${b.id === moving ? 'moving' : ''}`} style={{ gridArea: `${b.y + 1} / ${b.x + 1} / span ${b.h} / span ${b.w}` }}
+                disabled={moving ? b.id === moving || !b.divides : !theirs} onClick={() => onBlock(p, b)}>{title(b)}</button>;
+            })}
+          </div>
+          {onRoom && p.room && <button type="button" onClick={() => onRoom(p)}>{t('На свободное место')}</button>}
+        </section>
+      ))}
+    </div>
+  );
+}
+
 /** What a widget wants beyond its own page; nothing is on until the user says so. */
 function Permissions({ wants, access, onChange }: { wants: Access; access: Access; onChange: (a: Access) => void }) {
   return (
@@ -227,6 +259,8 @@ function TextField({ id, wide, value, onChange }: { id: string; wide: boolean; v
 export function WidgetsPage({ act }: PageProps) {
   const [widgets, setWidgets] = useState<Widget[] | null>(null);
   const [own, setOwn] = useState<Own[]>([]);
+  const [pages, setPages] = useState<PanelPage[]>([]);
+  const [moving, setMoving] = useState('');
   const [open, setOpen] = useState('');
   const [removing, setRemoving] = useState('');
   const [question, setQuestion] = useState<Question | null>(null);
@@ -240,6 +274,8 @@ export function WidgetsPage({ act }: PageProps) {
     if (r.ok) setWidgets((await r.json()) as Widget[]);
     const o = await fetch('api/own-widgets', { headers: HEADERS, cache: 'no-store' });
     if (o.ok) setOwn((await o.json()) as Own[]);
+    const p = await fetch('api/panel-pages', { headers: HEADERS, cache: 'no-store' });
+    if (p.ok) setPages((await p.json()) as PanelPage[]);
   }, []);
   useEffect(() => { void load(); }, [load]);
 
@@ -280,6 +316,13 @@ export function WidgetsPage({ act }: PageProps) {
     await act('widget-set', { name, value }, w.page);
   };
 
+  const move = async (w: Widget, page: string | null, beside: string | null) => {
+    setMoving('');
+    await act('widget-place', { page, beside }, w.page);
+    await load();
+  };
+  // pages with one widget of iCUE are in the list below anyway
+  const shared = pages.filter((p) => !p.id.startsWith('icue-'));
   const allow = async (w: Widget, access: Access) => {
     setWidgets((all) => all!.map((x) => (x.page === w.page ? { ...x, access } : x)));
     await act('widget-access', access, w.page);
@@ -314,17 +357,33 @@ export function WidgetsPage({ act }: PageProps) {
           ))}
         </Card>
       )}
+      {widgets && shared.length > 0 && !question && !moving && (
+        <Card title={t('Страницы панели')} note={t('Наши блоки и виджеты iCUE на одной сетке. Блоки добавляются и меняют размер в разделе «Панель».')}>
+          <PanelMap pages={shared.filter((p) => p.enabled)} widgets={widgets} onBlock={(_, b) => { setOpen(b.id); setTimeout(() => document.getElementById(`widget-${b.id}`)?.scrollIntoView({ block: 'center' }), 50); }} />
+          <div className="row-control answers"><a className="button" href="#/panel">{t('Открыть редактор панели')}</a></div>
+        </Card>
+      )}
       {widgets?.length === 0 && !question && <p className="note">{t('Пока ни одного виджета.')}</p>}
       {widgets?.map((w) => (
         <Card key={w.page}>
-          <Row label={w.title} hint={t(w.enabled ? 'Страница на планшете' : 'Спрятан')}>
-            <button type="button" aria-expanded={open === w.page} onClick={() => setOpen(open === w.page ? '' : w.page)}>{t('Настроить')}</button>
-            <input type="checkbox" role="switch" className="switch" aria-label={t('Показывать на планшете')} checked={w.enabled}
-              onChange={(e) => { const on = e.target.checked; setWidgets((all) => all!.map((x) => (x.page === w.page ? { ...x, enabled: on } : x))); void act('widget-show', on, w.page); }} />
+          <Row label={w.title} hint={w.on ? `${t('Блок на странице')} «${w.on}»` : t(w.enabled ? 'Страница на планшете' : 'Спрятан')}>
+            <button type="button" id={`widget-${w.page}`} aria-expanded={open === w.page} onClick={() => setOpen(open === w.page ? '' : w.page)}>{t('Настроить')}</button>
+            {!w.on && <input type="checkbox" role="switch" className="switch" aria-label={t('Показывать на планшете')} checked={w.enabled}
+              onChange={(e) => { const on = e.target.checked; setWidgets((all) => all!.map((x) => (x.page === w.page ? { ...x, enabled: on } : x))); void act('widget-show', on, w.page); }} />}
           </Row>
           {w.old && <p className="error">{t('Установлен старой версией Tableston и может не работать. Добавьте его файл ещё раз, настройки останутся.')}</p>}
           {open === w.page && (
             <>
+              <Row label={t('Место на панели')} hint={t('Своя страница или блок рядом с часами, музыкой и другими.')}>
+                <button type="button" aria-expanded={moving === w.page} onClick={() => setMoving(moving === w.page ? '' : w.page)}>{t(moving === w.page ? 'Отмена' : 'Изменить')}</button>
+              </Row>
+              {moving === w.page && (
+                <div className="placing">
+                  <p className="note">{t('Нажмите на блок, чтобы разделить с ним место пополам. Размеры потом меняются в разделе «Панель».')}</p>
+                  {w.on && <button type="button" onClick={() => void move(w, null, null)}>{t('На свою страницу')}</button>}
+                  <PanelMap pages={shared.filter((p) => p.enabled)} widgets={widgets} moving={w.page} onBlock={(p, b) => void move(w, p.id, b.id)} onRoom={(p) => void move(w, p.id, null)} />
+                </div>
+              )}
               {w.wants && w.access && <Permissions wants={w.wants} access={w.access} onChange={(a) => void allow(w, a)} />}
               <Settings widget={w} change={(n, v) => void change(w, n, v)} />
               <div className="row-control answers">
