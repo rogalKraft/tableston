@@ -30,7 +30,7 @@ const PRIVATE: &str = "Discordprovider";
 /// Plugins that load, but cannot do their job: the widget is told so
 const PARTLY: &[&str] = &["Streamdeck"];
 
-type Files = BTreeMap<String, Vec<u8>>;
+pub type Files = BTreeMap<String, Vec<u8>>;
 
 #[derive(Default)]
 struct Options {
@@ -131,7 +131,7 @@ fn install(o: Options) -> Result<String> {
 }
 
 /// The package of an installed widget, for renew().
-fn package(page: &str) -> PathBuf {
+pub fn package(page: &str) -> PathBuf {
     crate::dir().join("widgets").join(format!("{page}.icuewidget"))
 }
 
@@ -163,6 +163,7 @@ fn is_old(html: &str, data: &Value) -> bool {
     let runtime = plain(&harmless(RUNTIME));
     let ours = runtime.split("(__WIDGET__)").next().unwrap_or("");
     data["format"].as_u64().unwrap_or(1) != FORMAT || !plain(html).contains(ours) || data["own"].as_str().is_some_and(|v| is_other(data, v))
+        || data["built"].as_str().is_some_and(|p| p != crate::builder::current_player())
 }
 
 /// One of our own widgets, but not as it is compiled in now?
@@ -182,8 +183,9 @@ pub fn renew() {
             crate::link::log(&format!("widget {page} is from an older version, its package is not here"));
             continue;
         };
-        match put(&file, allowed(&granted, page)) {
-            Ok(_) => crate::link::log(&format!("widget {page} renewed")),
+        let done = if w["built"] == true { crate::builder::again(page) } else { put(&file, allowed(&granted, page)).map(|_| ()) };
+        match done {
+            Ok(()) => crate::link::log(&format!("widget {page} renewed")),
             Err(e) => crate::link::log(&format!("widget {page} not renewed: {e:#}")),
         }
     }
@@ -220,7 +222,7 @@ fn config() -> PathBuf {
 }
 
 /// JSON that may stand inside of a script
-fn script_json(v: &Value) -> String {
+pub fn script_json(v: &Value) -> String {
     v.to_string().replace('<', "\\u003c").replace('\u{2028}', "\\u2028").replace('\u{2029}', "\\u2029")
 }
 
@@ -301,7 +303,7 @@ pub fn all() -> Result<Value> {
         out.push(json!({
             "wants": d["wants"], "access": { "files": has.files, "near": has.near },
             "page": name, "title": title, "enabled": p["enabled"], "on": if own { Value::Null } else { p["title"].clone() }, "properties": d["properties"], "settings": d["settings"],
-            "translations": d["translations"], "modules": d["modules"], "groups": d["groups"], "old": old,
+            "translations": d["translations"], "modules": d["modules"], "groups": d["groups"], "old": old, "built": d["built"].is_string(),
         }));
     }
     Ok(out.into())
@@ -333,6 +335,20 @@ pub fn show(page: &str, on: bool) -> Result<()> {
         cfg["pages"][p]["enabled"] = on.into();
         Ok(())
     })
+}
+
+/// A widget from the builder has got another name: so does its page.
+pub fn rename(page: &str, name: &str) -> Result<()> {
+    change(&config(), page, |cfg, (p, _)| {
+        if cfg["pages"][p]["id"] == page {
+            cfg["pages"][p]["title"] = name.chars().take(30).collect::<String>().into();
+        }
+        Ok(())
+    })
+}
+
+pub fn panel_config() -> Result<Value> {
+    load(&config())
 }
 
 /// The pages of the panel with everything on them.
@@ -439,7 +455,7 @@ fn save(path: &Path, text: &str) -> Result<()> {
 
 // --- Reading the package ---------------------------------------------------------------
 
-fn read(source: &Path) -> Result<Files> {
+pub fn read(source: &Path) -> Result<Files> {
     let source = std::path::absolute(source)?;
     let mut files = Files::new();
     let mut total = 0;
@@ -798,6 +814,9 @@ impl Widget {
         }
         if self.own {
             w["own"] = self.version().into();
+        }
+        if let Some(player) = crate::builder::made(&self.id, &self.files) {
+            w["built"] = player.into();
         }
         let data = script_json(&w);
         let script = format!("<script>{}</script>", harmless(RUNTIME).replacen("(__WIDGET__)", &format!("({data})"), 1));

@@ -174,3 +174,43 @@ input[type="color"] { width: 52px; height: 34px; padding: 3px; background: var(-
 .screen .moving { border-style: dashed; }
 .placing { display: grid; gap: 10px; justify-items: start; padding-bottom: 14px; }
 .placing .map { width: 100%; }
+
+/* the builder of widgets */
+main > .builder { max-width: 1240px; }
+.builder, .bench, .work { display: grid; gap: 16px; align-content: start; }
+.builder header { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.add { display: flex; flex-wrap: wrap; gap: 8px; }
+.add button { padding: 7px 14px; }
+.add span { color: var(--accent); font-weight: 700; }
+.glass { position: relative; overflow: hidden; border-radius: 20px; background: var(--wall, none) center / cover var(--back); box-shadow: 0 0 0 1px var(--line), 0 0 0 9px #0e0806; margin: 9px; }
+.glass > div:first-child { position: relative; transform-origin: 0 0; }
+/* its page has no scheme of its own; with another one than ours it would get a white ground */
+.glass iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; color-scheme: light; }
+/* the same grid as in widgets/builder/styles/style.css */
+.handles { position: absolute; inset: 0; padding: 12px; display: grid; gap: 12px; grid-template: repeat(6, minmax(0, 1fr)) / repeat(12, minmax(0, 1fr)); }
+.handles button { position: relative; min-width: 0; padding: 0; border: 3px solid transparent; border-radius: 24px; background: none; cursor: grab; touch-action: none; }
+.handles button:hover:not(:disabled) { background: none; border-color: color-mix(in srgb, var(--accent) 50%, transparent); }
+.handles button:active:not(:disabled) { translate: none; cursor: grabbing; }
+.handles button[aria-pressed="true"] { border-color: var(--accent); z-index: 1; outline: none; }
+.handles i { position: absolute; right: -3px; bottom: -3px; width: 44px; height: 44px; border-radius: 24px 0 24px 0; background: var(--accent); cursor: nwse-resize; touch-action: none; }
+.handles i::before { content: ""; position: absolute; inset: 13px; border: solid var(--ink); border-width: 0 4px 4px 0; border-radius: 0 0 5px 0; }
+.templates { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 16px; padding: 16px; text-align: center; background: color-mix(in srgb, var(--back) 55%, transparent); }
+.templates div { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
+.templates button { display: grid; gap: 2px; justify-items: start; text-align: left; max-width: 220px; }
+.paints { display: flex; gap: 10px; }
+.paints label { position: relative; cursor: pointer; }
+.paints input { position: absolute; opacity: 0; }
+.paints i { display: block; width: 30px; height: 30px; border-radius: 50%; background: var(--paint); border: 1px solid var(--line); }
+.paints :checked + i { outline: 2px solid var(--text); outline-offset: 2px; }
+.paints :focus-visible + i { outline: 3px solid var(--accent); outline-offset: 3px; }
+.tools .row-text { flex-basis: 120px; }
+.tools .row-control:has(input[type="text"]), .tools input[type="text"] { width: 100%; }
+.tools input[type="range"] { width: 160px; }
+@media (min-width: 900px) { .bench { grid-template-columns: minmax(0, 1fr) clamp(300px, 27vw, 380px); align-items: start; } }
+/* room for the grid: the sections shrink to their signs */
+@media (max-width: 1400px) {
+  #root:has(.builder) { grid-template-columns: 64px minmax(0, 1fr); }
+  #root:has(.builder) .brand { font-size: 0; padding: 0 5px 20px; }
+  #root:has(.builder) nav a { font-size: 0; gap: 0; justify-content: center; }
+  main:has(.builder) { padding: 22px 24px 30px; }
+}

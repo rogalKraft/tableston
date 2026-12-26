@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { Builder, draft, emptyDesign, type Design } from './builder';
 import type { PageProps } from './pages';
 import { Card, Choice, Row, Slider, Toggle } from './parts';
+import { SENSORS } from './sensors';
 import { t } from './text';
 
 interface Property { name: string; type: string; label?: string; default?: string; values?: string; min?: string; max?: string; step?: string; filters?: string }
@@ -12,6 +14,8 @@ interface Widget {
   /** title of the page it is a block of; none: it has a page of its own */
   on?: string | null;
   old?: boolean;
+  /** made with our builder, can be opened there */
+  built?: boolean;
   wants?: Access | null;
   access?: Access;
   properties: Property[];
@@ -76,11 +80,6 @@ function useEvaluated(widget: Widget) {
   }, [widget.page]);
   return { known, frame: <iframe ref={frame} hidden sandbox="allow-scripts" srcDoc={EVALUATOR} title="" /> };
 }
-
-const SENSORS: [string, string][] = [
-  ['cpu-load', 'Процессор, загрузка'], ['cpu-temp', 'Процессор, температура'], ['cpu-power', 'Процессор, мощность'], ['gpu-load', 'Видеокарта, загрузка'], ['gpu-temp', 'Видеокарта, температура'],
-  ['gpu-power', 'Видеокарта, мощность'], ['gpu-fan', 'Видеокарта, вентилятор'], ['gpu-memory', 'Видеокарта, память'], ['ram-load', 'Память'],
-];
 
 function Settings({ widget, change }: { widget: Widget; change: (name: string, value: unknown) => void }) {
   const { known, frame } = useEvaluated(widget);
@@ -256,7 +255,7 @@ function TextField({ id, wide, value, onChange }: { id: string; wide: boolean; v
   return <input id={id} type="text" value={now} maxLength={2000} onChange={(e) => setNow(e.target.value)} spellCheck={false} className={wide || value.length > 24 ? 'long' : undefined} onBlur={send} onKeyDown={(e) => { if (e.key === 'Enter') send(); }} />;
 }
 
-export function WidgetsPage({ act }: PageProps) {
+export function WidgetsPage({ state, act }: PageProps) {
   const [widgets, setWidgets] = useState<Widget[] | null>(null);
   const [own, setOwn] = useState<Own[]>([]);
   const [pages, setPages] = useState<PanelPage[]>([]);
@@ -268,6 +267,8 @@ export function WidgetsPage({ act }: PageProps) {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [over, setOver] = useState(false);
+  const [building, setBuilding] = useState<Design | null>(null);
+  const [saved, setSaved] = useState('');
 
   const load = useCallback(async () => {
     const r = await fetch('api/widgets', { headers: HEADERS, cache: 'no-store' });
@@ -329,9 +330,26 @@ export function WidgetsPage({ act }: PageProps) {
     await load(); // refused, or the page has been made anew
   };
 
+  const rebuild = async (w: Widget) => {
+    setError('');
+    const r = await fetch(`api/design?${w.page}`, { headers: HEADERS, cache: 'no-store' });
+    const d = (await r.json()) as Design & { error?: string };
+    if (r.ok) setBuilding(d); else setError(d.error ?? '');
+  };
+  const unfinished = draft();
+
+  if (building) {
+    return <Builder start={building} theme={state.theme.now} onClose={() => setBuilding(null)} onSaved={(page) => { setBuilding(null); setOpen(page); void load(); }} />;
+  }
   return (
     <>
       <h1>{t('Виджеты')}</h1>
+      <Card>
+        <Row label={t('Собрать свой виджет')} hint={t('Датчики, часы, музыка, кнопки и картинки на сетке. Без программирования.')}>
+          {unfinished && <button type="button" onClick={() => setBuilding(unfinished)}>{t('Продолжить')}{unfinished.name && ` «${unfinished.name}»`}</button>}
+          <button type="button" className="primary" onClick={() => setBuilding(emptyDesign())}>{t('Новый виджет')}</button>
+        </Row>
+      </Card>
       <label className={`drop ${over ? 'over' : ''}`} onDragOver={(e) => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)}
         onDrop={(e) => { e.preventDefault(); setOver(false); void choose(e.dataTransfer.files[0]); }}>
         <input type="file" accept=".icuewidget" onChange={(e) => { void choose(e.target.files?.[0]); e.target.value = ''; }} />
@@ -385,7 +403,12 @@ export function WidgetsPage({ act }: PageProps) {
                 </div>
               )}
               {w.wants && w.access && <Permissions wants={w.wants} access={w.access} onChange={(a) => void allow(w, a)} />}
-              <Settings widget={w} change={(n, v) => void change(w, n, v)} />
+              {w.built ? (
+                <Row label={t('Собран в конструкторе')} hint={saved === w.page ? t('Файл лежит в загрузках. Его можно поставить на другой ПК.') : undefined}>
+                  <button type="button" className="primary" onClick={() => void rebuild(w)}>{t('Открыть конструктор')}</button>
+                  <button type="button" onClick={() => void act('widget-export', true, w.page).then((a) => { if (a) setSaved(w.page); })}>{t('Сохранить файлом')}</button>
+                </Row>
+              ) : <Settings widget={w} change={(n, v) => void change(w, n, v)} />}
               <div className="row-control answers">
                 {removing === w.page ? (
                   <>

@@ -15,8 +15,10 @@
 //!   Taste:  [4][1 = gedrückt, 0 = losgelassen][virtueller Tastencode]
 
 use crate::display::{Placement, VirtualDisplay};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::thread::Thread;
 use std::time::{Duration, Instant};
-use windows_sys::Win32::Foundation::POINT;
+use windows_sys::Win32::Foundation::{ERROR_NOT_READY, POINT};
 use windows_sys::Win32::UI::Controls::{
     CreateSyntheticPointerDevice, DestroySyntheticPointerDevice, HSYNTHETICPOINTERDEVICE,
     POINTER_FEEDBACK_DEFAULT, POINTER_TYPE_INFO,
@@ -41,6 +43,9 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 pub const MAX_TOUCH: usize = 10;
 /// Nach dem Stift so lange keine neuen Finger annehmen (Handballen beim Zeichnen).
 const PALM_GUARD: Duration = Duration::from_millis(500);
+/// A finger or pen that rests sends nothing. Windows wants to hear of it again and again, or
+/// it cancels the contact.
+const REPEAT: Duration = Duration::from_millis(50);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Pen {
@@ -366,6 +371,11 @@ pub fn map(x: u16, y: u16, a: &Placement) -> POINT {
     }
 }
 
+fn pixel(x: u16, y: u16, a: &Placement) -> (i32, i32) {
+    let p = map(x, y, a);
+    (p.x, p.y)
+}
+
 /// Was Windows selbst an Touch-/Stift-Hardware meldet (für die Touch-Option: Erkennt
 /// Windows durch unsere synthetischen Geräte einen Touch-Bildschirm?).
 fn windows_view() -> String {
@@ -454,16 +464,47 @@ pub fn fit_to_picture(x: u16, y: u16, tablet: (u32, u32), monitor: (u32, u32), c
     (fit(x, fw), fit(y, fh))
 }
 
-/// Nimmt INPUT-Nachrichten an und gibt sie an Windows weiter (hier oder in admin.rs).
+/// Takes INPUT messages and hands them to Windows (here or in admin.rs).
 pub struct Receiver {
     vd: VirtualDisplay,
     tablet: (u32, u32),
+    injector: Arc<Mutex<Slot>>,
+    /// repeats what rests on the tablet; sleeps while nothing does
+    repeater: Thread,
+}
+
+#[derive(Default)]
+struct Slot {
     injector: Option<Injector>,
+    over: bool,
+}
+
+// SAFETY: the device handles belong to the process, not to a thread, and are only used
+// under the lock of the slot
+unsafe impl Send for Slot {}
+
+fn lock(m: &Mutex<Slot>) -> MutexGuard<'_, Slot> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl Receiver {
     pub fn new(vd: VirtualDisplay, tablet: (u32, u32)) -> Self {
-        Receiver { vd, tablet, injector: None }
+        let injector = Arc::new(Mutex::new(Slot::default()));
+        let shared = injector.clone();
+        let repeater = std::thread::spawn(move || loop {
+            let mut slot = lock(&shared);
+            if slot.over {
+                return;
+            }
+            let resting = slot.injector.as_mut().is_some_and(Injector::repeat);
+            drop(slot);
+            if resting {
+                std::thread::park_timeout(REPEAT / 2);
+            } else {
+                std::thread::park();
+            }
+        });
+        Receiver { vd, tablet, injector, repeater: repeater.thread().clone() }
     }
 
     pub fn take(&mut self, p: &[u8], pressure: PenPressure, button: ButtonMode) {
@@ -471,15 +512,83 @@ impl Receiver {
         if let Event::Pen(pen) = &mut ev {
             pen.pressure = pressure_curve(pen.pressure, pressure);
         }
-        let inj = self.injector.get_or_insert_with(|| Injector::new(self.vd.clone(), self.tablet));
+        let mut slot = lock(&self.injector);
+        let inj = slot.injector.get_or_insert_with(|| Injector::new(self.vd.clone(), self.tablet));
         inj.set_button_mode(button);
+        let before = inj.resting();
         inj.handle(ev);
+        if !before && inj.resting() {
+            self.repeater.unpark();
+        }
     }
 
     /// Alles loslassen, was gerade gedrückt ist.
     pub fn let_go(&mut self) {
-        self.injector = None;
+        lock(&self.injector).injector = None;
     }
+}
+
+impl Drop for Receiver {
+    fn drop(&mut self) {
+        *lock(&self.injector) = Slot { injector: None, over: true };
+        self.repeater.unpark();
+    }
+}
+
+/// A finger as Windows knows it: where it was last reported, in pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Contact {
+    id: u8,
+    at: (i32, i32),
+}
+
+type Frame = Vec<(Contact, u32)>;
+
+const FINGER_DOWN: u32 = POINTER_FLAG_INRANGE | POINTER_FLAG_INCONTACT | POINTER_FLAG_DOWN;
+const FINGER_RESTS: u32 = POINTER_FLAG_INRANGE | POINTER_FLAG_INCONTACT | POINTER_FLAG_UPDATE;
+const FINGER_GONE: u32 = POINTER_FLAG_UP | POINTER_FLAG_CANCELED;
+
+/// What Windows has to be told when `set` follows `known`, and the fingers it knows then.
+///
+/// A finger must be lifted exactly where it was last reported: otherwise Windows refuses the
+/// message (error 87) and cancels all fingers. The tablet may have left out the last
+/// movement, so it is made up for in a message of its own.
+fn touch_frames(known: &[Contact], set: &[(Touch, (i32, i32))], guard: bool) -> (Vec<Frame>, Vec<Contact>) {
+    let new = |id: u8| set.iter().find(|(t, _)| t.id == id);
+    let late = known.iter().any(|k| new(k.id).is_some_and(|(t, at)| !t.down && !t.canceled && *at != k.at));
+    let moved = |k: &Contact| match new(k.id) {
+        Some((t, at)) if !t.canceled => Contact { id: k.id, at: *at },
+        _ => *k,
+    };
+    let mut frames = Vec::new();
+    if late {
+        frames.push(known.iter().map(|k| (moved(k), FINGER_RESTS)).collect());
+    }
+    let (mut frame, mut next) = (Vec::new(), Vec::new());
+    for k in known {
+        let c = moved(k);
+        match new(k.id) {
+            Some((t, _)) if t.canceled => frame.push((c, FINGER_GONE)),
+            Some((t, _)) if t.down => {
+                frame.push((c, FINGER_RESTS));
+                next.push(c);
+            }
+            Some(_) => frame.push((c, POINTER_FLAG_UP)),
+            None => frame.push((c, FINGER_GONE)), // the tablet does not report it any more
+        }
+    }
+    for (t, at) in set {
+        // no new fingers while drawing (palm)
+        if t.down && !t.canceled && !guard && !known.iter().any(|k| k.id == t.id) {
+            let c = Contact { id: t.id, at: *at };
+            frame.push((c, FINGER_DOWN));
+            next.push(c);
+        }
+    }
+    if !frame.is_empty() {
+        frames.push(frame);
+    }
+    (frames, next)
 }
 
 /// Taste der Bildschirmtastatur, Format und Regeln wie in bridge/src/keys.rs:
@@ -543,9 +652,13 @@ pub struct Injector {
     /// Zeitpunkt der letzten Abfrage (None = noch nie)
     area_at: Option<Instant>,
     pen: Pen,
+    /// where the pen was last reported, in pixels
+    pen_at: (i32, i32),
     button: PenButton,
     pen_seen: Option<Instant>,
-    touches: Vec<Touch>,
+    touches: Vec<Contact>,
+    /// last message about a finger or the pen
+    told: Instant,
     /// gedrückte Maustasten und Tasten (beim Trennen loslassen)
     buttons: u8,
     keys: Vec<u16>,
@@ -577,9 +690,11 @@ impl Injector {
             area: None,
             area_at: None,
             pen: Pen::default(),
+            pen_at: (0, 0),
             button: PenButton::new(),
             pen_seen: None,
             touches: Vec::new(),
+            told: Instant::now(),
             buttons: 0,
             keys: Vec::new(),
             errors: 0,
@@ -693,27 +808,68 @@ impl Injector {
         self.send(&[key_input(vk, down)]);
     }
 
-    fn inject(&mut self, dev: HSYNTHETICPOINTERDEVICE, info: &[POINTER_TYPE_INFO]) {
+    /// false = refused; Windows has then cancelled every contact of the device.
+    fn inject(&mut self, dev: HSYNTHETICPOINTERDEVICE, info: &[POINTER_TYPE_INFO]) -> bool {
         if dev.is_null() || info.is_empty() {
-            return;
+            return true;
         }
-        let ok = unsafe { InjectSyntheticPointerInput(dev, info.as_ptr(), info.len() as u32) };
-        if ok == 0 {
-            self.errors += 1;
-            if self.errors <= 3 {
-                crate::log!(
-                    "Touch/pen handed to Windows: {}",
-                    std::io::Error::last_os_error()
-                );
+        self.told = Instant::now();
+        let mut tries = 0;
+        let error = loop {
+            if unsafe { InjectSyntheticPointerInput(dev, info.as_ptr(), info.len() as u32) } != 0 {
+                return true;
+            }
+            let e = std::io::Error::last_os_error();
+            // two messages within 0.1 ms: nothing is lost, the same one again
+            if e.raw_os_error() != Some(ERROR_NOT_READY as i32) || tries == 5 {
+                break e;
+            }
+            tries += 1;
+            std::thread::sleep(Duration::from_micros(200));
+        };
+        self.errors += 1;
+        if self.errors <= 10 {
+            let what: Vec<String> = info
+                .iter()
+                .map(|i| {
+                    // SAFETY: both kinds begin with the same POINTER_INFO
+                    let p = unsafe { &i.Anonymous.touchInfo.pointerInfo };
+                    format!("{}:{:x} at {},{}", p.pointerId, p.pointerFlags, p.ptPixelLocation.x, p.ptPixelLocation.y)
+                })
+                .collect();
+            crate::log!("Touch/pen handed to Windows: {error} [{}]", what.join("; "));
+        }
+        false
+    }
+
+    /// Something touches the tablet, or the pen is near.
+    fn resting(&self) -> bool {
+        !self.touches.is_empty() || self.pen.in_range
+    }
+
+    /// Tells Windows again what rests on the tablet; false = nothing does.
+    fn repeat(&mut self) -> bool {
+        if self.resting() && self.told.elapsed() >= REPEAT {
+            if !self.touches.is_empty() {
+                let frame = self.touches.iter().map(|c| (*c, FINGER_RESTS)).collect();
+                self.fingers(frame);
+            }
+            if self.pen.in_range {
+                let contact = if self.pen.contact { POINTER_FLAG_INCONTACT } else { 0 };
+                let i = Self::pen_info(POINTER_FLAG_INRANGE | contact | POINTER_FLAG_UPDATE, &self.pen, self.pen_at);
+                if !self.inject(self.pen_dev, &[i]) {
+                    self.pen = Pen::default();
+                }
             }
         }
+        self.resting()
     }
 
     pub fn set_button_mode(&mut self, m: ButtonMode) {
         self.button.set_mode(m);
     }
 
-    fn pen_info(flags: u32, cur: &Pen, pt: POINT) -> POINTER_TYPE_INFO {
+    fn pen_info(flags: u32, cur: &Pen, (x, y): (i32, i32)) -> POINTER_TYPE_INFO {
         let mut pen_flags = 0;
         if cur.barrel {
             pen_flags |= PEN_FLAG_BARREL;
@@ -730,7 +886,7 @@ impl Injector {
         p.pointerInfo.pointerType = PT_PEN;
         p.pointerInfo.pointerId = 0;
         p.pointerInfo.pointerFlags = flags;
-        p.pointerInfo.ptPixelLocation = pt;
+        p.pointerInfo.ptPixelLocation = POINT { x, y };
         p.pointerInfo.historyCount = 1;
         p.penFlags = pen_flags;
         p.penMask = PEN_MASK_PRESSURE | PEN_MASK_TILT_X | PEN_MASK_TILT_Y;
@@ -760,7 +916,7 @@ impl Injector {
         if shaped.right_tap {
             // Klick in der Luft: an der Stelle mit gedrückter Seitentaste kurz tippen –
             // genau das, was Windows sonst als Rechtsklick vom Stift kennt
-            let at = map(prev.x, prev.y, &a);
+            let at = self.pen_at;
             let tap = Pen {
                 barrel: true,
                 pressure: 512,
@@ -775,101 +931,65 @@ impl Injector {
             infos.push(Self::pen_info(r | POINTER_FLAG_UP, &tap, at));
         }
         if shaped.reenter {
-            let at = map(prev.x, prev.y, &a);
-            infos.push(Self::pen_info(POINTER_FLAG_UPDATE, &prev, at));
+            infos.push(Self::pen_info(POINTER_FLAG_UPDATE, &prev, self.pen_at));
             prev.in_range = false;
         }
-        let pt = map(cur.x, cur.y, &a);
+        let pt = pixel(cur.x, cur.y, &a);
+        // lifted somewhere else than last reported: see touch_frames
+        if prev.contact && !cur.contact && pt != self.pen_at {
+            infos.push(Self::pen_info(FINGER_RESTS, &prev, pt));
+        }
         for flags in pen_steps(&prev, &cur) {
             infos.push(Self::pen_info(flags, &cur, pt));
         }
         // jeder Schritt einzeln (ein Stift = ein Zeiger pro Aufruf)
         let dev = self.pen_dev;
-        for i in infos {
-            self.inject(dev, std::slice::from_ref(&i));
-        }
-        self.pen = cur;
+        let taken = infos.iter().all(|i| self.inject(dev, std::slice::from_ref(i)));
+        // refused: Windows knows no pen now, the next message starts anew
+        self.pen = if taken { cur } else { Pen::default() };
+        self.pen_at = pt;
     }
 
     fn palm_guard(&self) -> bool {
         self.pen.in_range || self.pen_seen.is_some_and(|t| t.elapsed() < PALM_GUARD)
     }
 
-    fn touch_info(t: &Touch, flags: u32, a: &Placement) -> POINTER_TYPE_INFO {
+    fn touch_info(c: &Contact, flags: u32) -> POINTER_TYPE_INFO {
         let mut pi: POINTER_TYPE_INFO = unsafe { std::mem::zeroed() };
         pi.r#type = PT_TOUCH;
         let ti = unsafe { &mut pi.Anonymous.touchInfo };
         ti.pointerInfo.pointerType = PT_TOUCH;
-        ti.pointerInfo.pointerId = t.id as u32;
+        ti.pointerInfo.pointerId = c.id as u32;
         ti.pointerInfo.pointerFlags = flags;
-        ti.pointerInfo.ptPixelLocation = map(t.x, t.y, a);
+        ti.pointerInfo.ptPixelLocation = POINT { x: c.at.0, y: c.at.1 };
         ti.pointerInfo.historyCount = 1;
         ti.touchFlags = TOUCH_FLAG_NONE;
         ti.touchMask = TOUCH_MASK_NONE;
         pi
     }
 
+    /// Refused: Windows knows no finger now, those still down are put down anew.
+    fn fingers(&mut self, frame: Frame) -> bool {
+        let infos: Vec<_> = frame.iter().map(|(c, flags)| Self::touch_info(c, *flags)).collect();
+        let taken = self.inject(self.touch_dev, &infos);
+        if !taken {
+            self.touches.clear();
+        }
+        taken
+    }
+
     fn touch(&mut self, set: Vec<Touch>) {
         let Some(a) = self.area() else { return };
-        let guard = self.palm_guard();
-        let mut infos = Vec::new();
-        let mut next = Vec::new();
-        for t in &set {
-            let was = self.touches.iter().find(|o| o.id == t.id).copied();
-            match (was.is_some(), t.down && !t.canceled) {
-                (false, true) if !guard => {
-                    infos.push(Self::touch_info(
-                        t,
-                        POINTER_FLAG_INRANGE | POINTER_FLAG_INCONTACT | POINTER_FLAG_DOWN,
-                        &a,
-                    ));
-                    next.push(*t);
-                }
-                (true, true) => {
-                    infos.push(Self::touch_info(
-                        t,
-                        POINTER_FLAG_INRANGE | POINTER_FLAG_INCONTACT | POINTER_FLAG_UPDATE,
-                        &a,
-                    ));
-                    next.push(*t);
-                }
-                (true, false) => {
-                    let mut f = POINTER_FLAG_UP;
-                    if t.canceled {
-                        f |= POINTER_FLAG_CANCELED;
-                    }
-                    infos.push(Self::touch_info(t, f, &a));
-                }
-                _ => {} // neuer Finger während des Zeichnens oder schon wieder weg
-            }
+        let set: Vec<_> = set.into_iter().map(|t| (t, pixel(t.x, t.y, &a))).collect();
+        let (frames, next) = touch_frames(&self.touches, &set, self.palm_guard());
+        if frames.into_iter().all(|f| self.fingers(f)) {
+            self.touches = next;
         }
-        // Finger, die das Tablet nicht mehr meldet, sauber beenden
-        for o in &self.touches {
-            if !set.iter().any(|t| t.id == o.id) {
-                infos.push(Self::touch_info(
-                    o,
-                    POINTER_FLAG_UP | POINTER_FLAG_CANCELED,
-                    &a,
-                ));
-            }
-        }
-        let dev = self.touch_dev;
-        self.inject(dev, &infos);
-        self.touches = next;
     }
 
     fn cancel_touches(&mut self) {
-        let Some(a) = self.area else {
-            self.touches.clear();
-            return;
-        };
-        let infos: Vec<_> = self
-            .touches
-            .iter()
-            .map(|t| Self::touch_info(t, POINTER_FLAG_UP | POINTER_FLAG_CANCELED, &a))
-            .collect();
-        let dev = self.touch_dev;
-        self.inject(dev, &infos);
+        let frame = self.touches.iter().map(|c| (*c, FINGER_GONE)).collect();
+        self.fingers(frame);
         self.touches.clear();
     }
 }
@@ -1059,6 +1179,34 @@ mod tests {
                 assert_eq!(absolute(px, len) as i64 * len as i64 / 65536, px as i64, "{px}/{len}");
             }
         }
+    }
+
+    #[test]
+    fn fingers_are_lifted_where_they_were() {
+        let finger = |id, down, at| (Touch { id, down, canceled: false, x: 0, y: 0 }, at);
+        let at = |id, at| Contact { id, at };
+        // put down
+        let (f, known) = touch_frames(&[], &[finger(0, true, (5, 5))], false);
+        assert_eq!((f, &known[..]), (vec![vec![(at(0, (5, 5)), FINGER_DOWN)]], &[at(0, (5, 5))][..]));
+        // lifted at the same spot: one message
+        let (f, next) = touch_frames(&known, &[finger(0, false, (5, 5))], false);
+        assert_eq!((f, next.len()), (vec![vec![(at(0, (5, 5)), POINTER_FLAG_UP)]], 0));
+        // the last movement got lost: first there, then lifted
+        let two = [at(0, (5, 5)), at(1, (9, 9))];
+        let (f, next) = touch_frames(&two, &[finger(0, false, (7, 5)), finger(1, true, (9, 8))], false);
+        assert_eq!(f, vec![
+            vec![(at(0, (7, 5)), FINGER_RESTS), (at(1, (9, 8)), FINGER_RESTS)],
+            vec![(at(0, (7, 5)), POINTER_FLAG_UP), (at(1, (9, 8)), FINGER_RESTS)],
+        ]);
+        assert_eq!(next, [at(1, (9, 8))]);
+        // not reported any more, or cancelled: at the spot Windows knows
+        let mut gone = finger(1, false, (1, 1));
+        gone.0.canceled = true;
+        let (f, next) = touch_frames(&two, &[gone], false);
+        assert_eq!((f, next.len()), (vec![vec![(two[0], FINGER_GONE), (two[1], FINGER_GONE)]], 0));
+        // palm while drawing, and lifting an unknown finger: nothing
+        assert_eq!(touch_frames(&[], &[finger(0, true, (5, 5))], true), (vec![], vec![]));
+        assert_eq!(touch_frames(&[], &[finger(0, false, (5, 5))], false), (vec![], vec![]));
     }
 
     #[test]

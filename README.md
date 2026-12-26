@@ -35,6 +35,7 @@
 | 🎙️ **Диктовка** | Говорите в микрофон ПК или планшета, текст появится там, где стоит курсор. Распознаёт ваш ПК |
 | ⌨️ **Клавиатура** | Экранная клавиатура на планшете печатает на ПК: русская и английская, с Ctrl, Alt, Win и стрелками |
 | 🧩 **Виджеты iCUE** | Перетащите файл `.icuewidget` в окно, и виджет станет страницей на планшете. Сам iCUE не нужен |
+| 🛠️ **Свои виджеты** | Конструктор: датчики, часы, музыка, кнопки и картинки на сетке, без программирования |
 | 📱 **Домашний экран** | Приложение может заменить лаунчер и запускать другие приложения |
 | 📶 **Кабель или Wi-Fi** | Переход происходит сам, монитор в Windows при этом не пропадает |
 
@@ -134,7 +135,7 @@ Tableston не появился бы без этих проектов:
 Tableston turns an Android tablet into a second touch screen and a desk panel for a Windows 11 PC, over USB or Wi-Fi.
 
 - **Monitor:** a separate Windows display or a copy of the main one, with touch, pen and sound.
-- **Panel:** clock, weather, music, sensors, keys and iCUE widgets next to the monitor or instead of it.
+- **Panel:** clock, weather, music, sensors, keys, iCUE widgets and widgets you build yourself next to the monitor or instead of it.
 - **Dictation:** speak into the PC or the tablet, the text appears at the cursor. Recognition runs on your PC.
 - **Keyboard:** an on-screen keyboard on the tablet types on the PC, English and Russian.
 - **Updates:** the program tells you about a new version and installs it when you agree.

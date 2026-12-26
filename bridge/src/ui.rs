@@ -6,6 +6,9 @@
 //!   GET  /tableston/api/widgets
 //!   GET  /tableston/api/panel-pages   what stands where (place.rs)
 //!   GET  /tableston/api/own-widgets   those that come with Tableston (own.rs)
+//!   GET  /tableston/api/builder   what a button of a widget can do
+//!   GET  /tableston/api/design?<page>   of a widget made with the builder (builder.rs)
+//!   POST /tableston/api/design  installs it; the answer names its page
 //!   POST /tableston/api/widget  a package; the answer says what it wants
 //!   POST /tableston/api/media?<page>&<setting>&<png|mp4|…>  a picture for a widget; its name
 //!   POST /tableston/api/do      {"do": …, "key": …, "value": …}
@@ -78,6 +81,15 @@ pub async fn serve(s: &mut TcpStream, head: &str, rest: &[u8]) -> Result<Answer>
         ("GET", "widgets") => blocking(crate::widget::all).await,
         ("GET", "panel-pages") => blocking(crate::widget::pages).await,
         ("GET", "own-widgets") => blocking(crate::widget::own).await,
+        ("GET", "builder") => blocking(crate::builder::choices).await,
+        ("GET", "design") => {
+            let page = target.split_once('?').map_or("", |(_, q)| q).to_string();
+            blocking(move || crate::builder::open(&page)).await
+        }
+        ("POST", "design") => match body(s, header("content-length"), rest, MAX_WIDGET).await {
+            Ok(b) => blocking(move || Ok(json!({ "page": crate::builder::save(&serde_json::from_slice(&b)?)? }))).await,
+            Err(e) => Err(e),
+        },
         ("POST", "widget") => match body(s, header("content-length"), rest, MAX_WIDGET).await {
             Ok(b) => blocking(move || look(&b)).await,
             Err(e) => Err(e),
@@ -168,6 +180,7 @@ fn widget(what: &str, key: &str, value: &Value) -> Result<Value> {
             let all = crate::widget::Access { files: true, near: true };
             return Ok(json!({ "page": crate::widget::put(std::path::Path::new(&format!("tableston:{key}")), all)? }));
         }
+        "export" => return Ok(json!({ "file": crate::builder::export(key)?.display().to_string() })),
         "show" => crate::widget::show(key, on()?)?,
         "set" => crate::widget::set(key, value["name"].as_str().unwrap_or(""), &value["value"])?,
         "access" => crate::widget::access(key, access)?,
