@@ -33,19 +33,19 @@ macro_rules! end_reason {
 
 end_reason! {
     /// Die Tableston-App auf dem Tablet ist nicht geöffnet (z. B. vom Nutzer geschlossen).
-    pub AppNotRunning => "Tableston-App ist auf dem Tablet nicht geöffnet";
+    pub AppNotRunning => "the Tableston app is not open on the tablet";
     /// Verbindung abgerissen (Kabel gezogen, App geschlossen oder kurzer USB-Aussetzer).
-    pub Disconnected => "Verbindung zum Tablet getrennt";
+    pub Disconnected => "the connection to the tablet has ended";
     /// Windows zeigt den Tablet-Monitor nicht als eigenen Bildschirm an (z. B. gespiegelt)
     /// und er ließ sich auch nicht gezielt anhängen.
-    pub NotExtended => "Tablet-Monitor ist nicht Teil des Desktops (nicht „Erweitern“)";
+    pub NotExtended => "the tablet monitor is not part of the desktop (not extended)";
     /// Kein Decoder des Tablets kann das Bild anzeigen, auch nicht in der kleinsten Stufe.
-    pub Unsupported => "Tablet kann das Bild nicht dekodieren";
+    pub Unsupported => "the tablet cannot decode the picture";
     /// Im Menü „Tablet ausschalten“ gewählt.
-    pub Paused => "Tablet ausgeschaltet";
+    pub Paused => "the tablet is switched off";
     /// Die App läuft, kennt aber das Geheimnis dieser Tableston-Sitzung nicht (z. B. von
     /// Hand geöffnet, bevor Tableston lief) → mit Geheimnis neu starten.
-    NeedsToken => "App kennt das Sitzungsgeheimnis nicht";
+    NeedsToken => "the app does not know the secret of the session";
 }
 
 pub enum Outcome {
@@ -187,7 +187,7 @@ fn start_app(cfg: &Config, adb: &Adb, serial: &str) -> Result<()> {
         ],
     )?;
     if out.contains("Error") || out.contains("Exception") {
-        bail!("App-Start: {}", out.trim());
+        bail!("starting the app: {}", out.trim());
     }
     Ok(())
 }
@@ -347,7 +347,7 @@ fn run_inner(cfg: &Config, adb: &Adb, serial: &str, launch: bool) -> Result<()> 
         hello.name.clone()
     };
     crate::log!(
-        "Tablet: {} – {}x{} @ {:.1} Hz, {} dpi, Decoder: {:?}, {} Stufen gemeldet (App {})",
+        "Tablet: {} – {}x{} @ {:.1} Hz, {} dpi, decoders: {:?}, {} steps reported (app {})",
         hello.model,
         hello.width,
         hello.height,
@@ -395,7 +395,7 @@ fn run_inner(cfg: &Config, adb: &Adb, serial: &str, launch: bool) -> Result<()> 
     let pc_res = pc_resolution(cfg);
     let changed = match crate::helper::vdd_on(w, h, hz, size, light, pc_res) {
         // älterer Hilfsdienst kennt Größe, Empfehlung bzw. PC-Auflösung noch nicht: ohne sie
-        Err(e) if (size.is_some() || pc_res.is_some()) && e.to_string().contains("ungültig") => {
+        Err(e) if (size.is_some() || pc_res.is_some()) && e.to_string().contains("invalid") => {
             crate::log!("The helper does not know the extra values ({e}), going on without them");
             crate::helper::vdd_on(w, h, hz, None, false, None)?
         }
@@ -742,7 +742,7 @@ fn attach_monitor(cfg: &Config, w: u32, h: u32, hz: u32) -> Result<(display::Vir
         // nichts setzen
     } else if let Err(e) = display::set_mode(&vd, tw, th, thz, cfg.display_position) {
         crate::log!(
-            "Modus setzen: {e:#} – aktueller Modus: {:?}",
+            "Setting the mode: {e:#}; mode now: {:?}",
             display::mode_of(&vd.device_name)
         );
     }
@@ -783,7 +783,7 @@ fn pick_encoder(cfg: &Config, vd: &display::VirtualDisplay) -> (Encoder, Encoder
             g.name,
             g.vendor_id,
             if encoder != fallback_encoder {
-                format!(" (statt {fallback_encoder:?} des Hauptbildschirms)")
+                format!(" (instead of {fallback_encoder:?} of the main screen)")
             } else {
                 String::new()
             }
@@ -974,7 +974,7 @@ impl Live {
             crate::log!(
                 "{}",
                 if dup {
-                    "Wieder gleichmäßiger Bildstrom (Dekoder hält Bilder fest)"
+                    "Steady stream again (the decoder holds frames back)"
                 } else {
                     "Frames only on changes (the decoder of the tablet shows every frame at once)"
                 }
@@ -1151,7 +1151,7 @@ fn on_decoder_report(p: &[u8]) {
             if prompt {
                 "shows every frame at once"
             } else {
-                "hält Bilder fest"
+                "holds frames back"
             }
         );
         store(prompt);
@@ -1477,7 +1477,7 @@ impl PowerWatcher {
                             if dark {
                                 "off (PC screen off or locked)"
                             } else {
-                                "wieder an"
+                                "on again"
                             }
                         ),
                         Err(e) => crate::log!("Switching the tablet display: {e:#}"),
@@ -1559,11 +1559,11 @@ fn topology() -> Option<(String, bool)> {
 fn topology_change(vd: &display::VirtualDisplay, now: &Option<(String, bool)>) -> Option<&'static str> {
     let (dev, mirrored) = now.as_ref()?;
     if *mirrored && !vd.mirrored {
-        Some("jetzt gespiegelt")
+        Some("now mirrored")
     } else if !*mirrored && vd.mirrored {
-        Some("nicht mehr gespiegelt")
+        Some("no longer mirrored")
     } else if !dev.eq_ignore_ascii_case(&vd.device_name) {
-        Some("Monitor neu angelegt")
+        Some("monitor created anew")
     } else {
         None
     }

@@ -29,36 +29,36 @@ pub fn read(cfg: &Config) -> PcInfo {
 
 pub fn line(p: &PcInfo) -> String {
     let mut parts = vec![if p.cpu.is_empty() {
-        "Prozessor unbekannt".to_string()
+        "unknown processor".to_string()
     } else {
         p.cpu.clone()
     }];
     match (p.cores, p.threads) {
         (0, 0) => {}
-        (c, t) if c == t || c == 0 => parts.push(format!("{t} Kerne")),
-        (c, 0) => parts.push(format!("{c} Kerne")),
-        (c, t) => parts.push(format!("{c} Kerne/{t} Threads")),
+        (c, t) if c == t || c == 0 => parts.push(format!("{t} cores")),
+        (c, 0) => parts.push(format!("{c} cores")),
+        (c, t) => parts.push(format!("{c} cores/{t} threads")),
     }
     if p.ram_gb > 0 {
         parts.push(format!("{} GB RAM", p.ram_gb));
     }
     if p.gpus.is_empty() {
-        parts.push("Grafikchip unbekannt".into());
+        parts.push("unknown graphics chip".into());
     } else {
         let g: Vec<String> = p.gpus.iter().map(|g| clean_cpu(g)).collect();
         parts.push(g.join(" + "));
     }
     parts.push(match p.encoder {
-        Encoder::Nvenc => "Encoder NVENC".into(),
-        Encoder::Amf => "Encoder AMD AMF".into(),
-        Encoder::Qsv => "Encoder Intel Quick Sync".into(),
-        Encoder::Software => "Encoder Software (Prozessor)".into(),
+        Encoder::Nvenc => "encoder NVENC".into(),
+        Encoder::Amf => "encoder AMD AMF".into(),
+        Encoder::Qsv => "encoder Intel Quick Sync".into(),
+        Encoder::Software => "encoder software (processor)".into(),
     });
     parts.push(
         match p.on_battery {
-            None => "ohne Akku",
-            Some(true) => "Akkubetrieb",
-            Some(false) => "Netzbetrieb",
+            None => "no battery",
+            Some(true) => "on battery",
+            Some(false) => "on mains",
         }
         .into(),
     );
@@ -160,8 +160,8 @@ mod tests {
         };
         assert_eq!(
             line(&p),
-            "PC: 11th Gen Intel Core i5-1135G7 @ 2.40GHz, 4 Kerne/8 Threads, 8 GB RAM, \
-             Intel Iris Xe Graphics, Encoder Intel Quick Sync, Netzbetrieb"
+            "PC: 11th Gen Intel Core i5-1135G7 @ 2.40GHz, 4 cores/8 threads, 8 GB RAM, \
+             Intel Iris Xe Graphics, encoder Intel Quick Sync, on mains"
         );
         let q = PcInfo {
             cpu: String::new(),
@@ -174,7 +174,7 @@ mod tests {
         };
         assert_eq!(
             line(&q),
-            "PC: Prozessor unbekannt, Grafikchip unbekannt, Encoder Software (Prozessor), ohne Akku"
+            "PC: unknown processor, unknown graphics chip, encoder software (processor), no battery"
         );
     }
 }

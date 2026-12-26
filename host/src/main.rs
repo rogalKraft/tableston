@@ -68,7 +68,7 @@ fn admin_command(args: &[String]) -> bool {
         Some("--install-service") => {
             admin_log("setup.log");
             if let Err(e) = helper::install() {
-                log!("Hilfsdienst: {e:#}");
+                log!("Helper: {e:#}");
                 std::process::exit(1);
             }
             true
@@ -115,12 +115,12 @@ fn admin_command(args: &[String]) -> bool {
                     log!(
                         "Driver {} installed{}",
                         args[2],
-                        if reboot { " (Neustart nötig)" } else { "" }
+                        if reboot { " (restart needed)" } else { "" }
                     );
                     std::process::exit(if reboot { 3010 } else { 0 });
                 }
                 Err(e) => {
-                    log!("Treiberinstallation: {e:#}");
+                    log!("Installing the driver: {e:#}");
                     std::process::exit(1);
                 }
             }
@@ -150,7 +150,7 @@ fn main() {
 
     // Abstürze in Hintergrund-Threads ins Log schreiben statt unsichtbar zu verschwinden
     std::panic::set_hook(Box::new(|info| {
-        crate::log::log_line(&format!("Programmfehler: {info}"));
+        crate::log::log_line(&format!("Program error: {info}"));
     }));
 
     // --- normales Programm (ohne Administratorrechte) ---
@@ -297,7 +297,7 @@ fn prepare(cfg: &Config) {
     }
     match helper::call("ping") {
         Ok(v) => {
-            log!("Hilfsdienst {v} erreichbar");
+            log!("Helper {v} answers");
             if cfg.disable_display_when_unplugged {
                 if let Err(e) = helper::vdd_off() {
                     log!("Switching the monitor off: {e:#}");
@@ -306,7 +306,7 @@ fn prepare(cfg: &Config) {
             wallpaper::remember();
         }
         Err(e) => {
-            log!("Hilfsdienst: {e:#}");
+            log!("Helper: {e:#}");
             notify::once(
                 "helper",
                 tr("Tableston: Hilfsdienst fehlt", "Tableston: helper service missing"),

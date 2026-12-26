@@ -607,7 +607,7 @@ pub fn set_device(serial: &str, name: &str, use_it: bool) {
 fn handle_uri(uri: &str) {
     use crate::notify::{parse_uri, Action};
     match parse_uri(uri, crate::notify::nonce()) {
-        None => crate::log!("Unbekannter oder veralteter Tableston-Link ignoriert"),
+        None => crate::log!("Unknown or outdated Tableston link ignored"),
         Some(Action::None) => {}
         Some(Action::OpenLog) => open(&crate::config::data_dir().to_string_lossy()),
         Some(Action::ExtendDisplays) => match crate::display::extend_all() {

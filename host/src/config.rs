@@ -33,7 +33,7 @@ macro_rules! text_choice {
                 Ok(text.parse().unwrap_or_else(|_| {
                     let def = $name::default();
                     $crate::log!(
-                        "Einstellung {:?} unbekannt – nutze {:?}",
+                        "Unknown setting {:?}, using {:?}",
                         text,
                         def.as_str()
                     );

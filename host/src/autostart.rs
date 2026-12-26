@@ -45,7 +45,7 @@ pub fn enable() -> Result<()> {
     match create_task() {
         Ok(()) => {
             remove_run();
-            crate::log!("Autostart eingerichtet (Aufgabenplanung): {}", command_line());
+            crate::log!("Autostart set up (scheduled task): {}", command_line());
             Ok(())
         }
         Err(e) if current_task().is_some_and(|x| xml_enabled(&x) && runs_exe(&x, &exe())) => {
@@ -69,7 +69,7 @@ pub fn enable() -> Result<()> {
 pub fn disable() {
     delete_task();
     remove_run();
-    crate::log!("Autostart entfernt");
+    crate::log!("Autostart removed");
 }
 
 /// Beim Programmstart: einen Run-Eintrag (ältere Version oder früherer Rückfall) auf die
@@ -89,7 +89,7 @@ pub fn check() -> bool {
             remove_run();
             crate::log!("Autostart moved to a scheduled task (starts without delay)");
         }
-        Err(e) => crate::log!("Autostart bleibt beim Autostart-Eintrag ({e:#})"),
+        Err(e) => crate::log!("Autostart stays with the registry entry ({e:#})"),
     }
     true
 }
@@ -104,7 +104,7 @@ pub fn remove_all_tasks() {
         return;
     };
     if !st.success() {
-        crate::log!("Autostart-Aufgaben: Abfrage fehlgeschlagen");
+        crate::log!("Autostart tasks: the query failed");
         return;
     }
     for name in task_names(&decode(&out)) {
@@ -114,8 +114,8 @@ pub fn remove_all_tasks() {
         )
         .is_ok_and(|(s, _)| s.success());
         crate::log!(
-            "Autostart-Aufgabe {}",
-            if ok { "entfernt" } else { "nicht entfernbar" }
+            "Autostart task {}",
+            if ok { "removed" } else { "cannot be removed" }
         );
     }
 }
@@ -222,8 +222,8 @@ fn create_task() -> Result<()> {
     if !st.success() {
         let code = st.code().unwrap_or(-1);
         match message(&err).or_else(|| message(&out)) {
-            Some(m) => bail!("schtasks meldet Fehler {code}: {m}"),
-            None => bail!("schtasks meldet Fehler {code}"),
+            Some(m) => bail!("schtasks reports error {code}: {m}"),
+            None => bail!("schtasks reports error {code}"),
         }
     }
     Ok(())
@@ -480,7 +480,7 @@ fn enable_run() -> Result<()> {
     // eine frühere Abschaltung im Task-Manager aufheben
     let ak = wide(APPROVED);
     unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, ak.as_ptr(), val.as_ptr()) };
-    crate::log!("Autostart eingerichtet (Autostart-Eintrag): {}", command_line());
+    crate::log!("Autostart set up (registry entry): {}", command_line());
     Ok(())
 }
 

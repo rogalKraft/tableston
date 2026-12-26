@@ -40,7 +40,7 @@ pub struct Stills {
 impl Stills {
     pub fn new(enabled: bool, hmonitor: u64, width: u32, height: u32, cursor: bool) -> Stills {
         if enabled {
-            crate::log!("Standbilder verlustfrei: an");
+            crate::log!("Still pictures without loss: on");
         }
         Stills {
             enabled,

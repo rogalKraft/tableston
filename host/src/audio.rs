@@ -90,7 +90,7 @@ crate::text_choice!(VolumeMode {
 
 fn check(hr: HRESULT, what: &str) -> Result<()> {
     if hr < 0 {
-        bail!("{what} fehlgeschlagen (HRESULT 0x{:08X})", hr as u32);
+        bail!("{what} failed (HRESULT 0x{:08X})", hr as u32);
     }
     Ok(())
 }
@@ -314,7 +314,7 @@ pub fn prepare_system(name: &str, hide_output: bool) -> Result<String> {
                 if ok {
                     "hidden"
                 } else {
-                    "nicht ausblendbar"
+                    "cannot be hidden"
                 }
             ));
         }
@@ -329,7 +329,7 @@ pub fn prepare_system(name: &str, hide_output: bool) -> Result<String> {
                     if ok {
                         "hidden"
                     } else {
-                        "nicht ausblendbar"
+                        "cannot be hidden"
                     }
                 ));
             }
@@ -342,9 +342,9 @@ pub fn prepare_system(name: &str, hide_output: bool) -> Result<String> {
                     "{} {}",
                     e.name,
                     if ok {
-                        "eingeblendet"
+                        "shown again"
                     } else {
-                        "nicht einblendbar"
+                        "cannot be shown"
                     }
                 ));
             }
@@ -359,7 +359,7 @@ pub fn prepare_system(name: &str, hide_output: bool) -> Result<String> {
                 report.push(format!(
                     "\"{}\" → \"{name}\" {}",
                     ep.name,
-                    if ok { "umbenannt" } else { "nicht umbenennbar" }
+                    if ok { "renamed" } else { "cannot be renamed" }
                 ));
             }
         }
@@ -383,9 +383,9 @@ pub fn restore_system() -> Result<String> {
                     "{} {}",
                     e.name,
                     if ok {
-                        "eingeblendet"
+                        "shown again"
                     } else {
-                        "nicht einblendbar"
+                        "cannot be shown"
                     }
                 ));
             }
@@ -397,7 +397,7 @@ pub fn restore_system() -> Result<String> {
             report.push(format!(
                 "\"{}\" → \"CABLE Input\" {}",
                 e.name,
-                if ok { "umbenannt" } else { "nicht umbenennbar" }
+                if ok { "renamed" } else { "cannot be renamed" }
             ));
         }
     }
@@ -524,7 +524,7 @@ pub fn prepare_endpoint(cfg: &Config) {
     }
     if let Err(e) = crate::helper::speaker_prepare(cfg.hide_cable_output, &cfg.audio_device_rename)
     {
-        crate::log!("Audio vorbereiten: {e:#}");
+        crate::log!("Preparing audio: {e:#}");
     }
     let cfg = cfg.clone();
     let _ = std::thread::spawn(move || unsafe {
@@ -715,10 +715,10 @@ fn capture_loop(cfg: &Config, dev: &Com, mut sock: TcpStream, stop: &AtomicBool)
             if evented {
                 "event driven"
             } else {
-                "regelmäßig abgefragt"
+                "polled"
             },
             if post_volume {
-                "von Windows angewendet"
+                "applied by Windows"
             } else if manual_volume {
                 "mirrored"
             } else {

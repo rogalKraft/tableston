@@ -349,7 +349,7 @@ pub fn install(inf: &str, hwid: &str) -> Result<bool> {
             }
             let devs = SetupDiCreateDeviceInfoList(&class_guid, null_mut());
             if devs == INVALID_HANDLE_VALUE as HDEVINFO {
-                bail!("SetupDiCreateDeviceInfoList fehlgeschlagen");
+                bail!("SetupDiCreateDeviceInfoList failed");
             }
             let mut info: SP_DEVINFO_DATA = zeroed();
             info.cbSize = size_of::<SP_DEVINFO_DATA>() as u32;

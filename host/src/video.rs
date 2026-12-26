@@ -378,7 +378,7 @@ pub fn check_ffmpeg(path: &str) -> Result<bool> {
         .args(["-hide_banner", "-h", "filter=gfxcapture"])
         .output()
         .with_context(|| {
-            format!("ffmpeg nicht startbar ({path}) – Tableston-Setup erneut ausführen")
+            format!("ffmpeg does not start ({path}); run the Tableston setup again")
         })?;
     let s = String::from_utf8_lossy(&o.stdout).to_string() + &String::from_utf8_lossy(&o.stderr);
     DUP_FRAMES.store(
@@ -598,7 +598,7 @@ pub fn stream(cfg: &Config, p: &StreamParams, sock: &mut TcpStream) -> Result<St
                     frames as f32 / secs
                 );
             } else {
-                crate::log!("Video: {:.1} Bilder/s", frames as f32 / secs);
+                crate::log!("Video: {:.1} frames/s", frames as f32 / secs);
             }
             frames = 0;
             last_report = Instant::now();

@@ -208,7 +208,7 @@ export function ProgramPage({ state, host, act }: PageProps) {
         <Row label={t('Папка настроек и журналов')}>
           <button type="button" onClick={() => void act('folder')}>{t('Открыть')}</button>
         </Row>
-        <Row label={t('Версия')} hint={state.tablet?.app ? `${t('приложение на планшете')}: ${state.tablet.app}` : undefined}><span className="value">{host.version}</span></Row>
+        <Row label={t('Версия')} hint={state.tablet?.app ? `${t('приложение на планшете')}: ${state.tablet.version || state.tablet.app}` : undefined}><span className="value">{host.version}</span></Row>
         {host.update && (
           <Row label={`${t('Вышла версия')} ${host.update}`} hint={t('Настройки останутся. Windows спросит разрешение на установку.')}>
             <button type="button" className="primary" onClick={() => void act('update', host.update)}>{t('Обновить')}</button>

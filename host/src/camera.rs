@@ -324,7 +324,7 @@ pub fn on_tablet_cameras(payload: &[u8]) {
             format!(
                 "{} {}{}",
                 c.id,
-                if c.front { "vorn" } else { "hinten" },
+                if c.front { "front" } else { "rear" },
                 c.mm.map(|m| format!(" {m} mm")).unwrap_or_default()
             )
         })
@@ -333,11 +333,11 @@ pub fn on_tablet_cameras(payload: &[u8]) {
     crate::log!(
         "Webcam: cameras of the tablet: {}; for the webcam: {}",
         if text.is_empty() {
-            "keine".to_string()
+            "none".to_string()
         } else {
             text.join(", ")
         },
-        chosen.as_deref().unwrap_or("keine")
+        chosen.as_deref().unwrap_or("none")
     );
     with(|s| {
         s.cameras = cams;
@@ -642,7 +642,7 @@ mod dll {
     pub fn start(name: &str) -> Result<Cam, String> {
         let path = crate::config::exe_dir().join("tableston_cam.dll");
         if !path.exists() {
-            return Err(format!("{} fehlt", path.display()));
+            return Err(format!("{} is missing", path.display()));
         }
         let p = crate::win::wide(&path.to_string_lossy());
         unsafe {
@@ -661,13 +661,13 @@ mod dll {
                     )
                     .to_string()
                 } else {
-                    format!("tableston_cam.dll lädt nicht (Fehler {e})")
+                    format!("tableston_cam.dll does not load (error {e})")
                 });
             }
             let s = GetProcAddress(m, c"TablestonCamStart".as_ptr().cast());
             let t = GetProcAddress(m, c"TablestonCamStop".as_ptr().cast());
             let (Some(s), Some(t)) = (s, t) else {
-                return Err("tableston_cam.dll ist veraltet".into());
+                return Err("tableston_cam.dll is outdated".into());
             };
             let start: StartFn =
                 std::mem::transmute::<unsafe extern "system" fn() -> isize, StartFn>(s);

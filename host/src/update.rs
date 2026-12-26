@@ -533,7 +533,7 @@ pub fn start(test: bool) {
         return;
     }
     if test {
-        crate::log!("Updates: Testmodus – jedes Release gilt als neuer");
+        crate::log!("Updates: test mode, every release counts as newer");
         CHECK_NOW.store(true, Ordering::SeqCst);
     }
     std::thread::spawn(|| {
@@ -739,7 +739,7 @@ fn download_and_run(r: &Release) -> anyhow::Result<()> {
         Ok(v) => v,
         Err(e) => {
             let _ = std::fs::remove_dir_all(&dir);
-            crate::log!("Updates: Setup abgelehnt: {e:#}");
+            crate::log!("Updates: setup refused: {e:#}");
             fail(
                 tr(
                     "Das heruntergeladene Setup trägt keine gültige Unterschrift des Tableston-Herausgebers und wurde gelöscht. Bitte melde das im Tableston-Projekt auf GitHub.",
@@ -779,7 +779,7 @@ fn download_and_run(r: &Release) -> anyhow::Result<()> {
             drop(locked);
             let _ = std::fs::remove_dir_all(&dir);
             if cancelled {
-                crate::log!("Updates: Windows-Abfrage abgelehnt");
+                crate::log!("Updates: the question of Windows was declined");
             } else {
                 fail(
                     tr(

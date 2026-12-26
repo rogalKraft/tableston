@@ -11,8 +11,9 @@ android {
         applicationId = "app.tableston"
         minSdk = 29
         targetSdk = 35
-        versionCode = 1021
-        versionName = "0.12"
+        versionCode = 1022
+        // dieselbe Nummer wie die Ausgabe von Tableston, mit der sie gebaut wird
+        versionName = Regex("(?m)^version\\s*=\\s*\"([^\"]+)\"").find(file("../../host/Cargo.toml").readText())!!.groupValues[1]
     }
 
     // Eigener Release-Schlüssel – legt installer\build-installer.ps1 beim ersten Bauen an

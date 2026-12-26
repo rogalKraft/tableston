@@ -106,7 +106,7 @@ pub fn read_frame_max(r: &mut impl Read, max: usize) -> io::Result<(u8, Vec<u8>)
     if len > max {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
-            "Nachricht zu groß",
+            "message too large",
         ));
     }
     let mut p = vec![0u8; len];
@@ -169,7 +169,7 @@ impl Hello {
         self.model = clean(&self.model);
         self.name = clean(&self.name);
         if self.codecs.len() > 8 {
-            return Err("zu viele Codecs".into());
+            return Err("too many codecs".into());
         }
         for c in self.codecs.values_mut() {
             if !c.max_fps.is_finite() {
@@ -179,7 +179,7 @@ impl Hello {
             c.name = clean(&c.name);
         }
         if self.modes.len() > 48 {
-            return Err("zu viele Decoder-Stufen".into());
+            return Err("too many decoder steps".into());
         }
         let (w, h) = (self.width, self.height);
         self.modes.retain(|m| {
@@ -251,7 +251,7 @@ pub fn self_test_lines(p: &[u8]) -> Option<Vec<String>> {
         out.push(format!("  {}: {}", k.replace('_', " "), text));
     }
     if let Some(c) = crash {
-        out.push("  letzter Absturz der App:".to_string());
+        out.push("  last crash of the app:".to_string());
         for line in c.lines().take(20) {
             let line: String = line.chars().filter(|c| !c.is_control()).take(300).collect();
             out.push(format!("    {line}"));
@@ -274,7 +274,7 @@ mod tests {
         assert!(l.contains(&"  ok: true".to_string()));
         assert!(l.iter().all(|x| !x.contains("evil") && !x.contains("verschachtelt")));
         assert!(l.iter().all(|x| !x.chars().any(char::is_control)));
-        let i = l.iter().position(|x| x.contains("letzter Absturz")).unwrap();
+        let i = l.iter().position(|x| x.contains("last crash")).unwrap();
         assert_eq!(l[i + 2], "    java.lang.X: kaputt");
         assert!(self_test_lines(b"[1,2]").is_none());
         assert!(self_test_lines(b"kein json").is_none());

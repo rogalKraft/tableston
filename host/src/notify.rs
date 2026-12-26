@@ -230,7 +230,7 @@ unsafe fn show_winrt(notifier: &Obj, xml: &str) -> bool {
     };
     let load: In = io.f(6); // LoadXml
     if load(io.0, text.0) < 0 {
-        crate::log!("Benachrichtigung: XML abgelehnt");
+        crate::log!("Notification: XML refused");
         return false;
     }
     let Some(fac) = factory(

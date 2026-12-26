@@ -284,7 +284,7 @@ fn forget_unplugged(devs: &mut HashMap<String, Dev>, list: &[adb::Device], monit
     for s in gone {
         if let Some(d) = devs.remove(&s) {
             if d.had_session {
-                log!("Tablet {s} abgezogen");
+                log!("Tablet {s} unplugged");
                 notify::once(
                     "disconnected",
                     tr("Tablet getrennt", "Tablet disconnected"),
@@ -374,7 +374,7 @@ fn visit(
     if st.asleep {
         st.asleep = false;
         let _ = adb.on(&d.serial, &["shell", "input", "keyevent", "KEYCODE_WAKEUP"]);
-        log!("Tablet wieder eingeschaltet");
+        log!("Tablet switched on again");
         st.launch = true; // App nach vorn holen und verbinden
         st.retry_at = Instant::now();
     }
@@ -421,7 +421,7 @@ fn visit(
 
     let launch = st.launch;
     if launch {
-        log!("Tablet {} angeschlossen – starte App", d.serial);
+        log!("Tablet {} connected, starting the app", d.serial);
         state::set_status(tr("Tablet wird verbunden …", "Connecting tablet …"));
     }
     let outcome = session::run(&config::current(), adb, &d.serial, launch);
@@ -560,16 +560,16 @@ fn ensure_app(adb: &Adb, cfg: &Config, serial: &str, st: &mut Dev) -> Option<u32
             }
             match res {
                 Ok(_) => {
-                    log!("Tableston-App {what}");
+                    log!("Tableston app {what}");
                     installed = Some(bundled);
                 }
                 Err(e) => {
                     st.install_failed = true;
                     let msg = format!("{e:#}");
-                    log!("App-Installation fehlgeschlagen: {msg}");
+                    log!("Installing the app failed: {msg}");
                     let timed_out = e.downcast_ref::<adb::TimedOut>().is_some();
                     let maker = manufacturer(adb, serial);
-                    log!("Hersteller des Tablets: {maker}");
+                    log!("Maker of the tablet: {maker}");
                     if storage_full(&msg) {
                         if let Some(mb) = free_mb(adb, serial) {
                             log!("Free storage on the tablet: {mb} MB");

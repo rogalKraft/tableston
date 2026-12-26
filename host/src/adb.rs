@@ -20,7 +20,7 @@ pub struct TimedOut(pub u64);
 
 impl std::fmt::Display for TimedOut {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "keine Antwort nach {} s – abgebrochen", self.0)
+        write!(f, "no answer after {} s, given up", self.0)
     }
 }
 
@@ -54,7 +54,7 @@ impl Adb {
             .spawn()
             .with_context(|| {
                 format!(
-                    "adb nicht startbar ({}) – Android Platform-Tools installiert?",
+                    "adb does not start ({}); are the Android platform tools installed?",
                     self.path
                 )
             })?;
@@ -86,7 +86,7 @@ impl Adb {
         let out = out.recv_timeout(Duration::from_secs(2)).unwrap_or_default();
         let err = err.recv_timeout(Duration::from_secs(2)).unwrap_or_default();
         if !status.success() {
-            bail!("adb {:?} fehlgeschlagen: {}{}", args, out, err);
+            bail!("adb {:?} failed: {}{}", args, out, err);
         }
         Ok(out)
     }

@@ -71,6 +71,8 @@ export interface Tablet {
   name: string;
   model: string;
   app: number;
+  /** empty with old apps */
+  version: string;
   mode: Mode | null;
 }
 

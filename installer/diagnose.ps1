@@ -11,7 +11,7 @@ Write-Output "`n===== Tableston"
 Get-Item "$app\Tableston.exe" -ErrorAction SilentlyContinue | Format-List FullName, Length, LastWriteTime | Out-String
 Get-Process Tableston -ErrorAction SilentlyContinue | Format-List Id, Path, StartTime | Out-String
 
-Write-Output "`n===== Hilfsdienst"
+Write-Output "`n===== Helper service"
 Get-Service TablestonHelper -ErrorAction SilentlyContinue | Format-List Name, Status, StartType | Out-String
 Get-Content "$env:ProgramData\Tableston\helper.log" -Tail 30 -ErrorAction SilentlyContinue
 

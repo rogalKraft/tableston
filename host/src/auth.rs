@@ -22,7 +22,7 @@ pub const TAG: usize = 32;
 
 pub fn random<const N: usize>() -> [u8; N] {
     let mut b = [0u8; N];
-    getrandom::getrandom(&mut b).expect("Zufallsquelle nicht verfügbar");
+    getrandom::getrandom(&mut b).expect("no source of random numbers");
     b
 }
 
@@ -42,7 +42,7 @@ pub fn hex(b: &[u8]) -> String {
 }
 
 fn mac(key: &[u8], label: &[u8], na: &[u8], np: &[u8]) -> HmacSha256 {
-    let mut m = HmacSha256::new_from_slice(key).expect("HMAC akzeptiert jede Schlüssellänge");
+    let mut m = HmacSha256::new_from_slice(key).expect("HMAC takes keys of any length");
     m.update(label);
     m.update(na);
     m.update(np);

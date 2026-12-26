@@ -104,7 +104,7 @@ fn valid_name(n: &str) -> bool {
 
 pub fn parse(line: &str) -> Result<Cmd, String> {
     if line.len() > MAX_LINE {
-        return Err("zu lang".into());
+        return Err("too long".into());
     }
     let mut it = line.trim_end_matches(['\r', '\n']).splitn(2, ' ');
     let verb = it.next().unwrap_or("");
@@ -112,7 +112,7 @@ pub fn parse(line: &str) -> Result<Cmd, String> {
     let num = |s: Option<&str>| -> Result<u32, String> {
         s.filter(|s| !s.is_empty() && s.len() <= 5 && s.bytes().all(|b| b.is_ascii_digit()))
             .and_then(|s| s.parse().ok())
-            .ok_or_else(|| "Zahl erwartet".to_string())
+            .ok_or_else(|| "number expected".to_string())
     };
     match verb {
         "ping" if rest.is_empty() => Ok(Cmd::Ping),
@@ -127,7 +127,7 @@ pub fn parse(line: &str) -> Result<Cmd, String> {
                     let mut b = p.split(' ');
                     let (pw, ph) = (num(b.next())?, num(b.next())?);
                     if b.next().is_some() || !crate::vdd::mode_ok(pw, ph, 60) {
-                        return Err(format!("ungültiger Modus {rest}"));
+                        return Err(format!("invalid mode {rest}"));
                     }
                     (m, Some((pw, ph)))
                 }
@@ -136,7 +136,7 @@ pub fn parse(line: &str) -> Result<Cmd, String> {
             let mut a = main.split(' ');
             let (w, h, hz) = (num(a.next())?, num(a.next())?, num(a.next())?);
             if !crate::vdd::mode_ok(w, h, hz) {
-                return Err(format!("ungültiger Modus {rest}"));
+                return Err(format!("invalid mode {rest}"));
             }
             let size = match (a.next(), a.next()) {
                 (None, _) => None,
@@ -146,19 +146,19 @@ pub fn parse(line: &str) -> Result<Cmd, String> {
                         h: num(Some(mh))?,
                     };
                     if !crate::edid::size_ok(s) {
-                        return Err(format!("ungültige Größe {rest}"));
+                        return Err(format!("invalid size {rest}"));
                     }
                     Some(s)
                 }
-                _ => return Err(format!("ungültiger Modus {rest}")),
+                _ => return Err(format!("invalid mode {rest}")),
             };
             let light = match a.next() {
                 None => false,
                 Some("light") if size.is_some() => true,
-                Some(_) => return Err(format!("ungültiger Modus {rest}")),
+                Some(_) => return Err(format!("invalid mode {rest}")),
             };
             if a.next().is_some() {
-                return Err(format!("ungültiger Modus {rest}"));
+                return Err(format!("invalid mode {rest}"));
             }
             Ok(Cmd::VddOn {
                 w,
@@ -174,17 +174,17 @@ pub fn parse(line: &str) -> Result<Cmd, String> {
             let hide_output = match flag {
                 "0" => false,
                 "1" => true,
-                _ => return Err("0 oder 1 erwartet".into()),
+                _ => return Err("0 or 1 expected".into()),
             };
             if !name.is_empty() && !valid_name(name) {
-                return Err("ungültiger Name".into());
+                return Err("invalid name".into());
             }
             Ok(Cmd::Speaker {
                 hide_output,
                 name: name.to_string(),
             })
         }
-        _ => Err("unbekannter Befehl".into()),
+        _ => Err("unknown command".into()),
     }
 }
 
@@ -204,12 +204,12 @@ fn execute(cmd: Cmd, client: u32) -> Result<String> {
             if changed {
                 let mm = size.map_or(String::new(), |s| format!(", {}×{} mm", s.w, s.h));
                 let mm = match crate::vdd::mirror_mode(w, h, hz, pc) {
-                    Some((pw, ph, _)) => format!("{mm}, für Duplizieren auch {pw}x{ph}"),
+                    Some((pw, ph, _)) => format!("{mm}, for mirroring also {pw}x{ph}"),
                     None => mm,
                 };
                 let rec = if light {
                     let (lw, lh) = crate::vdd::light_mode(w, h, hz);
-                    format!(", empfohlen {lw}x{lh}")
+                    format!(", recommended {lw}x{lh}")
                 } else {
                     String::new()
                 };
@@ -396,13 +396,13 @@ pub fn call(cmd: &str) -> Result<String> {
         );
     }
     write_line(pipe.0, cmd)?;
-    let resp = read_line(pipe.0).context("Tableston-Hilfsdienst")?;
+    let resp = read_line(pipe.0).context("Tableston helper")?;
     if let Some(r) = resp.strip_prefix("ok") {
         Ok(r.trim().to_string())
     } else if let Some(e) = resp.strip_prefix("err ") {
         bail!("{e}")
     } else {
-        bail!("Tableston-Hilfsdienst: unerwartete Antwort")
+        bail!("Tableston helper: unexpected answer")
     }
 }
 
@@ -506,7 +506,7 @@ unsafe extern "system" fn service_main(_argc: u32, _argv: *mut windows_sys::core
     crate::log!("Tableston helper {} started", env!("CARGO_PKG_VERSION"));
     let r = serve();
     if let Err(e) = &r {
-        crate::log!("Hilfsdienst: {e:#}");
+        crate::log!("Helper: {e:#}");
     }
     crate::log!("Tableston helper ended");
     report(SERVICE_STOPPED, if r.is_ok() { 0 } else { 1 });
@@ -526,7 +526,7 @@ pub fn run_service() -> i32 {
         },
     ];
     if unsafe { StartServiceCtrlDispatcherW(table.as_ptr()) } == 0 {
-        eprintln!("--service ist nur für den Windows-Dienst „{SERVICE_NAME}“ gedacht.");
+        eprintln!("--service is only for the Windows service {SERVICE_NAME}.");
         return 1;
     }
     0
@@ -736,7 +736,7 @@ pub fn install() -> Result<()> {
             bail!("service does not start ({e})");
         }
     }
-    crate::log!("Hilfsdienst {SERVICE_NAME} eingerichtet ({exe})");
+    crate::log!("Helper {SERVICE_NAME} set up ({exe})");
     Ok(())
 }
 
@@ -760,7 +760,7 @@ pub fn uninstall() {
             }
             DeleteService(svc);
             CloseServiceHandle(svc);
-            crate::log!("Hilfsdienst {SERVICE_NAME} entfernt");
+            crate::log!("Helper {SERVICE_NAME} removed");
         }
         CloseServiceHandle(scm);
     }

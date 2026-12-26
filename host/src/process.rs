@@ -269,9 +269,9 @@ unsafe fn raise_gpu_priority(h: std::os::windows::io::RawHandle) -> Result<Strin
         get(h as _, &mut now);
     }
     Ok(match now {
-        HIGH => "hoch".into(),
-        -1 => "hoch (nicht zurückgelesen)".into(),
-        n => format!("Stufe {n} statt hoch"),
+        HIGH => "high".into(),
+        -1 => "high (could not be read back)".into(),
+        n => format!("level {n} instead of high"),
     })
 }
 
@@ -310,7 +310,7 @@ unsafe fn resume_threads(pid: u32) -> bool {
 pub fn may_spawn() -> std::io::Result<()> {
     if crate::state::windows_ending() {
         Err(std::io::Error::other(
-            "Windows wird beendet – kein Programmstart mehr",
+            "Windows is shutting down, no more programs are started",
         ))
     } else {
         Ok(())
@@ -389,7 +389,7 @@ pub fn output_within_err(
             let _ = child.wait();
             return Err(std::io::Error::new(
                 std::io::ErrorKind::TimedOut,
-                format!("keine Antwort nach {} s", limit.as_secs()),
+                format!("no answer after {} s", limit.as_secs()),
             ));
         }
         std::thread::sleep(pause);

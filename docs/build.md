@@ -10,7 +10,7 @@ powershell -ExecutionPolicy Bypass -File installer\build.ps1
 
 Чужие программы (FFmpeg, adb, драйвер монитора, PhoneBox) сценарий загружает один раз и сверяет с `installer\deps.lock.json`.
 
-Версия программы задаётся в `host/Cargo.toml`, версия приложения – `versionCode` в `android/app/build.gradle.kts`. Если в установщике приложение новее, чем на планшете, Tableston обновит его сам.
+Версия программы задаётся в `host/Cargo.toml`, номер сборки приложения – `versionCode` в `android/app/build.gradle.kts`, а видимую версию приложение берёт у программы. Если в установщике приложение новее, чем на планшете, Tableston обновит его сам.
 
 APK подписывается отладочным ключом того ПК, на котором собран. Обновить приложение можно только сборкой с тем же ключом, поэтому `%USERPROFILE%\.android\debug.keystore` стоит сохранить.
 

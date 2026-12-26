@@ -385,7 +385,7 @@ fn windows_view() -> String {
                 let len = d.productString.iter().position(|&c| c == 0).unwrap_or(0);
                 let name = String::from_utf16_lossy(&d.productString[..len]);
                 devices.push(format!(
-                    "{} „{}“ ({} Kontakte)",
+                    "{} \"{}\" ({} contacts)",
                     device_type(d.pointerDeviceType),
                     name.trim(),
                     d.maxActiveContacts
@@ -393,22 +393,22 @@ fn windows_view() -> String {
             }
         }
     }
-    let list = if devices.is_empty() { "keine".to_string() } else { devices.join(", ") };
-    format!("Digitizer: {}, max. {max} Finger; Zeigergeräte: {list}", digitizer_text(bits))
+    let list = if devices.is_empty() { "none".to_string() } else { devices.join(", ") };
+    format!("digitizer: {}, at most {max} fingers; pointer devices: {list}", digitizer_text(bits))
 }
 
 fn digitizer_text(bits: i32) -> String {
     const NAMES: [(i32, &str); 6] = [
-        (0x01, "Touch eingebaut"),
-        (0x02, "Touch extern"),
-        (0x04, "Stift eingebaut"),
-        (0x08, "Stift extern"),
-        (0x40, "Mehrfinger"),
-        (0x80, "bereit"),
+        (0x01, "touch built in"),
+        (0x02, "touch external"),
+        (0x04, "pen built in"),
+        (0x08, "pen external"),
+        (0x40, "several fingers"),
+        (0x80, "ready"),
     ];
     let parts: Vec<&str> = NAMES.iter().filter(|(b, _)| bits & b != 0).map(|(_, n)| *n).collect();
     if parts.is_empty() {
-        "keiner".to_string()
+        "none".to_string()
     } else {
         parts.join(" + ")
     }
@@ -416,11 +416,11 @@ fn digitizer_text(bits: i32) -> String {
 
 fn device_type(t: i32) -> &'static str {
     match t {
-        1 => "Stift (eingebaut)",
-        2 => "Stift (extern)",
-        3 => "Touch",
-        4 => "Touchpad",
-        _ => "Gerät",
+        1 => "pen (built in)",
+        2 => "pen (external)",
+        3 => "touch",
+        4 => "touchpad",
+        _ => "device",
     }
 }
 
@@ -1153,9 +1153,9 @@ mod tests {
 
     #[test]
     fn digitizer_bits_readable() {
-        assert_eq!(digitizer_text(0), "keiner");
-        assert_eq!(digitizer_text(0xC1), "Touch eingebaut + Mehrfinger + bereit");
-        assert_eq!(digitizer_text(0x0A), "Touch extern + Stift extern");
+        assert_eq!(digitizer_text(0), "none");
+        assert_eq!(digitizer_text(0xC1), "touch built in + several fingers + ready");
+        assert_eq!(digitizer_text(0x0A), "touch external + pen external");
     }
 
     #[test]
