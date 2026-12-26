@@ -37,6 +37,8 @@ const LIMIT_SETUP: usize = 400 << 20;
 /// Erst so lange nach dem Start nachsehen (der Start soll nichts verzögern).
 const FIRST_DELAY: Duration = Duration::from_secs(90);
 const INTERVAL: Duration = Duration::from_secs(24 * 3600);
+/// After a check that failed.
+const RETRY: Duration = Duration::from_secs(10 * 60);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Release {
@@ -548,10 +550,10 @@ pub fn start(test: bool) {
                 return;
             }
             let forced = CHECK_NOW.swap(false, Ordering::SeqCst);
-            if forced || crate::config::current().update_check {
-                check();
-            }
             wait = INTERVAL;
+            if (forced || crate::config::current().update_check) && !check() {
+                wait = RETRY; // e.g. no network yet: do not lose a whole day
+            }
         }
     });
 }
@@ -561,12 +563,13 @@ pub fn check_now() {
     CHECK_NOW.store(true, Ordering::SeqCst);
 }
 
-fn check() {
+/// false: GitHub could not be asked.
+fn check() -> bool {
     let release = match fetch_latest() {
         Ok(r) => r,
         Err(e) => {
             crate::log!("Updates: cannot ask ({e:#})");
-            return;
+            return false;
         }
     };
     let newer = release.filter(|r| is_newer(&r.version, installed()));
@@ -575,18 +578,19 @@ fn check() {
     }
     let Some(r) = newer else {
         crate::log!("Updates: Tableston {} is current", installed());
-        return;
+        return true;
     };
     crate::log!("Updates: version {} available ({})", r.version, r.page);
     let skipped = crate::config::current().update_skip == r.version;
     let already = NOTIFIED.lock().map(|g| *g == r.version).unwrap_or(false);
     if skipped || already {
-        return;
+        return true;
     }
     if let Ok(mut g) = NOTIFIED.lock() {
         *g = r.version.clone();
     }
     show_available(&r, false);
+    true
 }
 
 /// Meldung „Update verfügbar“ mit „Jetzt aktualisieren“, „Was ist neu?“ und „Überspringen“.
