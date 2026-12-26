@@ -683,6 +683,12 @@ fn send_side_messages(
             failed = Some(e);
         }
     }
+    if crate::press::take_request() {
+        let j = format!("{{\"count\":{}}}", crate::press::COUNT);
+        if let Err(e) = crate::proto::write_frame(sock, crate::proto::T_PRESSES, j.as_bytes()) {
+            failed = Some(e);
+        }
+    }
     // Lautstärketaste am Tablet: neue Lautstärke zur Anzeige zurückmelden
     if let Some(v) = crate::audio::take_volume_report() {
         if let Err(e) = crate::proto::write_frame(sock, crate::proto::T_VOLUME, v.as_bytes()) {

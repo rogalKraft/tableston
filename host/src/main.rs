@@ -22,6 +22,7 @@ mod nal;
 mod pcinfo;
 mod notify;
 mod process;
+mod press;
 mod proto;
 mod remote;
 mod russian;

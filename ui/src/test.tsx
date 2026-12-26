@@ -16,6 +16,7 @@ function text(r: Report, via: string | null) {
     `PC: ${r.pc.cpu}, ${r.pc.cores}/${r.pc.threads} cores/threads, ${r.pc.ram} GB, ${r.pc.gpus.join(' + ')}`,
     `Tablet: ${r.tablet.model}, ${r.tablet.width}x${r.tablet.height} @ ${r.tablet.hz} Hz, ${via === 'usb' ? 'USB' : 'Wi-Fi'}`,
     `In use: ${r.now.codec} by ${r.now.encoder}, ${r.now.width}x${r.now.height} @ ${r.now.fps}${r.now.cpu_colour ? ', colours by the processor' : ''}`,
+    `Touch to picture: ${r.presses ? `${r.presses.median} ms (${r.presses.min}-${r.presses.max}, ${r.presses.count}/${r.presses.of})` : 'not measured'}`,
     '',
     '| Codec | Encoder | Size | Max fps | Sent | Shown | Decode ms | Round trip ms (max) | Mbit/s | CPU % | Error |',
     '|---|---|---|---|---|---|---|---|---|---|---|',
@@ -55,6 +56,9 @@ export function TestCard({ state, host, act }: PageProps) {
               ))}
             </tbody>
           </table>
+          <Row label={t('От касания до картинки')} hint={t('Весь путь: касание, ПК, кодирование, планшет.')}>
+            <span className="value">{report.presses ? `${report.presses.median.toFixed(0)} ${t('мс')} (${report.presses.min.toFixed(0)}–${report.presses.max.toFixed(0)})` : t('не измерено')}</span>
+          </Row>
           <p className="note">{t('Задержка – путь до планшета и декодирование, без кодирования на ПК.')}</p>
           <details><summary>{t('Посмотреть отчёт')}</summary><pre className="report">{body}</pre></details>
           <Row label="" hint={t('Откроется страница GitHub с готовым текстом. Отчёт увидят все. В нём только модели, версии и замеры, без имён и адресов.')}>

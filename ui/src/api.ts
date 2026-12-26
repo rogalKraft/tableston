@@ -36,6 +36,8 @@ export interface Report {
   tablet: { model: string; app: number; width: number; height: number; hz: number };
   now: { codec: string; encoder: string; width: number; height: number; fps: number; cpu_colour: boolean };
   runs: Run[];
+  /** from a touch to the changed picture, ms */
+  presses?: { median: number; min: number; max: number; count: number; of: number };
 }
 
 export interface Host {

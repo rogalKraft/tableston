@@ -182,6 +182,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
             onStill = { data, gen -> showStill(data, gen) },
             onStillHide = { runOnUiThread { hideStill() } },
             selfTest = { SelfTest.message(applicationContext, decoders) },
+            onPresses = { n -> runOnUiThread { measurePresses(n) } },
             onSelfTestSent = { CrashLog.clear(applicationContext) },
         ).also { it.start() }
         updateRotation()
@@ -416,6 +417,15 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         }
         return android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888).apply {
             copyPixelsFromBuffer(java.nio.ByteBuffer.wrap(px))
+        }
+    }
+
+    /** Test am PC (host/src/press.rs): dort liegt gerade ein Fenster, das bei jeder Berührung die Farbe wechselt. */
+    private fun measurePresses(count: Int) {
+        val (w, h) = DisplayInfo.landscapeSize(mode)
+        Latency.measure(surfaceView.holder.surface, w, h, count, { down -> input?.tap(0.8f, 0.8f, down) }) { ms ->
+            val j = org.json.JSONObject().put("ms", org.json.JSONArray(ms))
+            keyOut.execute { server?.send(Proto.T_PRESSES, j.toString().toByteArray()) }
         }
     }
 

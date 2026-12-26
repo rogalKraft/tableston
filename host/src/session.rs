@@ -568,7 +568,7 @@ fn run_inner(cfg: &Config, adb: &Adb, serial: &str, launch: bool) -> Result<()> 
     };
     loop {
         if crate::bench::wanted() {
-            crate::bench::run(&live.cur, &hello, &live.steps, &live.params, &mut live.gen, &mut sock)?;
+            crate::bench::run(&live.cur, &hello, &live.steps, &live.params, ctx.vd, &mut live.gen, &mut sock)?;
         }
         // erstes Verbinden dieses Tablets: Dekoder wird geprüft, danach ggf. umgestellt –
         // das Tablet zeigt so lange den Verbindungsbildschirm (kein sichtbarer Ruckler)
@@ -1324,6 +1324,7 @@ impl InputReader {
                     crate::proto::T_VOLUME_KEY => crate::audio::volume_key(&p),
                     crate::proto::T_DECODER => on_decoder_report(&p),
                     crate::proto::T_KEY_REQUEST => on_key_request(),
+                    crate::proto::T_PRESSES => crate::press::on_result(&p),
                     crate::proto::T_SELFTEST => match crate::proto::self_test_lines(&p) {
                         Some(lines) if !lines.is_empty() => {
                             crate::log!("Self-test of the tablet:\n{}", lines.join("\n"));

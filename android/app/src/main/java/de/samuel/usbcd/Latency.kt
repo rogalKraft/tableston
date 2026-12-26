@@ -24,6 +24,47 @@ object Latency {
     private val spot = Rect(1200, 900, 1202, 902)
     private var turn = 0
 
+    /**
+     * Тот же круг без руки: касание отправляет сама программа, поэтому сенсорный экран не учтён.
+     * Окно на ПК меняет цвет левой верхней части картинки, [touch] попадает в другое место.
+     */
+    fun measure(surface: Surface, w: Int, h: Int, count: Int, touch: (Boolean) -> Unit, done: (List<Double>) -> Unit) {
+        val at = Rect(w * 3 / 10, h * 3 / 10, w * 3 / 10 + 2, h * 3 / 10 + 2)
+        val found = mutableListOf<Double>()
+        fun read(then: (Int?) -> Unit) {
+            val bm = Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888)
+            try {
+                PixelCopy.request(surface, at, bm, { r -> then(if (r == PixelCopy.SUCCESS) Color.green(bm.getPixel(0, 0)) else null) }, handler)
+            } catch (e: IllegalArgumentException) {
+                then(null) // Surface ist weg
+            }
+        }
+        fun round(left: Int) {
+            if (left == 0 || !surface.isValid) return done(found)
+            read { before ->
+                val start = System.nanoTime()
+                touch(true)
+                handler.postDelayed({ touch(false) }, 60)
+                fun look() {
+                    if (!surface.isValid) return done(found)
+                    read { now ->
+                        val ms = (System.nanoTime() - start) / 1e6
+                        when {
+                            before != null && now != null && Math.abs(now - before) > 70 -> {
+                                found += Math.round(ms * 10) / 10.0
+                                handler.postDelayed({ round(left - 1) }, 550L + (0..90).random())
+                            }
+                            ms > 900 -> handler.postDelayed({ round(left - 1) }, 200)
+                            else -> handler.post { look() }
+                        }
+                    }
+                }
+                look()
+            }
+        }
+        handler.post { round(count) }
+    }
+
     fun touched(ev: MotionEvent, surface: Surface) {
         if (ev.actionMasked != MotionEvent.ACTION_DOWN || !Log.isLoggable(TAG, Log.DEBUG)) return
         val at = ev.eventTime * 1_000_000

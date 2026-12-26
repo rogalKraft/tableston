@@ -169,6 +169,13 @@ class InputForwarder(private val send: (Int, ByteArray) -> Boolean) {
         post(b.array(), action == MotionEvent.ACTION_MOVE)
     }
 
+    /** Ein Finger ohne Hand, für die Messung (Latency); Lage 0…1 */
+    fun tap(x: Float, y: Float, down: Boolean) {
+        if (!enabled) return
+        post(ByteBuffer.allocate(8).put(2).put(1).put(0).put(if (down) 1 else 0)
+            .putShort(norm(x, 1).toShort()).putShort(norm(y, 1).toShort()).array(), false)
+    }
+
     companion object {
         private const val MAX_TOUCH = 10
 

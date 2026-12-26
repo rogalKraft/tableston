@@ -116,7 +116,7 @@ fn cases(steps: &[Step], encoder: Encoder) -> Vec<Case> {
 }
 
 /// `now`: how the usual picture is sent. Err only when the connection is over.
-pub fn run(cfg: &Config, hello: &Hello, steps: &[Step], now: &StreamParams, gen: &mut u32, sock: &mut TcpStream) -> Result<()> {
+pub fn run(cfg: &Config, hello: &Hello, steps: &[Step], now: &StreamParams, vd: &crate::display::VirtualDisplay, gen: &mut u32, sock: &mut TcpStream) -> Result<()> {
     let encoder = if now.encoder == Encoder::Software {
         // the usual picture may have fallen back; test what the graphics chip could do
         Encoder::pick(cfg, crate::display::primary_gpu_vendor())
@@ -125,7 +125,7 @@ pub fn run(cfg: &Config, hello: &Hello, steps: &[Step], now: &StreamParams, gen:
     };
     let list = cases(steps, encoder);
     crate::log!("Test: {} runs", list.len());
-    with(|s| s.of = list.len());
+    with(|s| s.of = list.len() + 1);
     // a steady stream: the watchers for "only on changes" must not draw conclusions from it
     let sparse = LINK.sparse();
     LINK.set_sparse(false);
@@ -149,7 +149,7 @@ pub fn run(cfg: &Config, hello: &Hello, steps: &[Step], now: &StreamParams, gen:
     LINK.set_sparse(sparse);
     end?;
     let pc = crate::pcinfo::read(cfg);
-    let report = json!({
+    let mut report = json!({
         "version": env!("CARGO_PKG_VERSION"),
         "windows": windows_build(),
         "pc": { "cpu": pc.cpu, "cores": pc.cores, "threads": pc.threads, "ram": pc.ram_gb, "gpus": pc.gpus },
@@ -160,12 +160,30 @@ pub fn run(cfg: &Config, hello: &Hello, steps: &[Step], now: &StreamParams, gen:
         },
         "runs": results,
     });
-    let _ = std::fs::write(crate::config::data_dir().join("test.json"), format!("{report:#}"));
-    with(|s| {
-        s.running = false;
-        s.report = Some(report);
+    with(|s| s.step += 1);
+    // the touches need the usual picture: it starts again as soon as we return
+    let (vd, touch) = (vd.clone(), cfg.tablet_input);
+    std::thread::spawn(move || {
+        let running = || with(|s| s.running);
+        if touch {
+            std::thread::sleep(Duration::from_secs(3));
+            let ms = crate::press::measure(&vd, running);
+            crate::log!("Test: touch to picture, ms: {ms:?}");
+            let n = ms.len();
+            if let Some((median, min, max)) = crate::press::summary(ms) {
+                report["presses"] = json!({ "median": median, "min": min, "max": max, "count": n, "of": crate::press::COUNT });
+            }
+        }
+        if !running() {
+            return; // the connection broke off
+        }
+        let _ = std::fs::write(crate::config::data_dir().join("test.json"), format!("{report:#}"));
+        with(|s| {
+            s.running = false;
+            s.report = Some(report);
+        });
+        crate::log!("Test: finished");
     });
-    crate::log!("Test: finished");
     Ok(())
 }
 

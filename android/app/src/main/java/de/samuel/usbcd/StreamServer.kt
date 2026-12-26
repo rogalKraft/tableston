@@ -35,6 +35,8 @@ class StreamServer(
     private val onUnsupported: () -> Unit = {},
     /** Selbsttest für den PC (nach der Anmeldung); null/leer = keiner */
     private val selfTest: () -> ByteArray? = { null },
+    /** Test am PC: so oft von selbst tippen und die Zeit bis zum Bild messen */
+    private val onPresses: (Int) -> Unit = {},
     /** Selbsttest ist beim PC angekommen (z. B. Absturzbericht löschen) */
     private val onSelfTestSent: () -> Unit = {},
 ) {
@@ -202,6 +204,11 @@ class StreamServer(
                         val buf = ByteArray(len)
                         inp.readFully(buf)
                         onSettings(JSONObject(String(buf)))
+                    }
+                    Proto.T_PRESSES -> {
+                        val buf = ByteArray(len)
+                        inp.readFully(buf)
+                        onPresses(JSONObject(String(buf)).optInt("count", 0).coerceIn(0, 50))
                     }
                     Proto.T_CAM -> {
                         val buf = ByteArray(len)

@@ -65,6 +65,8 @@ pub const T_STILL: u8 = 0x19;
 pub const T_SELFTEST: u8 = 0x1A;
 /// Tablet → PC: Kameras, die als Webcam taugen (JSON, siehe camera.rs)
 pub const T_CAM_LIST: u8 = 0x1B;
+/// PC → Tablet: Zeit vom Tippen bis zum Bild messen (JSON {count}); Tablet → PC: {ms:[…]} (press.rs)
+pub const T_PRESSES: u8 = 0x1C;
 
 pub const VF_KEY: u8 = 1;
 pub const VF_CONFIG: u8 = 2;
@@ -385,6 +387,7 @@ pub(crate) mod kotlin_sync {
             ("T_STILL", T_STILL),
             ("T_SELFTEST", T_SELFTEST),
             ("T_CAM_LIST", T_CAM_LIST),
+            ("T_PRESSES", T_PRESSES),
             ("VF_KEY", VF_KEY),
             ("VF_CONFIG", VF_CONFIG),
         ];
