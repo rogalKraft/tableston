@@ -10,6 +10,11 @@ const EN: Record<string, string> = {
   'Нет виртуального динамика. Установите Tableston ещё раз и отметьте звук.': 'The virtual speaker is missing. Run the Tableston setup again and tick the sound.',
   'Начать или закончить': 'Start or finish', 'Говорите, текст появится там, где стоит курсор': 'Speak, the text appears where the cursor is',
   'Выключить планшет': 'Switch the tablet off', 'Включить планшет': 'Switch the tablet on', 'Показать на планшете': 'Show on the tablet',
+  // remote desktop
+  'Экран занят удалённым рабочим столом': 'The screen is in the remote desktop', 'Пока вы работаете по удалённому рабочему столу, планшет не может быть монитором. Панель работает.': 'The tablet cannot be a monitor while you use a remote desktop. The panel works.',
+  'Передать экран планшету': 'Hand the screen to the tablet', 'Удалённый стол отключится, программы останутся открытыми. ПК останется разблокированным.': 'The remote desktop disconnects, your programs stay open. The PC stays unlocked.', 'Передать': 'Hand over',
+  'Звук сейчас идёт через удалённый рабочий стол.': 'Sound goes through the remote desktop right now.',
+  'Возвращать экран планшету после удалённого стола': 'Give the screen back to the tablet after a remote desktop', 'Когда вы отключитесь, планшет снова станет монитором. ПК останется разблокированным.': 'When you disconnect, the tablet becomes a monitor again. The PC stays unlocked.',
   // first connection
   'Подключите планшет': 'Connect the tablet', 'В первый раз нужен кабель. Дальше хватит Wi-Fi.': 'The first time needs a cable. After that Wi-Fi is enough.',
   'Включите отладку по USB': 'Turn on USB debugging', 'На планшете: Настройки → Сведения о планшете → Сведения о ПО, 7 раз нажать «Номер сборки». Затем Параметры разработчика → «Отладка по USB».': 'On the tablet: Settings → About tablet → Software information, tap “Build number” 7 times. Then Developer options → “USB debugging”.',

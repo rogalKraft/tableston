@@ -593,6 +593,9 @@ fn run_inner(cfg: &Config, adb: &Adb, serial: &str, launch: bool) -> Result<()> 
         let started = Instant::now();
         match video::stream(&live.cur, &live.params, &mut sock)? {
             StreamEnd::EncoderExited => {
+                if crate::remote::away() {
+                    return Err(Disconnected.into());
+                }
                 // „Nur PC-Bildschirm“ (Windows-Taste + P): Tablet-Bild aus, bis Windows den
                 // Tablet-Monitor wieder anzeigt – nicht von selbst wieder erweitern
                 std::thread::sleep(Duration::from_millis(300));

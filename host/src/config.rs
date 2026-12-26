@@ -114,6 +114,9 @@ pub struct Config {
     pub show_stats: bool,
     /// Tablet-Display aus, wenn der PC-Bildschirm ausgeht oder der PC gesperrt wird
     pub follow_pc_power: bool,
+    /// Nach dem Trennen des Remotedesktops die Sitzung an den PC zurückholen, damit das
+    /// Tablet wieder Monitor ist. Der PC bleibt dabei entsperrt, deshalb nur auf Wunsch.
+    pub screen_after_remote: bool,
     /// Kamera des Tablets als Webcam „Tableston Tablet Webcam“ anbieten (nie als Standard-
     /// kamera; die Tablet-Kamera läuft nur, während eine App sie benutzt). Welche Kamera:
     /// `webcam_camera` beim jeweiligen Gerät, sonst die Frontkamera.
@@ -219,6 +222,7 @@ impl Default for Config {
             pen_button: Default::default(),
             show_stats: false,
             follow_pc_power: true,
+            screen_after_remote: false,
             webcam: false,
             dictation: true,
             tablet_dnd: false,

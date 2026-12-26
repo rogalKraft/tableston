@@ -22,6 +22,7 @@ mod pcinfo;
 mod notify;
 mod process;
 mod proto;
+mod remote;
 mod russian;
 mod services;
 mod session;

@@ -449,7 +449,13 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             match wp {
                 WTS_SESSION_LOCK => LOCKED.store(true, Ordering::Relaxed),
                 WTS_SESSION_UNLOCK => LOCKED.store(false, Ordering::Relaxed),
-                _ => {}
+                _ => {
+                    // nach dem Remotedesktop zählt, was Windows jetzt sagt
+                    if let Some(l) = crate::remote::locked() {
+                        LOCKED.store(l, Ordering::Relaxed);
+                    }
+                    crate::remote::changed(wp as u32);
+                }
             }
             update_dark();
             0
@@ -623,6 +629,16 @@ fn handle_uri(uri: &str) {
                 std::time::Duration::from_secs(30),
             ),
         },
+        Some(Action::ToConsole) => {
+            if let Err(e) = crate::remote::hand_over() {
+                crate::notify::once(
+                    "remote-failed",
+                    tr("Übergabe des Bildschirms fehlgeschlagen", "The screen could not be handed over"),
+                    &format!("{e:#}"),
+                    std::time::Duration::ZERO,
+                );
+            }
+        }
         Some(Action::UseDevice(s)) | Some(Action::NeverDevice(s))
             if !crate::state::pending_devices().iter().any(|(p, _)| p == &s)
                 && !crate::config::current().devices.contains_key(&s) =>

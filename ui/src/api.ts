@@ -13,6 +13,7 @@ export interface Settings {
   pen_button: 'right_click' | 'eraser';
   stats: boolean;
   follow_pc_power: boolean;
+  screen_after_remote: boolean;
   dnd: boolean;
   audio: boolean;
   volume_keys: boolean;
@@ -30,6 +31,8 @@ export interface Host {
   status: string;
   connected: boolean;
   paused: boolean;
+  /** the PC is used through a remote desktop, the tablet monitor is out of reach */
+  remote: boolean;
   screen: 'extend' | 'clone' | null;
   sound: 'tablet' | 'pc' | null;
   pending: { serial: string; name: string }[];

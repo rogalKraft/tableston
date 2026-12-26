@@ -12,6 +12,7 @@
 //!                                   „pc“ bietet er zusätzlich die Auflösung des
 //!                                   Hauptbildschirms an (für „Duplizieren“)
 //!   vdd-off                         virtuellen Monitor ausschalten
+//!   to-console                      Sitzung des Aufrufers vom Remotedesktop an den PC holen
 //!   speaker-prepare <0|1> [name]    Tablet-Lautsprecher benennen, Mehrkanal-Variante
 //!                                   und ggf. „CABLE Output“ ausblenden
 //!
@@ -84,6 +85,7 @@ pub enum Cmd {
         pc: Option<(u32, u32)>,
     },
     VddOff,
+    ToConsole,
     Speaker { hide_output: bool, name: String },
 }
 
@@ -110,6 +112,7 @@ pub fn parse(line: &str) -> Result<Cmd, String> {
     match verb {
         "ping" if rest.is_empty() => Ok(Cmd::Ping),
         "vdd-off" if rest.is_empty() => Ok(Cmd::VddOff),
+        "to-console" if rest.is_empty() => Ok(Cmd::ToConsole),
         "vdd-on" => {
             // „pc <breite> <höhe>“ steht immer am Ende
             let (main, pc) = match rest.split_once(" pc ") {
@@ -178,7 +181,8 @@ pub fn parse(line: &str) -> Result<Cmd, String> {
     }
 }
 
-fn execute(cmd: Cmd) -> Result<String> {
+/// `client`: Prozess, der fragt (schon als Tableston.exe geprüft).
+fn execute(cmd: Cmd, client: u32) -> Result<String> {
     match cmd {
         Cmd::Ping => Ok(env!("CARGO_PKG_VERSION").into()),
         Cmd::VddOn {
@@ -209,6 +213,7 @@ fn execute(cmd: Cmd) -> Result<String> {
             Ok(if changed { "changed" } else { "unchanged" }.into())
         }
         Cmd::VddOff => crate::vdd::disable().map(|_| String::new()),
+        Cmd::ToConsole => crate::remote::to_console(client),
         Cmd::Speaker { hide_output, name } => crate::audio::prepare_system(&name, hide_output),
     }
 }
@@ -597,7 +602,7 @@ fn serve() -> Result<()> {
                     }
                     Ok(cmd) => {
                         let quiet = cmd == Cmd::Ping;
-                        match execute(cmd) {
+                        match execute(cmd, pid) {
                             Ok(r) => format!("ok {r}"),
                             Err(e) => {
                                 if !quiet {
@@ -760,6 +765,8 @@ mod tests {
     fn parses_only_known_commands() {
         assert_eq!(parse("ping"), Ok(Cmd::Ping));
         assert_eq!(parse("vdd-off\r\n"), Ok(Cmd::VddOff));
+        assert_eq!(parse("to-console"), Ok(Cmd::ToConsole));
+        assert!(parse("to-console 1").is_err());
         assert_eq!(
             parse("vdd-on 2000 1200 60"),
             Ok(Cmd::VddOn {

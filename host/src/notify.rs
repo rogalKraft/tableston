@@ -302,6 +302,8 @@ pub enum Action {
     OpenLog,
     /// wie Windows-Taste + P → „Erweitern“
     ExtendDisplays,
+    /// Bildschirm vom Remotedesktop ans Tablet übergeben
+    ToConsole,
     UseDevice(String),
     NeverDevice(String),
     /// Update auf diese Version installieren
@@ -343,6 +345,7 @@ pub fn parse_uri(uri: &str, expected_nonce: &str) -> Option<Action> {
         ("none", _, _) => Some(Action::None),
         ("log", _, _) => Some(Action::OpenLog),
         ("extend", _, _) => Some(Action::ExtendDisplays),
+        ("console", _, _) => Some(Action::ToConsole),
         ("device", Some("use"), Some(s)) if valid_serial(s) => Some(Action::UseDevice(s.into())),
         ("device", Some("never"), Some(s)) if valid_serial(s) => {
             Some(Action::NeverDevice(s.into()))
@@ -473,6 +476,7 @@ mod tests {
             Some(Action::ExtendDisplays)
         );
         assert_eq!(parse_uri("tableston:extend?n=x", "abc"), None);
+        assert_eq!(parse_uri("tableston:console?n=x", "abc"), None);
         assert_eq!(parse_uri("http:x", "abc"), None);
         assert_eq!(
             parse_uri("tableston:update?act=install&v=0.6.15&n=abc", "abc"),

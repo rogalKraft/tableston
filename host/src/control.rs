@@ -57,6 +57,7 @@ fn answer(r: &Value) -> Result<Value> {
         }
         "pause" => state::set_paused(v.as_bool().context("true or false")?),
         "sound" => crate::audio::choose_output(&config::current(), v == "tablet")?,
+        "console" => crate::remote::hand_over()?,
         "device" => {
             let serial = r["key"].as_str().filter(|s| crate::notify::valid_serial(s)).context("serial")?;
             tray::set_device(serial, &tray::name_of(serial), v.as_bool().context("true or false")?);
@@ -90,6 +91,7 @@ fn current() -> Value {
         "status": state::status(),
         "connected": crate::session::active_serial().is_some(),
         "paused": state::paused(),
+        "remote": crate::remote::away(),
         "screen": crate::display::find_virtual_display(&c.display_match).map(|d| if crate::display::mirrored(&d) { "clone" } else { "extend" }),
         "sound": crate::audio::output_is_tablet(&c).map(|t| if t { "tablet" } else { "pc" }),
         "pending": pending.iter().map(|(serial, name)| json!({ "serial": serial, "name": name })).collect::<Vec<_>>(),
@@ -104,6 +106,7 @@ fn current() -> Value {
             "pen_button": c.pen_button.as_str(),
             "stats": c.show_stats,
             "follow_pc_power": c.follow_pc_power,
+            "screen_after_remote": c.screen_after_remote,
             "dnd": c.tablet_dnd,
             "audio": c.audio_enabled,
             "volume_keys": c.tablet_volume_keys,
@@ -162,6 +165,10 @@ fn set(key: &str, v: &Value) -> Result<()> {
         "follow_pc_power" => {
             let on = on()?;
             config::update(|c| c.follow_pc_power = on);
+        }
+        "screen_after_remote" => {
+            let on = on()?;
+            config::update(|c| c.screen_after_remote = on);
         }
         "audio" => {
             let on = on()?;

@@ -5,7 +5,7 @@
 use crate::adb::{self, Adb};
 use crate::config::{self, Config};
 use crate::i18n::tr;
-use crate::{helper, log, notify, session, state, waiting, wallpaper};
+use crate::{helper, log, notify, remote, session, state, waiting, wallpaper};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
@@ -60,6 +60,8 @@ struct Dev {
     install_failed: bool,
     /// per Menü „Tablet ausschalten“ schlafen gelegt
     asleep: bool,
+    /// Sitzung ist im Remotedesktop, der Tablet-Monitor nicht erreichbar
+    remote: bool,
     /// unbekanntes Gerät: Frage „Als Bildschirm verwenden?“ schon gezeigt
     asked: bool,
 }
@@ -201,6 +203,7 @@ impl Dev {
             state: String::new(),
             install_failed: false,
             asleep: false,
+            remote: false,
             asked: false,
         }
     }
@@ -306,6 +309,7 @@ fn forget_unplugged(devs: &mut HashMap<String, Dev>, list: &[adb::Device], monit
             "installfail",
             "notextended",
             "unsupported",
+            "remote",
         ] {
             notify::reset(k);
         }
@@ -393,6 +397,26 @@ fn visit(
         }
         st.retry_at = Instant::now() + Duration::from_secs(10);
         return Visit::Skipped;
+    }
+
+    // Im Remotedesktop gibt es den Tablet-Monitor nicht: warten, statt es immer neu zu versuchen
+    if remote::away() {
+        if !st.remote {
+            st.remote = true;
+            log!("The session is not at the PC (remote desktop), the tablet monitor has to wait");
+            monitor.force_off();
+        }
+        remote::notice();
+        st.retry_at = Instant::now() + Duration::from_secs(2);
+        return Visit::Skipped;
+    }
+    if st.remote {
+        st.remote = false;
+        st.launch = true;
+        log!("The session is back at the PC");
+        notify::reset("remote");
+        // im Remotedesktop zeigt Windows nur dessen Ton, der Tablet-Lautsprecher fehlte
+        crate::audio::prepare_endpoint(cfg);
     }
 
     let launch = st.launch;

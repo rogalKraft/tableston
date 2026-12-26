@@ -70,6 +70,13 @@ export function Home({ state, host, act }: PageProps) {
         <p className={off ? '' : 'good'} role="status">{t(link)}</p>
       </header>
       {host.pending.length > 0 && <Card><Pending host={host} act={act} /></Card>}
+      {host.remote && (
+        <Card title={t('Экран занят удалённым рабочим столом')} note={t('Пока вы работаете по удалённому рабочему столу, планшет не может быть монитором. Панель работает.')}>
+          <Row label={t('Передать экран планшету')} hint={t('Удалённый стол отключится, программы останутся открытыми. ПК останется разблокированным.')}>
+            <button type="button" className="primary" disabled={off} onClick={() => void act('console')}>{t('Передать')}</button>
+          </Row>
+        </Card>
+      )}
       <div className="stage">
         <Drawing tablet={tablet} host={host} act={act} />
         <Choice<Mode> label={t('Что показывает планшет')} value={tablet.via ? tablet.mode : null} disabled={off} onChange={(v) => void act('mode', v)}
@@ -86,7 +93,7 @@ export function Home({ state, host, act }: PageProps) {
             : <a className="button" href="#/dictation">{t('Включить')}</a>}
         </Row>
         <Row label={t('Планшет')}>
-          {!host.connected && !host.paused && <button type="button" onClick={() => void act('show')}>{t('Показать на планшете')}</button>}
+          {!host.connected && !host.paused && !host.remote && <button type="button" onClick={() => void act('show')}>{t('Показать на планшете')}</button>}
           <button type="button" onClick={() => void act('pause', !host.paused)}>{t(host.paused ? 'Включить планшет' : 'Выключить планшет')}</button>
         </Row>
       </Card>
@@ -95,6 +102,7 @@ export function Home({ state, host, act }: PageProps) {
 }
 
 function SoundRow({ host, act }: { host: Host; act: Act }) {
+  if (!host.sound && host.remote) return <Row label={t('Звук')} hint={t('Звук сейчас идёт через удалённый рабочий стол.')}>{null}</Row>;
   if (!host.sound) return <Row label={t('Звук')} hint={t('Нет виртуального динамика. Установите Tableston ещё раз и отметьте звук.')}>{null}</Row>;
   return (
     <Row label={t('Звук')} hint={t(host.sound === 'tablet' ? 'Звук Windows идёт на планшет' : 'Звук Windows идёт в обычные колонки')}>
@@ -184,6 +192,7 @@ export function ProgramPage({ state, host, act }: PageProps) {
       <h1>{t('Программа')}</h1>
       <Card>
         <Toggle label={t('Запускать вместе с Windows')} on={host.settings.autostart} onChange={set(act, 'autostart')} />
+        <Toggle label={t('Возвращать экран планшету после удалённого стола')} hint={t('Когда вы отключитесь, планшет снова станет монитором. ПК останется разблокированным.')} on={host.settings.screen_after_remote} onChange={set(act, 'screen_after_remote')} />
         <Row label={t('Язык интерфейса')} hint={t('Окно, панель и планшет.')}>
           <select aria-label={t('Язык интерфейса')} value={state.language.chosen} onChange={(e) => void act('language', e.target.value)}>
             <option value="auto">{t('Как в Windows')}</option>
