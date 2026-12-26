@@ -1,10 +1,10 @@
 package de.samuel.usbcd
 
-import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
 import android.util.Log
+import java.io.IOException
 
 /**
  * Spielt den PC-Ton über die Tablet-Lautsprecher – mit kleinem Puffer, damit
@@ -12,12 +12,16 @@ import android.util.Log
  * gleicht [Drift] das unhörbar aus (0,5 % schneller oder langsamer, ohne Knacken).
  * Nur nach einem Hänger mit sehr vollem Puffer werden einzelne Häppchen verworfen.
  *
- * Der Ton-Thread schreibt, der UI-Thread gibt beim Beenden frei: release() pausiert erst
- * (das beendet ein wartendes Schreiben) und gibt die Wiedergabe erst danach frei – nie
- * während eines Schreibvorgangs.
+ * Belongs to one connection. Writing never waits without end: after sleep of the tablet the
+ * output can stop taking sound for good. Then write() throws, the connection ends, and the PC
+ * comes back to a new player.
  */
-class AudioPlayer(@Suppress("unused") private val context: Context) {
-    private var track: AudioTrack? = null
+class AudioPlayer {
+    @Volatile private var track: AudioTrack? = null
+    private var closed = false
+    /** since when every piece is dropped because the output does not play what it has */
+    private var fullSince = 0L
+    private val feed = Feed()
     private var rate = 48000
     private var channels = 2
     private var written = 0L
@@ -29,8 +33,9 @@ class AudioPlayer(@Suppress("unused") private val context: Context) {
     private val writing = Any()
 
     fun configure(sampleRate: Int, ch: Int) {
-        release()
+        drop()
         synchronized(lock) {
+            if (closed) throw IOException("player closed")
             rate = sampleRate
             channels = if (ch >= 2) 2 else 1
             val mask = if (channels == 2) AudioFormat.CHANNEL_OUT_STEREO else AudioFormat.CHANNEL_OUT_MONO
@@ -57,6 +62,7 @@ class AudioPlayer(@Suppress("unused") private val context: Context) {
             t.play()
             track = t
             written = 0
+            fullSince = 0
             drift.reset()
         }
 
@@ -82,22 +88,31 @@ class AudioPlayer(@Suppress("unused") private val context: Context) {
                 val queued = (written - played) and 0xFFFFFFFFL
                 val queuedMs = queued * 1000 / rate
                 // Notbremse (z. B. nach einem Hänger): zu viel im Puffer → dieses Stück verwerfen
-                if (queuedMs > Drift.HARD_MS) return
+                if (queuedMs > Drift.HARD_MS) {
+                    val now = System.nanoTime() / 1_000_000
+                    if (fullSince == 0L) fullSince = now
+                    if (now - fullSince > Feed.STUCK_MS) throw IOException("the output stands still")
+                    return
+                }
+                fullSince = 0
                 out = drift.adjust(data, frames, ch, queuedMs)
                 bytes = out?.size ?: (frames * ch * 2)
             }
             // außerhalb von lock: release() kann so pausieren und damit dieses Warten beenden
-            val n = try {
-                t.write(out ?: data, 0, bytes, AudioTrack.WRITE_BLOCKING)
-            } catch (e: IllegalStateException) {
-                return
+            feed.push(bytes) { from, count ->
+                if (track !== t) -1 else t.write(out ?: data, from, count, AudioTrack.WRITE_NON_BLOCKING)
             }
-            if (n > 0) synchronized(lock) { if (track === t) written += n / (2 * ch) }
+            synchronized(lock) { if (track === t) written += bytes / (2 * ch) }
         }
     }
 
-    /** Darf aus jedem Thread kommen: beendet ein laufendes Schreiben und gibt danach frei. */
+    /** For good. May come from any thread, but can wait there for the output of the tablet. */
     fun release() {
+        synchronized(lock) { closed = true }
+        drop()
+    }
+
+    private fun drop() {
         val t = synchronized(lock) { track.also { track = null } } ?: return
         try {
             t.pause()
@@ -114,6 +129,34 @@ class AudioPlayer(@Suppress("unused") private val context: Context) {
 
     companion object {
         private const val TAG = "Tableston"
+    }
+}
+
+/** Hands a piece to the output in as many steps as it needs, and gives up when it takes nothing. */
+class Feed(
+    private val now: () -> Long = { System.nanoTime() / 1_000_000 },
+    private val nap: () -> Unit = { Thread.sleep(2) },
+) {
+    /** [put] (from, count): bytes taken, 0 = full right now, negative = the output is gone */
+    fun push(size: Int, put: (Int, Int) -> Int) {
+        var done = 0
+        var moved = now()
+        while (done < size) {
+            val n = put(done, size - done)
+            if (n < 0) throw IOException("the output is gone ($n)")
+            if (n > 0) {
+                done += n
+                moved = now()
+            } else if (now() - moved > STUCK_MS) {
+                throw IOException("the output takes no sound")
+            } else {
+                nap()
+            }
+        }
+    }
+
+    companion object {
+        const val STUCK_MS = 1500L
     }
 }
 

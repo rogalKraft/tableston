@@ -57,8 +57,6 @@ object Bridge {
     private lateinit var app: Context
     @Volatile private var started = false
     @Volatile private var control: Control? = null
-    /** Приходит новое звуковое соединение: прежнему воспроизведению пора закончиться */
-    @Volatile var onNewAudio: (() -> Unit)? = null
     private val waiting = ConcurrentHashMap<Int, Socket>()
     /** Действующие потоки картинки и звука */
     private val streams = ConcurrentHashMap<Char, Pair<Socket, Socket>>()
@@ -228,9 +226,6 @@ object Bridge {
                     runCatching { near.close() }
                     thread(name = "bridge-drop") { runCatching { remote.close() } }
                 }
-                // после сна планшета поток звука может навсегда застрять в записи в AudioTrack;
-                // сброс плеера её обрывает, и StreamServer снова принимает соединения
-                if (type == 'A') onNewAudio?.invoke()
                 local.tcpNoDelay = true
                 local.connect(InetSocketAddress(LOCAL, if (type == 'V') Proto.VIDEO_PORT else Proto.AUDIO_PORT), 2000)
                 accept(out)

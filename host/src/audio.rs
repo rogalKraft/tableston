@@ -554,12 +554,20 @@ fn audio_thread(cfg: &Config, stop: &AtomicBool) -> Result<()> {
         }
     }
 
+    // since when the tablet has not taken the sound; said once, so that the log explains the silence
+    let mut refused: Option<Instant> = None;
+    let mut told = false;
     while !stop.load(Ordering::SeqCst) {
+        if !told && refused.get_or_insert_with(Instant::now).elapsed() > Duration::from_secs(10) {
+            crate::log!("Audio: the tablet does not take the sound, trying on");
+            told = true;
+        }
         if let Ok(mut sock) = TcpStream::connect(("127.0.0.1", cfg.audio_port)) {
             let _ = sock.set_nodelay(true);
             let _ = sock.set_read_timeout(Some(Duration::from_secs(3)));
             match crate::auth::handshake(&mut sock, crate::auth::token()) {
                 Ok(()) => {
+                    (refused, told) = (None, false);
                     let _ = sock.set_read_timeout(None);
                     if let Err(e) = capture_loop(cfg, &ep.dev, sock, stop) {
                         crate::log!("Audio connection ended: {e:#}");

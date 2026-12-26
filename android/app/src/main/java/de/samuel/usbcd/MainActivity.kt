@@ -43,7 +43,6 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     private lateinit var mode: Display.Mode
     private var server: StreamServer? = null
     private var decoder: VideoDecoder? = null
-    private var audio: AudioPlayer? = null
     private var input: InputForwarder? = null
     private var camera: TabletCamera? = null
     /** Drehung des Displays in Grad – für die Webcam (Bild aufrecht halten) */
@@ -147,10 +146,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
 
         val dec = VideoDecoder(decoders, modes.map { it.name }.toSet()) { runOnUiThread { loading.hide() } }
         dec.reporter = { type, payload -> server?.send(type, payload) }
-        val aud = AudioPlayer(this)
         decoder = dec
-        audio = aud
-        Bridge.onNewAudio = { aud.release() }
         val appVersion = try {
             packageManager.getPackageInfo(packageName, 0).longVersionCode
         } catch (e: Exception) {
@@ -161,7 +157,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
             mode, dm.densityDpi, decoders, DisplayInfo.deviceName(this), modes, appVersion, dm.xdpi, dm.ydpi,
         )
         server = StreamServer(
-            hello, dec, aud,
+            hello, dec,
             onState = { connected, info ->
                 runOnUiThread {
                     streaming = connected

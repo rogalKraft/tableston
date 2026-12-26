@@ -18,7 +18,6 @@ import java.net.Socket
 class StreamServer(
     private val hello: JSONObject,
     private val video: VideoDecoder,
-    private val audio: AudioPlayer,
     private val onState: (connected: Boolean, info: String) -> Unit,
     private val onSettings: (JSONObject) -> Unit,
     /** true: eine andere App belegt den Tableston-Anschluss */
@@ -39,6 +38,9 @@ class StreamServer(
     private val onPresses: (Int) -> Unit = {},
     /** Selbsttest ist beim PC angekommen (z. B. Absturzbericht löschen) */
     private val onSelfTestSent: () -> Unit = {},
+    /** other ports only in tests */
+    private val videoPort: Int = Proto.VIDEO_PORT,
+    private val audioPort: Int = Proto.AUDIO_PORT,
 ) {
     /** Zähler der Videobilder: ein Standbild gilt nur, solange kein neueres kam */
     @Volatile var videoGen = 0L
@@ -55,10 +57,12 @@ class StreamServer(
     @Volatile private var videoOut: DataOutputStream? = null
     private val servers = mutableListOf<ServerSocket>()
     private val threads = mutableListOf<Thread>()
+    /** The sound connection that plays now; a newer one takes its place. */
+    private val sound = java.util.concurrent.atomic.AtomicReference<Pair<Socket, AudioPlayer>?>(null)
 
     fun start() {
-        threads += Thread({ serve(Proto.VIDEO_PORT, ::handleVideo) }, "video-server")
-        threads += Thread({ serve(Proto.AUDIO_PORT, ::handleAudio) }, "audio-server")
+        threads += Thread({ serve(videoPort, ::handleVideo) }, "video-server")
+        threads += Thread({ serve(audioPort, ::handleAudio) }, "audio-server")
         threads.forEach { it.start() }
     }
 
@@ -77,7 +81,16 @@ class StreamServer(
         running = false
         synchronized(servers) { servers.forEach { runCatching { it.close() } } }
         video.stop()
-        audio.release()
+        end(sound.getAndSet(null))
+    }
+
+    /** Aside: closing the output can hang after sleep of the tablet. */
+    private fun end(old: Pair<Socket, AudioPlayer>?) {
+        val (socket, player) = old ?: return
+        Thread({
+            runCatching { socket.close() }
+            player.release()
+        }, "audio-end").apply { isDaemon = true }.start()
     }
 
     private fun serve(port: Int, handler: (Socket, DataInputStream, DataOutputStream) -> Unit) {
@@ -100,22 +113,12 @@ class StreamServer(
             try {
                 while (running) {
                     val s = ss.accept()
-                    try {
-                        s.tcpNoDelay = true
-                        s.soTimeout = 5000
-                        val inp = DataInputStream(BufferedInputStream(s.getInputStream(), 1 shl 20))
-                        val out = DataOutputStream(BufferedOutputStream(s.getOutputStream()))
-                        // erst anmelden – ohne gültige Anmeldung wird nichts gesendet oder angenommen
-                        if (Auth.handshake(inp, out)) {
-                            s.soTimeout = 0
-                            handler(s, inp, out)
-                        } else {
-                            Log.w(TAG, "Port $port: Anmeldung fehlgeschlagen")
-                        }
-                    } catch (e: Exception) {
-                        Log.i(TAG, "Verbindung $port beendet: ${e.message}")
-                    } finally {
-                        runCatching { s.close() }
+                    // Sound gets a thread for every connection: one that hangs in the output of the
+                    // tablet must not keep the next one waiting
+                    if (port == audioPort) {
+                        Thread({ session(port, s, handler) }, "audio").apply { isDaemon = true }.start()
+                    } else {
+                        session(port, s, handler)
                     }
                 }
             } catch (e: Exception) {
@@ -124,6 +127,26 @@ class StreamServer(
                 runCatching { ss.close() }
                 synchronized(servers) { servers -= ss }
             }
+        }
+    }
+
+    private fun session(port: Int, s: Socket, handler: (Socket, DataInputStream, DataOutputStream) -> Unit) {
+        try {
+            s.tcpNoDelay = true
+            s.soTimeout = 5000
+            val inp = DataInputStream(BufferedInputStream(s.getInputStream(), 1 shl 20))
+            val out = DataOutputStream(BufferedOutputStream(s.getOutputStream()))
+            // erst anmelden – ohne gültige Anmeldung wird nichts gesendet oder angenommen
+            if (Auth.handshake(inp, out)) {
+                s.soTimeout = 0
+                handler(s, inp, out)
+            } else {
+                Log.w(TAG, "Port $port: Anmeldung fehlgeschlagen")
+            }
+        } catch (e: Exception) {
+            Log.i(TAG, "Verbindung $port beendet: ${e.message}")
+        } finally {
+            runCatching { s.close() }
         }
     }
 
@@ -237,6 +260,10 @@ class StreamServer(
         var buf = ByteArray(64 shl 10)
         var perSecond = 192_000
         val catchUp = CatchUp()
+        val audio = AudioPlayer()
+        val mine = s to audio
+        end(sound.getAndSet(mine))
+        if (!running) end(sound.getAndSet(null))
         try {
             while (running) {
                 val (type, len) = Proto.readHeader(inp)
@@ -257,6 +284,7 @@ class StreamServer(
                 }
             }
         } finally {
+            sound.compareAndSet(mine, null)
             audio.release()
         }
     }
