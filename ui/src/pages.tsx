@@ -123,6 +123,9 @@ export function TabletPage({ host, act }: PageProps) {
         <Row label={t('Качество')} hint={t('Максимум – для мощных ПК.')}>
           <Choice label={t('Качество')} value={s.quality} onChange={set(act, 'quality')} options={[['low', t('Экономное')], ['auto', t('Обычное')], ['high', t('Высокое')], ['max', t('Максимум')]]} />
         </Row>
+        <Row label={t('Кодек')} hint={t('HEVC чётче, H.264 проще для слабых устройств. Не уверены – оставьте «Сам» или запустите проверку в разделе «Программа».')}>
+          <Choice label={t('Кодек')} value={s.codec} onChange={set(act, 'codec')} options={[['auto', t('Сам')], ['hevc', 'HEVC'], ['avc', 'H.264']]} />
+        </Row>
         <Slider label={t('Яркость')} value={s.brightness} min={5} max={100} step={5} unit=" %" onChange={set(act, 'brightness')} />
         <Toggle label={t('Неподвижная картинка без потерь')} hint={t('Точные цвета и чёткий текст, когда на экране ничего не движется.')} on={s.lossless_stills} onChange={set(act, 'lossless_stills')} />
         <Toggle label={t('Показатели поверх картинки')} hint={t('Кадры в секунду и задержка.')} on={s.stats} onChange={set(act, 'stats')} />

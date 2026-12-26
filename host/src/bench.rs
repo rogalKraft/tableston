@@ -1,7 +1,8 @@
-//! The voluntary test (window, "Program"): how well this PC and this tablet get along. For about
-//! a minute the tablet shows a moving test picture in different codecs and sizes. Measured is
+//! The voluntary test (window, "Program"): how well this PC and this tablet get along. For two or
+//! three minutes the tablet shows a moving test picture in every codec, size and way to encode that
+//! the two can have, and the best one in every quality. Measured is
 //! what the encoder could do at most, and what really arrives: frames shown, time to decode,
-//! round trip, processor load. The result stays on this PC (test.json) until the user sends it.
+//! round trip, processor load. At the end stands a proposal that the user can accept. The result stays on this PC (test.json) until the user sends it.
 //!
 //! It runs in the thread of the session, between two streams (session.rs), so that the usual
 //! picture does not disturb the measurement.
@@ -23,8 +24,8 @@ use std::sync::mpsc::RecvTimeoutError;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-const HEADROOM: Duration = Duration::from_secs(4);
-const LIVE: Duration = Duration::from_secs(8);
+const HEADROOM: Duration = Duration::from_secs(3);
+const LIVE: Duration = Duration::from_secs(6);
 /// The start of a stream says nothing about its speed.
 const WARM_UP: Duration = Duration::from_secs(2);
 
@@ -80,64 +81,164 @@ pub fn connection_ended() {
     });
 }
 
+#[derive(Clone)]
 struct Case {
     codec: Codec,
     encoder: Encoder,
     decoder: String,
     width: u32,
     height: u32,
+    quality: &'static str,
 }
 
-/// Both codecs in the two largest sizes the tablet decodes in hardware, then the processor.
-fn cases(steps: &[Step], encoder: Encoder) -> Vec<Case> {
-    let mut sizes: Vec<(u32, u32)> = Vec::new();
-    for s in steps.iter().filter(|s| s.hw) {
-        if !sizes.contains(&(s.width, s.height)) && sizes.len() < 2 {
-            sizes.push((s.width, s.height));
-        }
-    }
-    let pick = |codec: Codec, encoder: Encoder, (w, h): (u32, u32)| {
-        steps.iter().find(|s| s.hw && s.codec == codec.name() && (s.width, s.height) == (w, h)).map(|s| Case {
-            codec,
-            encoder,
-            decoder: s.decoder.clone(),
-            width: w,
-            height: h,
-        })
+/// The choice "quality" in the window (control.rs): Mbit/s (0 = by size), constant quality.
+pub fn quality(name: &str) -> Option<(u32, bool)> {
+    Some(match name {
+        "low" => (10, false),
+        "auto" => (0, false),
+        "high" => (40, false),
+        "max" => (0, true),
+        _ => return None,
+    })
+}
+
+/// Every size Windows offers for the tablet, in both codecs by the graphics chip and in H.264 by
+/// the processor. `steps`: what the tablet decodes in hardware.
+fn cases(steps: &[Step], sizes: &[(u32, u32)], encoder: Encoder) -> Vec<Case> {
+    // the smallest step that holds the size names the decoder
+    let decoder = |codec: Codec, (w, h): (u32, u32)| {
+        steps
+            .iter()
+            .filter(|s| s.hw && s.codec == codec.name() && s.width + 8 >= w && s.height + 8 >= h)
+            .min_by_key(|s| s.width as u64 * s.height as u64)
+            .map(|s| s.decoder.clone())
     };
     let mut v = Vec::new();
-    if encoder != Encoder::Software {
-        for size in &sizes {
-            v.extend([Codec::Hevc, Codec::Avc].into_iter().filter_map(|c| pick(c, encoder, *size)));
+    for &(width, height) in sizes {
+        for (codec, encoder) in [(Codec::Hevc, encoder), (Codec::Avc, encoder), (Codec::Avc, Encoder::Software)] {
+            if codec == Codec::Hevc && encoder == Encoder::Software || v.iter().any(|c: &Case| c.codec == codec && c.encoder == encoder && c.width == width) {
+                continue;
+            }
+            if let Some(decoder) = decoder(codec, (width, height)) {
+                v.push(Case { codec, encoder, decoder, width, height, quality: "auto" });
+            }
         }
     }
-    v.extend(sizes.iter().filter_map(|s| pick(Codec::Avc, Encoder::Software, *s)));
     v
 }
 
+/// Milliseconds from the encoder to the picture.
+fn delay(v: &Value) -> f64 {
+    let n = |k: &str| v[k].as_f64();
+    n("round_trip_ms").unwrap_or(50.0) / 2.0 + n("decode_ms").unwrap_or(50.0) + 1000.0 / n("max_fps").unwrap_or(1.0).max(1.0)
+}
+
+fn smooth(v: &Value) -> bool {
+    let n = |k: &str| v[k].as_f64().unwrap_or(0.0);
+    v["error"].is_null() && n("shown_fps") >= 0.92 * n("fps")
+}
+
+/// The best run: smooth with something to spare and without wearing out the processor; then the
+/// sharpest, then the quickest. If nothing is smooth, the one with the most frames.
+fn best(runs: &[Value]) -> Option<usize> {
+    let n = |v: &Value, k: &str| v[k].as_f64().unwrap_or(0.0);
+    let by_processor = |v: &Value| v["encoder"] == encoder_name(Encoder::Software);
+    let score = |v: &Value| {
+        let spare = n(v, "max_fps") >= 1.15 * n(v, "fps");
+        let calm = !by_processor(v) || n(v, "cpu") <= 40.0;
+        // HEVC shows more detail at the same rate: worth a few milliseconds
+        let quick = -delay(v) + if v["codec"] == "hevc" { 3.0 } else { 0.0 };
+        if smooth(v) {
+            [1.0 + spare as u8 as f64 + (spare && calm) as u8 as f64, n(v, "width"), !by_processor(v) as u8 as f64, quick]
+        } else {
+            [0.0, n(v, "shown_fps"), 0.0, quick]
+        }
+    };
+    (0..runs.len())
+        .filter(|i| runs[*i]["error"].is_null() && runs[*i]["shown_fps"].is_number())
+        .max_by(|a, b| score(&runs[*a]).partial_cmp(&score(&runs[*b])).unwrap_or(std::cmp::Ordering::Equal))
+}
+
+/// Does the better quality cost nothing that one would notice?
+fn as_good(better: &Value, base: &Value) -> bool {
+    smooth(better) && delay(better) <= delay(base) + 8.0 && better["round_trip_max_ms"].as_f64().is_some_and(|m| m < 100.0)
+}
+
+/// "Use it": the proposal becomes the setting.
+pub fn apply() -> Result<()> {
+    let b = with(|s| s.report.as_ref().filter(|_| !s.running).map(|r| r["best"].clone())).unwrap_or(Value::Null);
+    let (mbps, max) = b["quality"].as_str().and_then(quality).context("no proposal")?;
+    let software = b["encoder"] == encoder_name(Encoder::Software);
+    let hevc = b["codec"] == "hevc";
+    crate::config::update(|c| {
+        use crate::video::{CodecSetting, EncoderSetting};
+        // automatic prefers HEVC and still has a way out
+        c.codec = if hevc { CodecSetting::Auto } else { CodecSetting::Avc };
+        if software {
+            c.encoder = EncoderSetting::Software;
+        } else if c.encoder == EncoderSetting::Software {
+            c.encoder = EncoderSetting::Auto;
+        }
+        (c.bitrate_mbps, c.quality_max) = (mbps, max);
+    });
+    let size = (b["width"].as_u64().unwrap_or(0) as u32, b["height"].as_u64().unwrap_or(0) as u32);
+    if let Some(d) = crate::display::find_virtual_display(&crate::config::current().display_match) {
+        let now = crate::display::mode_of(&d.device_name);
+        if size.0 > 0 && !crate::display::mirrored(&d) && now.is_some_and(|(w, h, _)| (w, h) != size) {
+            crate::display::set_resolution(&d.device_name, size.0, size.1)?;
+        }
+    }
+    crate::log!("Test: proposal used: {b}");
+    new_codec();
+    Ok(())
+}
+
+/// Another codec needs other steps: connect again, and forget what once failed.
+pub fn new_codec() {
+    crate::config::update(|c| c.devices.values_mut().for_each(|d| d.stream_fallback = None));
+    if crate::session::active_serial().is_some() {
+        crate::state::request_end_session();
+    }
+}
+
 /// `now`: how the usual picture is sent. Err only when the connection is over.
-pub fn run(cfg: &Config, hello: &Hello, steps: &[Step], now: &StreamParams, vd: &crate::display::VirtualDisplay, gen: &mut u32, sock: &mut TcpStream) -> Result<()> {
+pub fn run(cfg: &Config, hello: &Hello, now: &StreamParams, vd: &crate::display::VirtualDisplay, gen: &mut u32, sock: &mut TcpStream) -> Result<()> {
     let encoder = if now.encoder == Encoder::Software {
         // the usual picture may have fallen back; test what the graphics chip could do
-        Encoder::pick(cfg, crate::display::primary_gpu_vendor())
+        let render = crate::display::render_gpu(&vd.device_name).map(|g| crate::display::GpuVendor::from_pci(g.vendor_id));
+        Encoder::pick(&Config::default(), render.unwrap_or_else(crate::display::primary_gpu_vendor))
     } else {
         now.encoder
     };
-    let list = cases(steps, encoder);
+    // everything the tablet can do, whatever is set now
+    let steps = crate::session::plan(&Config::default(), hello, Encoder::Nvenc);
+    let sizes: Vec<_> = crate::vdd::offered_modes(hello.width, hello.height, now.fps).iter().map(|m| (m.0, m.1)).collect();
+    let mut list = cases(&steps, &sizes, encoder);
     crate::log!("Test: {} runs", list.len());
-    with(|s| s.of = list.len() + 1);
+    with(|s| s.of = list.len() + 3); // two more qualities and the touches
     // a steady stream: the watchers for "only on changes" must not draw conclusions from it
     let sparse = LINK.sparse();
     LINK.set_sparse(false);
-    let mut results = Vec::new();
+    let mut results: Vec<Value> = Vec::new();
     let mut end = Ok(());
-    for (i, c) in list.iter().enumerate() {
+    let mut chosen = None;
+    let mut i = 0;
+    while i < list.len() {
+        let c = list[i].clone();
+        let c = &c;
         with(|s| s.step = i + 1);
         *gen += 1;
         match one(cfg, c, now.fps, *gen, sock) {
             Ok(v) => {
                 crate::log!("Test: {v}");
                 results.push(v);
+                i += 1;
+                if i == list.len() && chosen.is_none() {
+                    chosen = best(&results);
+                    if let Some(b) = chosen {
+                        list.extend(["high", "max"].map(|quality| Case { quality, ..list[b].clone() }));
+                    }
+                }
             }
             Err(e) => {
                 end = Err(e);
@@ -148,6 +249,11 @@ pub fn run(cfg: &Config, hello: &Hello, steps: &[Step], now: &StreamParams, vd: 
     *gen += 1;
     LINK.set_sparse(sparse);
     end?;
+    let proposal = chosen.map(|b| {
+        let base = results[b].clone();
+        let last = results[b + 1..].iter().rev().find(|r| r["quality"] != "auto" && as_good(r, &base)).unwrap_or(&base);
+        json!({ "codec": last["codec"], "encoder": last["encoder"], "width": last["width"], "height": last["height"], "quality": last["quality"], "smooth": smooth(&base) })
+    });
     let pc = crate::pcinfo::read(cfg);
     let mut report = json!({
         "version": env!("CARGO_PKG_VERSION"),
@@ -159,8 +265,9 @@ pub fn run(cfg: &Config, hello: &Hello, steps: &[Step], now: &StreamParams, vd: 
             "cpu_colour": now.encoder == Encoder::Qsv && now.qsv_cpu_colour,
         },
         "runs": results,
+        "best": proposal,
     });
-    with(|s| s.step += 1);
+    with(|s| s.step = s.of);
     // the touches need the usual picture: it starts again as soon as we return
     let (vd, touch) = (vd.clone(), cfg.tablet_input);
     std::thread::spawn(move || {
@@ -197,6 +304,9 @@ pub fn encoder_name(e: Encoder) -> &'static str {
 }
 
 fn one(cfg: &Config, c: &Case, fps: u32, gen: u32, sock: &mut TcpStream) -> Result<Value> {
+    let mut cfg = cfg.clone();
+    (cfg.bitrate_mbps, cfg.quality_max) = quality(c.quality).unwrap_or_default();
+    let cfg = &cfg;
     let p = StreamParams {
         hmonitor: 0,
         width: c.width,
@@ -213,7 +323,7 @@ fn one(cfg: &Config, c: &Case, fps: u32, gen: u32, sock: &mut TcpStream) -> Resu
         pixel_exact: false,
     };
     let mut v = json!({
-        "codec": c.codec.name(), "encoder": encoder_name(c.encoder), "width": c.width, "height": c.height, "fps": fps, "mbit": p.bitrate / 1_000_000,
+        "codec": c.codec.name(), "encoder": encoder_name(c.encoder), "width": c.width, "height": c.height, "fps": fps, "quality": c.quality, "mbit": p.bitrate / 1_000_000,
     });
     match headroom(cfg, &p, sock)? {
         Ok(max) => v["max_fps"] = json!(round(max)),
@@ -431,12 +541,48 @@ mod tests {
     }
 
     #[test]
-    fn both_codecs_two_sizes_then_the_processor() {
+    fn everything_the_two_can_do() {
         let steps: Vec<Step> = [2560, 2048, 1632].iter().flat_map(|w| [step("hevc", true, *w), step("avc", true, *w), step("hevc", false, *w)]).collect();
-        let list = |e| cases(&steps, e).iter().map(|c| format!("{} {} {}", encoder_name(c.encoder), c.codec.name(), c.width)).collect::<Vec<_>>();
-        assert_eq!(list(Encoder::Qsv), ["Quick Sync hevc 2560", "Quick Sync avc 2560", "Quick Sync hevc 2048", "Quick Sync avc 2048", "x264 avc 2560", "x264 avc 2048"]);
-        assert_eq!(list(Encoder::Software), ["x264 avc 2560", "x264 avc 2048"]);
-        assert!(cases(&[], Encoder::Qsv).is_empty());
+        let sizes = [(2560, 1600), (2048, 1280), (1280, 800)];
+        let list = |s: &[Step], e| cases(s, &sizes, e).iter().map(|c| format!("{} {} {}", encoder_name(c.encoder), c.codec.name(), c.width)).collect::<Vec<_>>();
+        assert_eq!(list(&steps, Encoder::Qsv), [
+            "Quick Sync hevc 2560", "Quick Sync avc 2560", "x264 avc 2560", "Quick Sync hevc 2048", "Quick Sync avc 2048", "x264 avc 2048",
+            "Quick Sync hevc 1280", "Quick Sync avc 1280", "x264 avc 1280",
+        ]);
+        assert_eq!(list(&steps, Encoder::Software), ["x264 avc 2560", "x264 avc 2048", "x264 avc 1280"]);
+        // a tablet that decodes only H.264, and only up to 2048
+        assert_eq!(list(&[step("avc", true, 2048)], Encoder::Nvenc), ["NVENC avc 2048", "x264 avc 2048", "NVENC avc 1280", "x264 avc 1280"]);
+        assert!(list(&[], Encoder::Qsv).is_empty());
+    }
+
+    fn run_of(encoder: &str, codec: &str, width: u32, shown: f64, max: f64, cpu: u32) -> Value {
+        json!({ "encoder": encoder, "codec": codec, "width": width, "fps": 60, "shown_fps": shown, "max_fps": max, "cpu": cpu, "decode_ms": 12.0, "round_trip_ms": 6.0, "round_trip_max_ms": 20.0 })
+    }
+
+    #[test]
+    fn proposes_the_sharpest_smooth_one() {
+        // weak graphics chip: full size stutters or has nothing to spare, the processor would be worn out
+        let runs = [
+            run_of("Quick Sync", "hevc", 2560, 41.0, 44.0, 30),
+            run_of("Quick Sync", "avc", 2560, 58.0, 62.0, 30),
+            run_of("x264", "avc", 2560, 59.0, 90.0, 85),
+            run_of("Quick Sync", "hevc", 2048, 59.5, 80.0, 25),
+            run_of("Quick Sync", "avc", 2048, 59.5, 90.0, 25),
+            json!({ "encoder": "x264", "error": "x", "width": 2560 }),
+        ];
+        assert_eq!(best(&runs), Some(3));
+        // strong PC: full size
+        let runs = [run_of("NVENC", "hevc", 2560, 60.0, 300.0, 8), run_of("NVENC", "avc", 2560, 60.0, 310.0, 8), run_of("x264", "avc", 2560, 60.0, 400.0, 16)];
+        assert_eq!(best(&runs), Some(0));
+        // nothing smooth: most frames
+        let runs = [run_of("x264", "avc", 2560, 20.0, 22.0, 100), run_of("x264", "avc", 1280, 45.0, 50.0, 100)];
+        assert_eq!(best(&runs), Some(1));
+        assert_eq!(best(&[json!({ "error": "x" })]), None);
+        let base = run_of("NVENC", "hevc", 2560, 60.0, 300.0, 8);
+        let mut slow = base.clone();
+        slow["round_trip_ms"] = json!(40.0);
+        assert!(as_good(&base, &base) && !as_good(&slow, &base));
+        assert_eq!((quality("max"), quality("x")), (Some((0, true)), None));
     }
 
     #[test]
@@ -462,7 +608,7 @@ mod tests {
         let (mut far, _) = l.accept().unwrap();
         std::thread::spawn(move || std::io::copy(&mut far, &mut std::io::sink()));
         for encoder in [Encoder::pick(&cfg, crate::display::primary_gpu_vendor()), Encoder::Software, Encoder::Amf] {
-            let c = Case { codec: Codec::Avc, encoder, decoder: String::new(), width: 2560, height: 1600 };
+            let c = Case { codec: Codec::Avc, encoder, decoder: String::new(), width: 2560, height: 1600, quality: "auto" };
             println!("{}", one(&cfg, &c, 60, 1, &mut sock).unwrap());
         }
     }

@@ -568,7 +568,7 @@ fn run_inner(cfg: &Config, adb: &Adb, serial: &str, launch: bool) -> Result<()> 
     };
     loop {
         if crate::bench::wanted() {
-            crate::bench::run(&live.cur, &hello, &live.steps, &live.params, ctx.vd, &mut live.gen, &mut sock)?;
+            crate::bench::run(&live.cur, &hello, &live.params, ctx.vd, &mut live.gen, &mut sock)?;
         }
         // erstes Verbinden dieses Tablets: Dekoder wird geprüft, danach ggf. umgestellt –
         // das Tablet zeigt so lange den Verbindungsbildschirm (kein sichtbarer Ruckler)

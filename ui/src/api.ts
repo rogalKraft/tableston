@@ -4,8 +4,11 @@ import { wear } from './theme';
 
 export type Mode = 'PANEL' | 'MONITOR' | 'BOTH';
 
+export type Quality = 'low' | 'auto' | 'high' | 'max';
+
 export interface Settings {
-  quality: 'low' | 'auto' | 'high' | 'max';
+  quality: Quality;
+  codec: 'auto' | 'hevc' | 'avc';
   lossless_stills: boolean;
   brightness: number;
   input: boolean;
@@ -27,7 +30,7 @@ export interface Settings {
 }
 
 export interface Run {
-  codec: string; encoder: string; width: number; height: number; fps: number; mbit: number;
+  codec: string; encoder: string; width: number; height: number; fps: number; quality: Quality; mbit: number;
   error?: string; max_fps?: number; sent_fps?: number; sent_mbit?: number; shown_fps?: number;
   decode_ms?: number; round_trip_ms?: number; round_trip_max_ms?: number; cpu?: number;
 }
@@ -38,6 +41,7 @@ export interface Report {
   tablet: { model: string; app: number; width: number; height: number; hz: number };
   now: { codec: string; encoder: string; width: number; height: number; fps: number; cpu_colour: boolean };
   runs: Run[];
+  best: { codec: string; encoder: string; width: number; height: number; quality: Quality; smooth: boolean } | null;
   /** from a touch to the changed picture, ms */
   presses?: { median: number; min: number; max: number; count: number; of: number };
 }

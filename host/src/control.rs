@@ -61,6 +61,7 @@ fn answer(r: &Value) -> Result<Value> {
         "sound" => crate::audio::choose_output(&config::current(), v == "tablet")?,
         "console" => crate::remote::hand_over()?,
         "test" => crate::bench::request()?,
+        "test-apply" => crate::bench::apply()?,
         "device" => {
             let serial = r["key"].as_str().filter(|s| crate::notify::valid_serial(s)).context("serial")?;
             tray::set_device(serial, &tray::name_of(serial), v.as_bool().context("true or false")?);
@@ -103,6 +104,7 @@ fn current() -> Value {
         "cameras": cams.iter().zip(labels).map(|(c, label)| json!({ "id": c.id, "label": label })).collect::<Vec<_>>(),
         "settings": {
             "quality": quality,
+            "codec": c.codec.as_str(),
             "lossless_stills": c.lossless_stills,
             "brightness": c.tablet_brightness,
             "input": c.tablet_input,
@@ -129,15 +131,14 @@ fn set(key: &str, v: &Value) -> Result<()> {
     let text = || v.as_str().context("text");
     match key {
         "quality" => {
-            let (mbps, max) = match text()? {
-                "low" => (10, false),
-                "auto" => (0, false),
-                "high" => (40, false),
-                "max" => (config::current().bitrate_mbps, true),
-                _ => bail!("quality"),
-            };
+            let (mbps, max) = crate::bench::quality(text()?).context("quality")?;
             config::update(|c| (c.bitrate_mbps, c.quality_max) = (mbps, max));
             state::request_reconnect();
+        }
+        "codec" => {
+            let codec = text()?.parse().map_err(|()| anyhow::anyhow!("codec"))?;
+            config::update(|c| c.codec = codec);
+            crate::bench::new_codec();
         }
         "lossless_stills" => {
             let on = on()?;
