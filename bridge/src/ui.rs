@@ -187,6 +187,13 @@ async fn act(r: &Value) -> Result<Value> {
     }
 }
 
+/// A key of the on-screen keyboard for a window with administrator rights (host/src/admin.rs).
+/// false: Tableston.exe does not do that, press it here.
+pub async fn admin_key(key: &str) -> bool {
+    let r = json!({ "do": "key", "value": key });
+    matches!(tokio::time::timeout(Duration::from_millis(500), host(&r)).await, Ok(Ok(Value::Bool(true))))
+}
+
 /// Asks Tableston.exe (host/src/control.rs).
 async fn host(r: &Value) -> Result<Value> {
     let place = std::env::var("TABLESTON_CONTROL").unwrap_or_default();

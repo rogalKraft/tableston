@@ -131,6 +131,7 @@ export function TabletPage({ host, act }: PageProps) {
       </Card>
       <Card title={t('Касания и перо')}>
         <Toggle label={t('Управлять ПК с планшета')} on={s.input} onChange={set(act, 'input')} />
+        <Toggle label={t('Управлять окнами администратора')} hint={t('Установщики, диспетчер задач и подобные окна. При включении Windows спросит разрешение. Защита слабее: другие программы на ПК могут попытаться этим воспользоваться.')} on={s.admin_input} disabled={!s.input} onChange={set(act, 'admin_input')} />
         <Row label={t('Нажим пера')}>
           <Choice label={t('Нажим пера')} value={s.pen_pressure} disabled={!s.input} onChange={set(act, 'pen_pressure')} options={[['soft', t('Мягкий')], ['linear', t('Обычный')], ['hard', t('Жёсткий')]]} />
         </Row>

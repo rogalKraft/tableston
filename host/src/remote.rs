@@ -18,7 +18,7 @@ const OCCUPIED: &str = "occupied";
 /// No session is at the PC right now (Windows is switching).
 const NO_SESSION: u32 = u32::MAX;
 
-fn session_of(pid: u32) -> Option<u32> {
+pub fn session_of(pid: u32) -> Option<u32> {
     let mut id = 0;
     (unsafe { ProcessIdToSessionId(pid, &mut id) } != 0).then_some(id)
 }

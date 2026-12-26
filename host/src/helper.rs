@@ -2,7 +2,7 @@
 //!
 //! Tableston selbst läuft ohne Administratorrechte. Die wenigen Dinge, die Rechte
 //! brauchen, erledigt dieser Dienst – und zwar NUR diese fest eingebauten Befehle
-//! mit geprüften Werten (keine Pfade, keine Programmaufrufe, keine Skripte):
+//! mit geprüften Werten (keine Pfade, keine fremden Programme, keine Skripte):
 //!
 //!   ping
 //!   vdd-on <breite> <höhe> <hz> [<mm breit> <mm hoch> [light]] [pc <breite> <höhe>]
@@ -12,6 +12,9 @@
 //!                                   „pc“ bietet er zusätzlich die Auflösung des
 //!                                   Hauptbildschirms an (für „Duplizieren“)
 //!   vdd-off                         virtuellen Monitor ausschalten
+//!   input-agent                     zweite Tableston.exe für Eingaben in Administrator-Fenster
+//!                                   starten (admin.rs), nur mit Erlaubnis in HKLM
+//!   admin-input-off                 diese Erlaubnis zurücknehmen
 //!   to-console                      Sitzung des Aufrufers vom Remotedesktop an den PC holen
 //!   speaker-prepare <0|1> [name]    Tablet-Lautsprecher benennen, Mehrkanal-Variante
 //!                                   und ggf. „CABLE Output“ ausblenden
@@ -66,7 +69,7 @@ const DISPLAY_NAME: &str = "Tableston Helper";
 const PIPE_NAME: &str = r"\\.\pipe\Tableston-Helper";
 /// SYSTEM und Administratoren voll, angemeldete (interaktive) Nutzer lesen/schreiben,
 /// Netzwerkzugriff ausdrücklich verboten.
-const PIPE_SDDL: &str = "D:P(D;;GA;;;NU)(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;IU)";
+pub const PIPE_SDDL: &str = "D:P(D;;GA;;;NU)(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;IU)";
 const MAX_LINE: usize = 512;
 
 // ---------------------------------------------------------------- Befehle
@@ -86,6 +89,8 @@ pub enum Cmd {
     },
     VddOff,
     ToConsole,
+    InputAgent,
+    AdminInputOff,
     Speaker { hide_output: bool, name: String },
 }
 
@@ -113,6 +118,8 @@ pub fn parse(line: &str) -> Result<Cmd, String> {
         "ping" if rest.is_empty() => Ok(Cmd::Ping),
         "vdd-off" if rest.is_empty() => Ok(Cmd::VddOff),
         "to-console" if rest.is_empty() => Ok(Cmd::ToConsole),
+        "input-agent" if rest.is_empty() => Ok(Cmd::InputAgent),
+        "admin-input-off" if rest.is_empty() => Ok(Cmd::AdminInputOff),
         "vdd-on" => {
             // „pc <breite> <höhe>“ steht immer am Ende
             let (main, pc) = match rest.split_once(" pc ") {
@@ -214,6 +221,8 @@ fn execute(cmd: Cmd, client: u32) -> Result<String> {
         }
         Cmd::VddOff => crate::vdd::disable().map(|_| String::new()),
         Cmd::ToConsole => crate::remote::to_console(client),
+        Cmd::InputAgent => crate::admin::start_agent(client),
+        Cmd::AdminInputOff => crate::admin::store(false).map(|()| String::new()),
         Cmd::Speaker { hide_output, name } => crate::audio::prepare_system(&name, hide_output),
     }
 }
@@ -276,11 +285,11 @@ fn write_line(h: HANDLE, s: &str) -> Result<()> {
     Ok(())
 }
 
-fn norm_path(s: &str) -> String {
+pub fn norm_path(s: &str) -> String {
     s.trim_start_matches(r"\\?\").to_lowercase()
 }
 
-fn process_image(pid: u32) -> Option<String> {
+pub fn process_image(pid: u32) -> Option<String> {
     unsafe {
         let p = H(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid));
         if p.0.is_null() {
@@ -767,6 +776,9 @@ mod tests {
         assert_eq!(parse("vdd-off\r\n"), Ok(Cmd::VddOff));
         assert_eq!(parse("to-console"), Ok(Cmd::ToConsole));
         assert!(parse("to-console 1").is_err());
+        assert_eq!(parse("input-agent"), Ok(Cmd::InputAgent));
+        assert!(parse("input-agent x.exe").is_err());
+        assert!(parse("admin-input-on").is_err(), "nur mit der Rückfrage von Windows");
         assert_eq!(
             parse("vdd-on 2000 1200 60"),
             Ok(Cmd::VddOn {

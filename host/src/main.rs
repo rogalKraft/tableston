@@ -2,6 +2,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod adb;
+mod admin;
 mod audio;
 mod auth;
 mod autostart;
@@ -81,6 +82,16 @@ fn admin_command(args: &[String]) -> bool {
         Some("--uninstall-service") => {
             admin_log("setup.log");
             helper::uninstall();
+            let _ = admin::store(false);
+            true
+        }
+        Some("--allow-admin-input") => {
+            // Schalter im Fenster, nach der Rückfrage von Windows
+            admin_log("setup.log");
+            if let Err(e) = admin::store(true) {
+                log!("{e:#}");
+                std::process::exit(1);
+            }
             true
         }
         Some("--restore-audio") => {
@@ -149,6 +160,11 @@ fn main() {
         windows_sys::Win32::UI::HiDpi::SetProcessDpiAwarenessContext(
             windows_sys::Win32::UI::HiDpi::DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
         );
+    }
+    // vom Hilfsdienst mit Administratorrechten gestartet: schreibt nie ins Nutzerprofil
+    if first == Some(admin::ARG) {
+        admin_log("admin-input.log");
+        std::process::exit(admin::run_agent());
     }
     // Klick in einer Tableston-Benachrichtigung: an die laufende Instanz weitergeben
     if first == Some("--uri") {

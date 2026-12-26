@@ -454,6 +454,85 @@ pub fn fit_to_picture(x: u16, y: u16, tablet: (u32, u32), monitor: (u32, u32), c
     (fit(x, fw), fit(y, fh))
 }
 
+/// Nimmt INPUT-Nachrichten an und gibt sie an Windows weiter (hier oder in admin.rs).
+pub struct Receiver {
+    vd: VirtualDisplay,
+    tablet: (u32, u32),
+    injector: Option<Injector>,
+}
+
+impl Receiver {
+    pub fn new(vd: VirtualDisplay, tablet: (u32, u32)) -> Self {
+        Receiver { vd, tablet, injector: None }
+    }
+
+    pub fn take(&mut self, p: &[u8], pressure: PenPressure, button: ButtonMode) {
+        let Some(mut ev) = parse(p) else { return };
+        if let Event::Pen(pen) = &mut ev {
+            pen.pressure = pressure_curve(pen.pressure, pressure);
+        }
+        let inj = self.injector.get_or_insert_with(|| Injector::new(self.vd.clone(), self.tablet));
+        inj.set_button_mode(button);
+        inj.handle(ev);
+    }
+
+    /// Alles loslassen, was gerade gedrückt ist.
+    pub fn let_go(&mut self) {
+        self.injector = None;
+    }
+}
+
+/// Taste der Bildschirmtastatur, Format und Regeln wie in bridge/src/keys.rs:
+/// `<Umschalttasten oder -> <Tastencode> <Zeichen oder 0>`.
+fn read_key(line: &str) -> Option<(Vec<u16>, u16, Option<char>)> {
+    let mut it = line.split(' ');
+    let (mods, vk, code) = (it.next()?, it.next()?.parse::<u8>().ok()?, it.next()?.parse::<u32>().ok()?);
+    if it.next().is_some() || !known_key(vk) {
+        return None;
+    }
+    let mut held = Vec::new();
+    for m in mods.chars().filter(|m| *m != '-') {
+        held.push(match m {
+            'c' => 17,
+            'a' => 18,
+            'w' => 91,
+            's' => 16,
+            _ => return None,
+        });
+    }
+    let c = match code {
+        0 => None,
+        n => Some(char::from_u32(n).filter(|c| !c.is_control())?),
+    };
+    Some((held, vk as u16, c))
+}
+
+pub fn type_key(line: &str) -> Result<(), String> {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::KEYEVENTF_UNICODE;
+    let (mods, vk, c) = read_key(line).ok_or("strange key")?;
+    let mut v = Vec::new();
+    if let Some(c) = c {
+        for unit in c.encode_utf16(&mut [0; 2]) {
+            for up in [0, KEYEVENTF_KEYUP] {
+                let mut i = key_input(0, true);
+                i.Anonymous.ki.wScan = *unit;
+                i.Anonymous.ki.dwFlags = KEYEVENTF_UNICODE | up;
+                v.push(i);
+            }
+        }
+    } else {
+        v.extend(mods.iter().map(|m| key_input(*m, true)));
+        v.extend([key_input(vk, true), key_input(vk, false)]);
+        v.extend(mods.iter().rev().map(|m| key_input(*m, false)));
+    }
+    let n = unsafe { SendInput(v.len() as u32, v.as_ptr(), std::mem::size_of::<INPUT>() as i32) };
+    if n == v.len() as u32 {
+        Ok(())
+    } else {
+        Err(format!("key: {}", std::io::Error::last_os_error()))
+    }
+}
+
 pub struct Injector {
     vd: VirtualDisplay,
     /// Größe des Tablet-Displays (für den Bildbereich, siehe `fit_to_picture`)
@@ -957,6 +1036,15 @@ mod tests {
         assert_eq!(parse(&[4, 1, 255]), None);
         assert_eq!(parse(&[4, 1]), None);
         assert_eq!(parse(&[3, 1, 0]), None);
+    }
+
+    #[test]
+    fn keys_of_the_screen_keyboard() {
+        assert_eq!(read_key("- 65 1092"), Some((vec![], 65, Some('ф'))));
+        assert_eq!(read_key("cs 67 0"), Some((vec![17, 16], 67, None)));
+        for bad in ["", "- 65", "- 255 0", "- 300 0", "x 65 0", "- 65 10", "- 65 0 1", "- 65 55296"] {
+            assert_eq!(read_key(bad), None, "{bad}");
+        }
     }
 
     #[test]

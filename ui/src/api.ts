@@ -9,6 +9,8 @@ export interface Settings {
   lossless_stills: boolean;
   brightness: number;
   input: boolean;
+  /** touch, mouse and keys also reach windows with administrator rights */
+  admin_input: boolean;
   pen_pressure: 'soft' | 'linear' | 'hard';
   pen_button: 'right_click' | 'eraser';
   stats: boolean;

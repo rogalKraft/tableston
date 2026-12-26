@@ -50,6 +50,8 @@ fn answer(r: &Value) -> Result<Value> {
     let v = &r["value"];
     match r["do"].as_str().unwrap_or("") {
         "state" => return Ok(current()),
+        // a key of the on-screen keyboard; false: the bridge presses it itself
+        "key" => return Ok(crate::admin::hand_over(b'K', v.as_str().context("key")?.as_bytes()).into()),
         "set" => set(r["key"].as_str().unwrap_or(""), v)?,
         "show" => {
             state::set_paused(false);
@@ -104,6 +106,7 @@ fn current() -> Value {
             "lossless_stills": c.lossless_stills,
             "brightness": c.tablet_brightness,
             "input": c.tablet_input,
+            "admin_input": crate::admin::allowed(),
             "pen_pressure": c.pen_pressure.as_str(),
             "pen_button": c.pen_button.as_str(),
             "stats": c.show_stats,
@@ -155,6 +158,15 @@ fn set(key: &str, v: &Value) -> Result<()> {
                 _ => c.tablet_volume_keys = on,
             });
             state::mark_settings_dirty();
+        }
+        "admin_input" => {
+            let on = on()?;
+            // Windows may ask, and the user may take their time
+            std::thread::spawn(move || {
+                if let Err(e) = crate::admin::switch(on) {
+                    crate::log!("Input with administrator rights: {e:#}");
+                }
+            });
         }
         "pen_pressure" => {
             let p = text()?.parse().map_err(|()| anyhow::anyhow!("pen_pressure"))?;

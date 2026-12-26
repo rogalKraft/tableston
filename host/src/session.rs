@@ -1273,7 +1273,8 @@ impl InputReader {
         let keep = sock.try_clone().context("video connection")?;
         crate::camera::session_started();
         std::thread::spawn(move || {
-            let mut injector: Option<crate::input::Injector> = None;
+            crate::admin::begin(&vd, tablet);
+            let mut receiver = crate::input::Receiver::new(vd, tablet);
             // Wächter wie in der App: Sobald das Tablet auf den ersten PING geantwortet hat,
             // meldet es sich mindestens jede Sekunde. Kommt IDLE lang gar nichts, hängt die
             // Gegenstelle – Verbindung beenden statt ewig zu warten.
@@ -1303,18 +1304,15 @@ impl InputReader {
                     crate::proto::T_INPUT => {
                         let c = crate::config::current();
                         if !c.tablet_input {
-                            injector = None; // ausgeschaltet: offene Berührungen beenden
+                            receiver.let_go(); // ausgeschaltet: offene Berührungen beenden
+                            crate::admin::end();
                             continue;
                         }
-                        if let Some(mut ev) = crate::input::parse(&p) {
-                            if let crate::input::Event::Pen(pen) = &mut ev {
-                                pen.pressure =
-                                    crate::input::pressure_curve(pen.pressure, c.pen_pressure);
-                            }
-                            let inj = injector
-                                .get_or_insert_with(|| crate::input::Injector::new(vd.clone(), tablet));
-                            inj.set_button_mode(c.pen_button);
-                            inj.handle(ev);
+                        // mit Erlaubnis auch in Administrator-Fenster, sonst wie immer
+                        if crate::admin::hand_over(b'I', &p) {
+                            receiver.let_go();
+                        } else {
+                            receiver.take(&p, c.pen_pressure, c.pen_button);
                         }
                     }
                     crate::proto::T_PONG => video::on_pong(&p),
@@ -1334,6 +1332,7 @@ impl InputReader {
                     _ => {}
                 }
             }
+            crate::admin::forget_tablet();
             // Verbindung schließen: auch ein hängender Schreibvorgang der Übertragung bricht
             // dann ab, die Sitzung endet und die Tablet-Erkennung verbindet neu
             let _ = rd.shutdown(std::net::Shutdown::Both);

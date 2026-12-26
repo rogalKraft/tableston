@@ -617,8 +617,10 @@ async fn control(sh: &Arc<Shared>, via: Via, addr: SocketAddr) -> Result<()> {
                 } else if let Some(m) = line.strip_prefix("mode ").filter(|m| matches!(*m, "PANEL" | "MONITOR" | "BOTH")) {
                     *lock(&sh.mode) = m.into();
                 } else if let Some(k) = line.strip_prefix("key ") {
-                    if let Err(e) = crate::keys::press(k) {
-                        log(&format!("keyboard: {e:#}"));
+                    if !crate::ui::admin_key(k).await {
+                        if let Err(e) = crate::keys::press(k) {
+                            log(&format!("keyboard: {e:#}"));
+                        }
                     }
                 } else if line == "voice?" {
                     // asked when the user starts to speak: better told now than after a minute of talking
