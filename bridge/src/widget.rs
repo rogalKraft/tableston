@@ -1,14 +1,15 @@
 //! `tableston-bridge widget <file|folder> [--check] [--set name=value ...] [--allow-files]
-//! [--out page.html] [--config config.json]`: puts an iCUE widget on a page of its own in PhoneBox.
+//! [--allow-near] [--out page.html] [--config config.json]`: puts an iCUE widget on a page of its own in PhoneBox.
 //!
 //! --check only tells what the widget is and wants; --allow-files grants the file and folder
-//! permissions of its manifest (ask the user first); --out only writes the finished page.
+//! permissions of its manifest, --allow-near the way to programs on this PC and devices at home
+//! (near.rs; ask the user first); --out only writes the finished page.
 //! Nothing of the widget runs during the installation.
 use crate::NO_WINDOW;
 use anyhow::{bail, Context, Result};
 use regex::{Captures, Regex};
 use serde_json::{json, Map, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Write};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -35,8 +36,30 @@ struct Options {
     set: Map<String, Value>,
     config: Option<PathBuf>,
     out: Option<PathBuf>,
-    files: bool,
+    access: Access,
     check: bool,
+}
+
+/// What the user has allowed beyond the plugins and sites
+#[derive(Clone, Copy, Default)]
+pub struct Access {
+    pub files: bool,
+    pub near: bool,
+}
+
+/// Programs on this PC and devices at home that a widget talks to
+#[derive(Default)]
+struct Near {
+    pc: bool,
+    home: bool,
+    /// as far as the widget names them; often it is a setting
+    ports: BTreeSet<u16>,
+}
+
+impl Near {
+    fn places(&self) -> Vec<&'static str> {
+        [(self.pc, "pc"), (self.home, "home")].into_iter().filter(|(on, _)| *on).map(|(_, p)| p).collect()
+    }
 }
 
 pub fn run(args: &[&str]) -> i32 {
@@ -76,7 +99,8 @@ fn options(args: &[&str]) -> Result<Options> {
             }
             "--config" => o.config = Some(value()?.into()),
             "--out" => o.out = Some(value()?.into()),
-            "--allow-files" => o.files = true,
+            "--allow-files" => o.access.files = true,
+            "--allow-near" => o.access.near = true,
             "--check" => o.check = true,
             _ => bail!("{a} ?"),
         }
@@ -88,21 +112,21 @@ fn install(o: Options) -> Result<String> {
     let files = read(&o.source)?;
     let w = Widget::new(files)?;
     if o.check {
-        return Ok(w.about());
+        return Ok(w.about(true));
     }
-    let key = if o.out.is_some() { None } else { Some(w.grant(&crate::dir().join("widgets.json"), o.files)?) };
+    let key = if o.out.is_some() { None } else { Some(w.grant(&crate::dir().join("widgets.json"), o.access)?) };
     let (state, language) = (state().unwrap_or_default(), if russian() { "ru" } else { "en" });
     let html = w.page(key.as_deref(), &o.set, &state, language);
     if let Some(out) = o.out {
         std::fs::write(out, html)?;
-        return Ok(w.about());
+        return Ok(w.about(false));
     }
     let ours = o.config.is_none();
     edit(&o.config.unwrap_or_else(config), |cfg| add_page(cfg, &w.id, &w.name, html))?;
     if ours {
         keep(&o.source, &page_id(&w.id))?;
     }
-    Ok(w.about())
+    Ok(w.about(false))
 }
 
 /// The package of an installed widget, for renew().
@@ -144,13 +168,40 @@ pub fn renew() {
             crate::link::log(&format!("widget {page} is from an older version, its package is not here"));
             continue;
         }
-        let files = granted.as_object().into_iter().flatten()
-            .any(|(_, g)| page_id(g["id"].as_str().unwrap_or("")) == page && g["files"].as_array().is_some_and(|f| !f.is_empty()));
-        match put(&file, files) {
+        match put(&file, allowed(&granted, page)) {
             Ok(_) => crate::link::log(&format!("widget {page} renewed")),
             Err(e) => crate::link::log(&format!("widget {page} not renewed: {e:#}")),
         }
     }
+}
+
+/// What `widgets.json` grants to the widget of this page.
+fn allowed(granted: &Value, page: &str) -> Access {
+    let has = |what: &str| {
+        granted.as_object().into_iter().flatten().any(|(_, g)| page_id(g["id"].as_str().unwrap_or("")) == page && g[what].as_array().is_some_and(|f| !f.is_empty()))
+    };
+    Access { files: has("files"), near: has("near") }
+}
+
+/// Gives or takes a permission later.
+pub fn access(page: &str, access: Access) -> Result<()> {
+    let file = package(page);
+    if !page.starts_with("icue-") || !file.is_file() {
+        bail!("{}", say("Добавьте файл виджета ещё раз", "Add the file of the widget once more"));
+    }
+    put(&file, access).map(|_| ())
+}
+
+/// A picture for a setting of the type media-selector; its value is made by the window.
+pub fn media(page: &str, property: &str, kind: &str, body: &[u8]) -> Result<String> {
+    let mut cfg = load(&config())?;
+    let p = cfg["pages"].as_array_mut().into_iter().flatten().find(|p| p["id"] == page).context("no such widget")?;
+    let d = html_of(p).and_then(|h| data_of(h.as_str()?)).context("this widget has to be installed again")?.1;
+    if !d["properties"].as_array().into_iter().flatten().any(|p| p["name"] == property && p["type"] == "media-selector") {
+        bail!("the widget has no picture {property:?}");
+    }
+    let id = d["uniqueId"].as_str().and_then(|u| u.strip_prefix("tableston-")).filter(|i| rx("^[a-z0-9.-]{1,100}$").is_match(i)).context("bad id")?;
+    crate::host::keep_media(id, property, &kind.to_ascii_lowercase(), body)
 }
 
 fn config() -> PathBuf {
@@ -167,17 +218,17 @@ fn script_json(v: &Value) -> String {
 /// What a package is and wants, before the user decides.
 pub fn look(file: &Path) -> Result<Value> {
     let w = Widget::new(read(file)?)?;
-    let about: Vec<String> = w.about().lines().map(|l| l.strip_prefix("files: ").unwrap_or(l).to_string()).collect();
-    Ok(json!({ "about": about.join("\n"), "files": !w.paths().is_empty() }))
+    let about: Vec<String> = w.about(true).lines().map(|l| l.strip_prefix("files: ").or_else(|| l.strip_prefix("near: ")).unwrap_or(l).to_string()).collect();
+    Ok(json!({ "about": about.join("\n"), "files": !w.paths().is_empty(), "near": !w.near().places().is_empty() }))
 }
 
 /// Installs or renews a widget; what the user has set stays. Returns its page.
-pub fn put(file: &Path, allow_files: bool) -> Result<String> {
+pub fn put(file: &Path, access: Access) -> Result<String> {
     let w = Widget::new(read(file)?)?;
     let page = page_id(&w.id);
     let old = all()?.as_array().into_iter().flatten().find(|o| o["page"] == page.as_str()).map(|o| o["settings"].clone());
     let set = old.and_then(|s| s.as_object().cloned()).unwrap_or_default();
-    install(Options { source: file.into(), files: allow_files, set, ..Options::default() })?;
+    install(Options { source: file.into(), access, set, ..Options::default() })?;
     Ok(page)
 }
 
@@ -201,13 +252,16 @@ fn load(config: &Path) -> Result<Value> {
 /// All installed widgets with their settings.
 pub fn all() -> Result<Value> {
     let mut cfg = load(&config())?;
+    let granted = load(&crate::dir().join("widgets.json")).unwrap_or(Value::Null);
     let mut out = Vec::new();
     for p in cfg["pages"].as_array_mut().into_iter().flatten() {
         if !p["id"].as_str().is_some_and(|i| i.starts_with("icue-")) {
             continue;
         }
         let Some((d, old)) = html_of(p).and_then(|h| h.as_str()).and_then(|h| data_of(h).map(|(_, d)| { let old = is_old(h, &d); (d, old) })) else { continue };
+        let has = allowed(&granted, p["id"].as_str().unwrap_or(""));
         out.push(json!({
+            "wants": d["wants"], "access": { "files": has.files, "near": has.near },
             "page": p["id"], "title": p["title"], "enabled": p["enabled"], "properties": d["properties"], "settings": d["settings"],
             "translations": d["translations"], "modules": d["modules"], "groups": d["groups"], "old": old,
         }));
@@ -362,7 +416,7 @@ fn rx(s: &str) -> Regex {
     Regex::new(s).expect("constant pattern")
 }
 
-fn content_type(name: &str) -> &'static str {
+pub fn content_type(name: &str) -> &'static str {
     match name.rsplit_once('.').map_or(String::new(), |(_, e)| e.to_lowercase()).as_str() {
         "svg" => "image/svg+xml",
         "png" => "image/png",
@@ -370,6 +424,8 @@ fn content_type(name: &str) -> &'static str {
         "gif" => "image/gif",
         "webp" => "image/webp",
         "ico" => "image/x-icon",
+        "bmp" => "image/bmp",
+        "avif" => "image/avif",
         "woff" => "font/woff",
         "woff2" => "font/woff2",
         "ttf" => "font/ttf",
@@ -503,7 +559,7 @@ impl Widget {
             .filter(|a| a.get("name").is_some_and(|n| n == "x-icue-property") && a.get("content").is_some_and(|c| rx("^[A-Za-z_][0-9A-Za-z_]*$").is_match(c)))
             .map(|a| {
                 let mut p = Map::new();
-                for (to, from) in [("name", "content"), ("type", "data-type"), ("label", "data-label"), ("default", "data-default"), ("values", "data-values"), ("min", "data-min"), ("max", "data-max"), ("step", "data-step")] {
+                for (to, from) in [("name", "content"), ("type", "data-type"), ("label", "data-label"), ("default", "data-default"), ("values", "data-values"), ("min", "data-min"), ("max", "data-max"), ("step", "data-step"), ("filters", "data-filters")] {
                     if let Some(v) = a.get(from) {
                         p.insert(to.into(), v.as_str().into());
                     }
@@ -561,6 +617,12 @@ impl Widget {
         let html = self.text("index.html");
         let properties = self.properties(&html);
 
+        // The rules some authors give their page know nothing of our service and of scripts that
+        // stand inside of the page. The frame without an origin and the permissions stay.
+        let html = rx(r#"(?i)<meta\b(?:[^>"']|"[^"]*"|'[^']*')*>"#).replace_all(&html, |c: &Captures| {
+            let ours = !attributes(&c[0]).get("http-equiv").is_some_and(|h| h.eq_ignore_ascii_case("content-security-policy"));
+            if ours { c[0].to_string() } else { String::new() }
+        });
         let html = rx(r#"(?i)<link\b(?:[^>"']|"[^"]*"|'[^']*')*>"#).replace_all(&html, |c: &Captures| {
             let a = attributes(&c[0]);
             let rel = a.get("rel").map(|r| r.to_lowercase()).unwrap_or_default();
@@ -572,6 +634,8 @@ impl Widget {
                 None => c[0].to_string(),
             }
         });
+        // scripts that wait for the whole page: inside of it nothing waits, so they go to its end
+        let waiting = std::cell::RefCell::new(String::new());
         let html = rx(r#"(?is)<script\b((?:[^>"']|"[^"]*"|'[^']*')*)>(.*?)</script>"#).replace_all(&html, |c: &Captures| {
             let a = attributes(&c[1]);
             match a.get("src").and_then(|s| self.find(s, "")) {
@@ -581,11 +645,19 @@ impl Widget {
                         return start_module(&k);
                     }
                     let kind = if module { " type=\"module\"" } else { "" };
-                    format!("<script{kind}>{}</script>", harmless(&self.text(&k)))
+                    let script = format!("<script{kind}>{}</script>", harmless(&self.text(&k)));
+                    let words = rx(r#"=\s*(?:"[^"]*"|'[^']*')"#).replace_all(&c[1], " ").to_ascii_lowercase();
+                    if module || !words.split_whitespace().any(|w| w == "defer") {
+                        return script;
+                    }
+                    *waiting.borrow_mut() += &script;
+                    String::new()
                 }
                 None => c[0].to_string(),
             }
         });
+        let end = html.to_ascii_lowercase().rfind("</body>").unwrap_or(html.len());
+        let html = format!("{}{}{}", &html[..end], waiting.borrow(), &html[end..]);
         // pictures and media written directly in the markup, outside of scripts and styles
         let link = rx(r#"(?i)\b(src|href|poster)\s*=\s*(?:"([^"']+)"|'([^"']+)')"#);
         let markup = |part: &str| {
@@ -620,6 +692,7 @@ impl Widget {
             "uniqueId": format!("tableston-{}", self.id), "language": language, "properties": properties, "settings": set,
             "translations": translations, "modules": self.modules(), "groups": self.groups(&self.text("index.html")), "files": files, "plugins": self.wanted,
             "state": { "pc": state["pc"], "media": state["media"] }, "format": FORMAT,
+            "wants": { "files": !self.paths().is_empty(), "near": !self.near().places().is_empty() },
         });
         if let Some(k) = key {
             w["key"] = k.into();
@@ -638,15 +711,70 @@ impl Widget {
         self.manifest["permissions"].as_array().into_iter().flatten()
     }
 
-    /// Files the widget wants to watch
+    /// Widgets made before iCUE 5.47 name no permissions: they could do everything.
+    fn is_silent(&self) -> bool {
+        self.manifest["permissions"].is_null()
+    }
+
+    /// Files the widget wants to read
     fn paths(&self) -> Vec<Value> {
+        if self.is_silent() {
+            // a file it reads stands in its settings
+            let html = self.text("index.html");
+            let file = rx(r#"^['"]?([A-Za-z]:[\\/][^'"*?<>|]+\.\w{1,5})['"]?$"#);
+            return self.properties(&html).iter()
+                .filter_map(|p| Some(json!({ "type": "file", "path": file.captures(p["default"].as_str()?)?[1].replace("\\\\", "/") })))
+                .collect();
+        }
         let named = |p: &&Value| matches!(p["type"].as_str(), Some("file" | "folder")) && p["path"].is_string();
         self.permissions().filter(named).map(|p| json!({ "type": p["type"], "path": p["path"] })).collect()
     }
 
+    fn domains(&self) -> impl Iterator<Item = &str> {
+        self.permissions().filter(|p| p["type"] == "url").filter_map(|p| p["domain"].as_str())
+    }
+
     /// Domains the widget wants to read (web.rs)
     fn sites(&self) -> Vec<&str> {
-        self.permissions().filter(|p| p["type"] == "url").filter_map(|p| p["domain"].as_str()).collect()
+        if self.is_silent() { vec!["any"] } else { self.domains().filter(|d| here(d).is_none()).collect() }
+    }
+
+    /// Programs on this PC and devices at home (near.rs), from the manifest, the code and the settings.
+    fn near(&self) -> Near {
+        let mut out = Near::default();
+        let mut found = |host: &str, port: Option<u16>| match here(host) {
+            Some("pc") => {
+                out.pc = true;
+                out.ports.extend(port);
+            }
+            Some(_) => out.home = true,
+            None => {}
+        };
+        for p in self.permissions().filter(|p| p["type"] == "url") {
+            found(p["domain"].as_str().unwrap_or(""), p["port"].as_u64().and_then(|n| n.try_into().ok()));
+        }
+        // a widget that names its permissions, but none of these, would not get there in iCUE either
+        if !self.is_silent() && !self.domains().any(|d| d == "any" || here(d).is_some()) {
+            return out;
+        }
+        let link = rx(r"(?i)\b(?:http|ws)://(localhost|\[::1\]|(?:\d{1,3}\.){3}\d{1,3}|(?:192\.168|10)\.)(?::(\d{2,5}))?");
+        for (name, bytes) in &self.files {
+            if name == "index.html" || name.ends_with(".js") || name.ends_with(".mjs") {
+                for c in link.captures_iter(&text(bytes)) {
+                    found(&c[1], c.get(2).and_then(|m| m.as_str().parse().ok()));
+                }
+            }
+        }
+        let settings = self.properties(&self.text("index.html"));
+        let default = |p: &Value| p["default"].as_str().unwrap_or("").trim_matches(['\'', '"', ' ']).to_string();
+        for p in &settings {
+            found(&default(p), None);
+        }
+        if out.pc {
+            let port = |p: &Value| p["name"].as_str()?.to_ascii_lowercase().ends_with("port").then(|| default(p).parse::<u16>().ok())?;
+            out.ports.extend(settings.iter().filter_map(port));
+        }
+        out
     }
 
     /// The author's order of the settings: [{ title, info, properties }]
@@ -659,7 +787,7 @@ impl Widget {
     }
 
     /// Entry in widgets.json, which the bridge checks. A widget keeps its key when installed again.
-    fn grant(&self, file: &Path, files: bool) -> Result<String> {
+    fn grant(&self, file: &Path, access: Access) -> Result<String> {
         let mut all: Map<String, Value> = match std::fs::read_to_string(file) {
             Ok(t) => serde_json::from_str(t.trim_start_matches('\u{feff}')).with_context(|| file.display().to_string())?,
             Err(_) => Map::new(),
@@ -673,13 +801,18 @@ impl Widget {
             }
         };
         let plugins: Vec<&String> = self.wanted.iter().filter(|n| KNOWN.contains(&n.as_str())).collect();
-        all.insert(key.clone(), json!({ "id": self.id, "plugins": plugins, "files": if files { self.paths() } else { Vec::new() }, "sites": self.sites() }));
+        all.insert(key.clone(), json!({
+            "id": self.id, "plugins": plugins, "sites": self.sites(),
+            "files": if access.files { self.paths() } else { Vec::new() },
+            "near": if access.near { self.near().places() } else { Vec::new() },
+        }));
         std::fs::write(file, serde_json::to_string_pretty(&all)?)?;
         Ok(key)
     }
 
-    /// For the question before the installation; "files:" marks what --allow-files would grant.
-    fn about(&self) -> String {
+    /// For the question before the installation; "files:" marks what --allow-files would grant,
+    /// "near:" the same for --allow-near. `look`: is the program it needs running?
+    fn about(&self, look: bool) -> String {
         let m = |k: &str| self.manifest[k].as_str().unwrap_or("?");
         let mut out = vec![format!("{} {}", self.name, m("version")), format!("{}: {}", say("Автор", "Author"), m("author"))];
         for n in &self.wanted {
@@ -689,17 +822,57 @@ impl Widget {
                 out.push(format!("{n}: {}", say("не поддерживается", "not supported")));
             }
         }
+        let near = self.near();
+        if near.pc {
+            let ports: Vec<String> = near.ports.iter().map(|p| match look {
+                true if crate::near::alive(*p) => format!("{p} ({})", say("отвечает", "answers")),
+                true => format!("{p} ({})", say("сейчас не отвечает", "does not answer now")),
+                false => p.to_string(),
+            }).collect();
+            let ports = if ports.is_empty() { String::new() } else { format!(", {} {}", say("порт", "port"), ports.join(", ")) };
+            out.push(format!("near: {}{ports}", say("Работает с другой программой на этом ПК", "Works with another program on this PC")));
+        }
+        if near.home {
+            out.push(format!("near: {}", say("Подключается к устройству в домашней сети", "Connects to a device in the home network")));
+        }
+        for p in self.paths().iter().filter(|_| self.is_silent()) {
+            out.push(format!("files: {}: {}", say("Хочет читать", "Wants to read"), p["path"].as_str().unwrap_or("")));
+        }
+        if self.is_silent() {
+            out.push(say("Разрешений не называет: может читать любые сайты", "Names no permissions: may read any site").into());
+        }
         for p in self.permissions() {
             match (p["type"].as_str(), p["path"].as_str(), p["domain"].as_str()) {
                 (Some("file" | "folder"), Some(path), _) => out.push(format!("files: {}: {path}", say("Хочет читать", "Wants to read"))),
                 (Some("url"), _, Some("any")) => out.push(say("Сеть: любые сайты", "Network: any site").into()),
+                (Some("url"), _, Some(d)) if here(d).is_some() => {}
                 (Some("url"), _, Some(d)) => out.push(format!("{}: {d}", say("Сеть", "Network"))),
-                (Some(t), ..) => out.push(format!("{}: {t}", say("Просит", "Asks for"))),
+                (Some(t), ..) => {
+                    let t = match t {
+                        "speaker" => say("звук", "sound"),
+                        "microphone" => say("микрофон", "microphone"),
+                        "camera" => say("камера", "camera"),
+                        t => t,
+                    };
+                    out.push(format!("{}: {t}", say("Просит", "Asks for")));
+                }
                 _ => {}
             }
         }
         out.join("\n")
     }
+}
+
+/// "pc" or "home" for a host that is not in the internet
+fn here(host: &str) -> Option<&'static str> {
+    let host = host.trim_matches(['[', ']']);
+    if host.eq_ignore_ascii_case("localhost") {
+        return Some("pc");
+    }
+    if host == "192.168." || host == "10." {
+        return Some("home"); // the beginning of an address that the script completes
+    }
+    crate::near::place(host.parse().ok()?)
 }
 
 fn text(b: &[u8]) -> String {
@@ -808,13 +981,40 @@ mod tests {
         let file = std::env::temp_dir().join(format!("tableston-widgets-{}.json", std::process::id()));
         let _ = std::fs::remove_file(&file);
         let w = sample();
-        let key = w.grant(&file, false).unwrap();
+        let key = w.grant(&file, Access::default()).unwrap();
         let entry = |k: &str| serde_json::from_str::<Value>(&std::fs::read_to_string(&file).unwrap()).unwrap()[k].clone();
-        assert_eq!(entry(&key), json!({ "id": "a.b", "plugins": ["Linkprovider"], "files": [], "sites": ["any"] }));
-        assert_eq!(w.grant(&file, true).unwrap(), key, "the key stays");
+        assert_eq!(entry(&key), json!({ "id": "a.b", "plugins": ["Linkprovider"], "files": [], "sites": ["any"], "near": [] }));
+        assert_eq!(w.grant(&file, Access { files: true, near: true }).unwrap(), key, "the key stays");
         assert_eq!(entry(&key)["files"], json!([{ "type": "file", "path": "<Temp>/x" }]));
         std::fs::remove_file(&file).unwrap();
-        assert!(w.about().lines().any(|l| l.starts_with("files: ") && l.ends_with("<Temp>/x")));
+        assert!(w.about(false).lines().any(|l| l.starts_with("files: ") && l.ends_with("<Temp>/x")));
+    }
+
+    #[test]
+    fn deferred_scripts_wait_and_rules_of_the_author_go() {
+        let mut w = sample();
+        w.files.insert("js/defer.js".into(), b"last()".to_vec());
+        w.files.insert("index.html".into(), br#"<head><meta http-equiv="Content-Security-Policy" content="script-src 'self'"><meta charset="utf-8"><script defer="defer" src="js/a.js"></script><script src="js/defer.js"></script></head><body><b></b></body>"#.to_vec());
+        let h = w.page(None, &Map::new(), &Value::Null, "ru");
+        assert!(!h.contains("Content-Security-Policy") && h.contains(r#"<meta charset="utf-8">"#));
+        assert!(h.contains("<script>last()</script></head>") && h.ends_with(r"<b></b><script>let s = '<\/script>';</script></body>"));
+    }
+
+    #[test]
+    fn programs_and_devices_are_found() {
+        let near = |manifest: &str, html: &str| {
+            let mut w = sample();
+            w.manifest = serde_json::from_str(manifest).unwrap();
+            w.files.insert("index.html".into(), html.as_bytes().to_vec());
+            let n = w.near();
+            (n.places().join("+"), n.ports.into_iter().collect::<Vec<_>>(), w.sites().join("+"))
+        };
+        let host = r#"<meta name="x-icue-property" content="appHost" data-default="'localhost'"><meta name="x-icue-property" content="appPort" data-default="'59129'">"#;
+        assert_eq!(near("{}", host), ("pc".into(), vec![59129], "any".into()));
+        assert_eq!(near(r#"{"permissions":[{"type":"url","domain":"127.0.0.1","port":43830},{"type":"url","domain":"a.b"}]}"#, ""), ("pc".into(), vec![43830], "a.b".into()));
+        assert_eq!(near(r#"{"permissions":[{"type":"url","domain":"any"}]}"#, "<script>u = 'ws://192.168.' + x</script>"), ("home".into(), vec![], "any".into()));
+        assert_eq!(near(r#"{"permissions":[{"type":"url","domain":"a.b"}]}"#, "<script>u = 'http://localhost:1234'</script>"), (String::new(), vec![], "a.b".into()));
+        assert_eq!(near("{}", "<script>u = 'http://www.w3.org http://1.1.1.1'</script>").0, "");
     }
 
     #[test]

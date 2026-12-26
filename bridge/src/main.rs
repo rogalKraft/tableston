@@ -11,6 +11,7 @@ mod dictation;
 mod facts;
 mod host;
 mod keys;
+mod near;
 mod language;
 mod link;
 mod settings;

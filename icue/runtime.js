@@ -122,7 +122,31 @@
       }
     };
   }
+  // 127.0.0.1 is the tablet here, the program a widget looks for runs on the PC. So requests to this
+  // PC, to devices at home and to files go through the PC, if the user has allowed it (near.rs, host.rs).
+  const NEAR = /^(localhost|127(\.\d+){3}|\[::1\]|10(\.\d+){3}|192\.168(\.\d+){2}|172\.(1[6-9]|2\d|3[01])(\.\d+){2}|[\w-]+(\.local)?)$/i;
+  const viaPc = (address) => {
+    let u;
+    try { u = new URL(address instanceof URL ? address.href : String(address)); } catch { return null; }
+    if (!W.key || u.host === HOST) return null;
+    if (u.protocol === 'file:') return `http://${HOST}/file?t=${W.key}&p=${encodeURIComponent(decodeURIComponent(u.pathname).replace(/^\/(?=[a-z]:)/i, ''))}`;
+    if (!/^(http|ws):$/.test(u.protocol) || !NEAR.test(u.hostname)) return null;
+    u.hash = '';
+    return `${u.protocol}//${HOST}/near?t=${W.key}&u=${encodeURIComponent(u.href)}`;
+  };
+  const place = (address) => local(address instanceof URL ? address.href : String(address)) ?? viaPc(address);
+  for (const name of ['WebSocket', 'EventSource']) {
+    const Real = window[name];
+    window[name] = { [name]: class extends Real { constructor(url, ...rest) { super(viaPc(url) ?? url, ...rest); } } }[name];
+  }
   const realFetch = window.fetch;
+  const nearFetch = async (to, input, init) => {
+    const from = input instanceof Request ? { method: input.method, headers: input.headers, signal: input.signal, body: /^(GET|HEAD)$/.test(input.method) ? undefined : await input.arrayBuffer() } : {};
+    const r = await realFetch(to, { ...from, ...init, credentials: 'omit', mode: 'cors' });
+    if (r.status !== 599) return r;
+    console.warn(await r.text());
+    throw new TypeError('Failed to fetch');
+  };
   // iCUE lets widgets read any site, a page may only when the site agrees. When it does not, the PC
   // fetches it, within the permissions of the widget (bridge/src/web.rs).
   const byThePc = async (input, init, failed) => {
@@ -137,18 +161,20 @@
     return r;
   };
   window.fetch = (input, init) => {
-    const own = local(typeof input === 'string' ? input : input?.url);
+    const from = input instanceof Request ? input.url : input;
+    const own = local(from), to = own ? null : viaPc(from);
+    if (to) return nearFetch(to, input, init);
     return own ? realFetch(own, init) : realFetch(input, init).catch((e) => byThePc(input, init, e));
   };
   const realOpen = XMLHttpRequest.prototype.open;
-  XMLHttpRequest.prototype.open = function (method, url, ...rest) { return realOpen.call(this, method, local(String(url)) ?? url, ...rest); };
+  XMLHttpRequest.prototype.open = function (method, url, ...rest) { return realOpen.call(this, method, place(url) ?? url, ...rest); };
   for (const [type, attr] of [[HTMLImageElement, 'src'], [HTMLMediaElement, 'src'], [HTMLScriptElement, 'src'], [HTMLLinkElement, 'href']]) {
     const d = Object.getOwnPropertyDescriptor(type.prototype, attr);
-    Object.defineProperty(type.prototype, attr, { ...d, set(v) { d.set.call(this, local(String(v)) ?? v); } });
+    Object.defineProperty(type.prototype, attr, { ...d, set(v) { d.set.call(this, place(v) ?? v); } });
   }
   const realSet = Element.prototype.setAttribute;
   Element.prototype.setAttribute = function (name, value) {
-    return realSet.call(this, name, (/^(src|href)$/i.test(name) && local(String(value))) || value);
+    return realSet.call(this, name, (/^src$/i.test(name) ? place(value) : /^href$/i.test(name) && local(String(value))) || value);
   };
 
   // --- Sensors ----------------------------------------------------------------------
@@ -316,6 +342,17 @@
     if (source == null) return undefined;
     try { return new Function('tr', 'return (' + source + ')')(text); } catch (e) { return source; } // plain text without quotes
   };
+  // A picture from the settings: [name on the PC, width, height]. It fills the widget; the author's
+  // code multiplies the scale with the one that makes the picture just fit.
+  const picture = (v) => {
+    if (!Array.isArray(v) || !W.key) return undefined;
+    const [name, w, h] = v;
+    const fit = () => { const a = innerWidth / w, b = innerHeight / h; return [Math.min(a, b), Math.max(a, b)]; };
+    return { pathToAsset: `http://${HOST}/media?t=${W.key}&n=${name}`, baseWidth: w, baseHeight: h, angle: 0,
+      get scale() { const [a, b] = fit(); return b / a; },
+      get positionX() { const [a, b] = fit(); return (innerWidth - w * b) / 2 / a; },
+      get positionY() { const [a, b] = fit(); return (innerHeight - h * b) / 2 / a; } };
+  };
   for (const p of W.properties) {
     let v = Object.prototype.hasOwnProperty.call(W.settings, p.name) ? W.settings[p.name] : evaluate(p.default);
     if (v === undefined) {
@@ -329,6 +366,7 @@
     }
     // the default of this control is one sensor, its value a list with colours
     if (p.type === 'sensors-factory' && !Array.isArray(v)) v = v ? [{ sensorId: v, color: '#f0a060' }] : [];
+    if (p.type === 'media-selector') v = picture(v);
     if (v !== undefined) window[p.name] = v; // media-selector without a file stays undefined, as in iCUE
   }
 

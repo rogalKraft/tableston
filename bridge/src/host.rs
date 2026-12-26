@@ -22,6 +22,7 @@ pub const PORT: u16 = 8768;
 const PANEL: &str = "127.0.0.1:18765";
 const MAX_TEXT: u64 = 1 << 20;
 const MAX_STORE: usize = 5 << 20;
+const MAX_FILE: u64 = 64 << 20;
 const MAX_WATCHES: usize = 32;
 
 #[derive(Deserialize, Clone, Default)]
@@ -35,6 +36,9 @@ struct Widget {
     /// domains the widget may read through us
     #[serde(default)]
     sites: Vec<String>,
+    /// "pc", "home": where near.rs may connect to for it
+    #[serde(default)]
+    near: Vec<String>,
 }
 
 #[derive(Deserialize, Clone)]
@@ -81,7 +85,7 @@ pub async fn run() {
 
 async fn serve(mut s: TcpStream, rx: watch::Receiver<Facts>) -> Result<()> {
     let _ = s.set_nodelay(true);
-    let head = tokio::time::timeout(Duration::from_secs(5), head(&s)).await.context("no request")??;
+    let (head, size) = tokio::time::timeout(Duration::from_secs(5), head(&s)).await.context("no request")??;
     let target = head.lines().next().and_then(|l| l.split(' ').nth(1)).unwrap_or("").to_string();
     let (path, query) = target.split_once('?').unwrap_or((&target, ""));
     let (key, rest) = query.split_once('&').unwrap_or((query, ""));
@@ -89,6 +93,10 @@ async fn serve(mut s: TcpStream, rx: watch::Receiver<Facts>) -> Result<()> {
     let Some(widget) = widget else {
         return answer(&mut s, "403 Forbidden", "{}").await;
     };
+    if path == "/near" {
+        let url = rest.strip_prefix("u=").and_then(decode).unwrap_or_default();
+        return crate::near::relay(s, &head, size, &url, &widget.near).await;
+    }
     if head.to_ascii_lowercase().contains("upgrade: websocket") {
         let limits = WebSocketConfig::default().max_message_size(Some(MAX_STORE + 4096)).max_frame_size(Some(MAX_STORE + 4096));
         let ws = tokio_tungstenite::accept_async_with_config(s, Some(limits)).await?;
@@ -105,6 +113,20 @@ async fn serve(mut s: TcpStream, rx: watch::Receiver<Facts>) -> Result<()> {
             Err(e) => reply(&mut s, "599 Not Fetched", "text/plain", format!("{e:#}").as_bytes()).await,
         };
     }
+    if path == "/file" {
+        let page = rest.strip_prefix("p=").and_then(decode).and_then(|p| file(&widget.files, &p));
+        return match page {
+            Some((kind, body)) => reply(&mut s, "200 OK", kind, &body).await,
+            None => reply(&mut s, "404 Not Found", "text/plain", b"").await,
+        };
+    }
+    if path == "/media" {
+        let file = rest.strip_prefix("n=").and_then(|n| media_path(&widget.id, n));
+        return match file.and_then(|f| Some((crate::widget::content_type(f.to_str()?), std::fs::read(&f).ok()?))) {
+            Some((kind, body)) => reply(&mut s, "200 OK", kind, &body).await,
+            None => reply(&mut s, "404 Not Found", "text/plain", b"").await,
+        };
+    }
     if path != "/state" {
         return answer(&mut s, "404 Not Found", "{}").await;
     }
@@ -114,7 +136,8 @@ async fn serve(mut s: TcpStream, rx: watch::Receiver<Facts>) -> Result<()> {
 }
 
 /// Looks at the request without taking it: the WebSocket library wants to read it itself.
-async fn head(s: &TcpStream) -> Result<String> {
+/// Its text and its size in the socket.
+async fn head(s: &TcpStream) -> Result<(String, usize)> {
     let mut buf = vec![0u8; 8192];
     loop {
         let n = s.peek(&mut buf).await?;
@@ -122,7 +145,7 @@ async fn head(s: &TcpStream) -> Result<String> {
             bail!("closed");
         }
         if let Some(end) = buf[..n].windows(4).position(|w| w == b"\r\n\r\n") {
-            return Ok(String::from_utf8_lossy(&buf[..end]).into_owned());
+            return Ok((String::from_utf8_lossy(&buf[..end]).into_owned(), end + 4));
         }
         if n == buf.len() {
             bail!("request too long");
@@ -260,7 +283,38 @@ fn store_path(id: &str) -> PathBuf {
 pub fn forget(id: &str) {
     if id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || ".-".contains(c)) {
         let _ = std::fs::remove_file(store_path(id));
+        let _ = std::fs::remove_dir_all(media_folder(id));
     }
+}
+
+/// Pictures the user has chosen in the settings of a widget
+fn media_folder(id: &str) -> PathBuf {
+    crate::dir().join("widget-media").join(id)
+}
+
+fn media_path(id: &str, name: &str) -> Option<PathBuf> {
+    let good = name.len() <= 200 && !name.starts_with('.') && !name.contains("..") && name.bytes().all(|b| b.is_ascii_alphanumeric() || b"_-.".contains(&b));
+    good.then(|| media_folder(id).join(name))
+}
+
+/// Replaces the picture of the setting `property`; the name under which runtime.js asks for it.
+pub fn keep_media(id: &str, property: &str, kind: &str, body: &[u8]) -> Result<String> {
+    if !["png", "jpg", "jpeg", "gif", "webp", "bmp", "svg", "mp4", "webm"].contains(&kind) {
+        bail!("not a picture or video: {kind}");
+    }
+    let folder = media_folder(id);
+    std::fs::create_dir_all(&folder)?;
+    let mut r = [0u8; 8];
+    getrandom::getrandom(&mut r).map_err(|e| anyhow::anyhow!("random: {e}"))?;
+    let name = format!("{property}-{}.{kind}", crate::hex(&r));
+    std::fs::write(media_path(id, &name).context("bad name")?, body)?;
+    for old in std::fs::read_dir(&folder)?.flatten() {
+        let n = old.file_name().to_string_lossy().into_owned();
+        if n != name && n.rsplit_once('-').is_some_and(|(p, _)| p == property) {
+            let _ = std::fs::remove_file(old.path());
+        }
+    }
+    Ok(name)
 }
 
 fn load(id: &str) -> Map<String, Value> {
@@ -402,6 +456,27 @@ fn permitted(allowed: &[Allowed], p: &Path) -> bool {
     })
 }
 
+/// What a widget gets for a file:/// address: the file, or the list of a folder the way Chromium
+/// shows it, which is what widgets take apart.
+fn file(allowed: &[Allowed], path: &str) -> Option<(&'static str, Vec<u8>)> {
+    let may = |p: &Path| real(p).filter(|r| permitted(allowed, r));
+    let p = may(&expand(path)?)?;
+    if p.is_file() {
+        let small = std::fs::metadata(&p).is_ok_and(|m| m.len() <= MAX_FILE);
+        return small.then(|| std::fs::read(&p).ok()).flatten().map(|b| (crate::widget::content_type(&p.to_string_lossy()), b));
+    }
+    let mut out = String::from("<!DOCTYPE html><meta charset=\"utf-8\">\n");
+    for e in std::fs::read_dir(&p).ok()?.flatten().take(5000) {
+        let Some(m) = may(&e.path()).and_then(|r| std::fs::metadata(r).ok()) else { continue };
+        let name = e.file_name().to_string_lossy().into_owned();
+        let url: String = name.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { char::from(b).to_string() } else { format!("%{b:02X}") }).collect();
+        let at = m.modified().ok().and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
+        let row = json!([name, url, u8::from(m.is_dir()), m.len(), "", at, ""]).to_string().replace('<', "\\u003c");
+        out += &format!("<script>addRow({});</script>\n", &row[1..row.len() - 1]);
+    }
+    Some(("text/html; charset=utf-8", out.into_bytes()))
+}
+
 type Stamp = (SystemTime, u64);
 
 enum Seen {
@@ -515,6 +590,23 @@ mod tests {
     }
 
     #[test]
+    fn pictures_have_harmless_names() {
+        assert!(media_path("a.b", "bg-0f.png").unwrap().ends_with(r"widget-media\a.b\bg-0f.png"));
+        for bad in ["../x.png", "a/b.png", r"a\b.png", ".x", "c:x", "a..b"] {
+            assert_eq!(media_path("a.b", bad), None, "{bad}");
+        }
+        assert!(keep_media("a.b", "bg", "exe", b"").is_err());
+    }
+
+    /// The service of the widgets for a few minutes, for trying widgets in a browser:
+    /// `cargo test --bin tableston-bridge widgets_for_a_while -- --ignored` with a LOCALAPPDATA of its own
+    #[tokio::test]
+    #[ignore]
+    async fn widgets_for_a_while() {
+        let _ = tokio::time::timeout(Duration::from_secs(600), run()).await;
+    }
+
+    #[test]
     fn a_widget_reads_only_what_it_may() {
         let root = std::env::temp_dir().join(format!("tableston-test-{}", std::process::id()));
         std::fs::create_dir_all(root.join("mine")).unwrap();
@@ -530,6 +622,12 @@ mod tests {
         assert!(w.add(&format!("{{Temp}}/{name}/MINE/a.txt")));
         assert!(w.add(&format!("{{Temp}}/{name}/mine")));
         assert!(w.poll().is_empty());
+
+        let at = |p: &str| file(&allowed, &std::env::temp_dir().join(&name).join(p).to_string_lossy());
+        assert_eq!(at("mine/a.txt").unwrap().1, b"one\ntwo");
+        assert!(at("secret.txt").is_none() && at("mine/../secret.txt").is_none() && at("").is_none());
+        let list = String::from_utf8(at("mine").unwrap().1).unwrap();
+        assert!(list.contains(r#"<script>addRow("a.txt","a.txt",0,7,"","#), "{list}");
 
         std::fs::write(root.join("mine").join("a.txt"), "one\nthree!").unwrap();
         std::fs::write(root.join("mine").join("b.txt"), "new").unwrap();

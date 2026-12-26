@@ -54,8 +54,8 @@ small { font-size: 13px; }
 .value, output { font-variant-numeric: tabular-nums; }
 output { min-width: 52px; text-align: right; }
 
-button, select, a.button { font: inherit; color: var(--text); background: var(--raised); border: 1px solid var(--line); border-radius: 14px; padding: 8px 16px; cursor: pointer; }
-button:hover:not(:disabled), select:hover, a.button:hover { background: color-mix(in srgb, var(--raised) 86%, var(--text)); }
+button, select, a.button, label.button { font: inherit; color: var(--text); background: var(--raised); border: 1px solid var(--line); border-radius: 14px; padding: 8px 16px; cursor: pointer; }
+button:hover:not(:disabled), select:hover, a.button:hover, label.button:hover { background: color-mix(in srgb, var(--raised) 86%, var(--text)); }
 button:active:not(:disabled) { translate: 0 1px; }
 button.primary { background: var(--accent); color: var(--ink); border-color: transparent; font-weight: 600; }
 button.primary:hover { background: color-mix(in srgb, var(--accent) 86%, var(--text)); }
@@ -79,6 +79,9 @@ input[type="range"]::-webkit-slider-runnable-track { height: 6px; border-radius:
 input[type="range"]::-webkit-slider-thumb { appearance: none; width: 19px; height: 19px; margin-top: -6.5px; border-radius: 50%; background: var(--text); }
 
 a.button { text-decoration: none; }
+label.button { position: relative; }
+label.button:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+label.button input { position: absolute; width: 1px; height: 1px; opacity: 0; }
 .big { margin-top: 16px; padding: 11px 24px; }
 select { max-width: 320px; }
 option { background: var(--raised); }
@@ -99,6 +102,8 @@ progress:indeterminate { border-radius: 3px; background: linear-gradient(90deg, 
 .about { margin: 10px 0; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }
 .answers { margin-top: 14px; }
 .settings { border-top: 1px solid var(--line); margin-top: 6px; }
+.sensors { border-top: 1px solid var(--line); padding-bottom: 12px; }
+.sensors > .row-control { padding: 6px 0; }
 .settings summary { padding: 16px 0 8px; font-weight: 600; cursor: pointer; }
 .settings details + details { border-top: 1px solid var(--line); }
 input[type="text"].long { width: 440px; }

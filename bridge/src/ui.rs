@@ -5,6 +5,7 @@
 //!   GET  /tableston/api/dictation   for its page only, it asks Hex
 //!   GET  /tableston/api/widgets
 //!   POST /tableston/api/widget  a package; the answer says what it wants
+//!   POST /tableston/api/media?<page>&<setting>&<png|mp4|…>  a picture for a widget; its name
 //!   POST /tableston/api/do      {"do": …, "key": …, "value": …}
 //!
 //! Both need the header "X-Tableston: 1". A foreign web page cannot send it without asking us
@@ -17,6 +18,7 @@ use tokio::net::TcpStream;
 
 const MAX_BODY: usize = 64 * 1024;
 const MAX_WIDGET: usize = 16 << 20;
+const MAX_MEDIA: usize = 32 << 20;
 
 /// A widget that waits for the answer of the user: token, file
 static WAITING: std::sync::Mutex<Option<(String, std::path::PathBuf)>> = std::sync::Mutex::new(None);
@@ -74,6 +76,17 @@ pub async fn serve(s: &mut TcpStream, head: &str, rest: &[u8]) -> Result<Answer>
         ("GET", "widgets") => blocking(crate::widget::all).await,
         ("POST", "widget") => match body(s, header("content-length"), rest, MAX_WIDGET).await {
             Ok(b) => blocking(move || look(&b)).await,
+            Err(e) => Err(e),
+        },
+        ("POST", "media") => match body(s, header("content-length"), rest, MAX_MEDIA).await {
+            Ok(b) => {
+                let q: Vec<String> = target.split_once('?').map_or("", |(_, q)| q).split('&').map(String::from).collect();
+                blocking(move || match &q[..] {
+                    [page, setting, kind] => crate::widget::media(page, setting, kind, &b).map(Value::from),
+                    _ => bail!("which setting?"),
+                })
+                .await
+            }
             Err(e) => Err(e),
         },
         ("POST", "do") => {
@@ -135,16 +148,17 @@ fn drop_waiting() {
 /// What the window learns from it: the page of a widget just installed.
 fn widget(what: &str, key: &str, value: &Value) -> Result<Value> {
     let on = || value.as_bool().context("true or false");
+    let access = crate::widget::Access { files: value["files"] == true, near: value["near"] == true };
     match what {
         "install" => {
-            let allow = on()?;
             let file = waiting().as_ref().filter(|(t, _)| t == key).map(|(_, f)| f.clone()).context("choose the file again")?;
-            let r = crate::widget::put(&file, allow);
+            let r = crate::widget::put(&file, access);
             drop_waiting();
             return Ok(json!({ "page": r? }));
         }
         "show" => crate::widget::show(key, on()?)?,
         "set" => crate::widget::set(key, value["name"].as_str().unwrap_or(""), &value["value"])?,
+        "access" => crate::widget::access(key, access)?,
         "remove" => crate::widget::remove(key)?,
         _ => bail!("unknown request"),
     }

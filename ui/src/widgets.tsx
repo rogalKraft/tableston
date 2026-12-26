@@ -3,12 +3,15 @@ import type { PageProps } from './pages';
 import { Card, Choice, Row, Slider, Toggle } from './parts';
 import { t } from './text';
 
-interface Property { name: string; type: string; label?: string; default?: string; values?: string; min?: string; max?: string; step?: string }
+interface Property { name: string; type: string; label?: string; default?: string; values?: string; min?: string; max?: string; step?: string; filters?: string }
+interface Access { files: boolean; near: boolean }
 interface Widget {
   page: string;
   title: string;
   enabled: boolean;
   old?: boolean;
+  wants?: Access | null;
+  access?: Access;
   properties: Property[];
   settings: Record<string, unknown>;
   translations: unknown;
@@ -16,7 +19,7 @@ interface Widget {
   groups?: { title?: string; info?: string; properties?: string[] }[] | null;
 }
 interface Known { label: string; value: unknown; options: { key: string; value: string }[]; min: number; max: number; step: number }
-interface Question { token: string; about: string; files: boolean }
+interface Question extends Access { token: string; about: string }
 
 const HEADERS = { 'X-Tableston': '1' };
 
@@ -93,6 +96,10 @@ function Settings({ widget, change }: { widget: Widget; change: (name: string, v
             return <Row key={p.name} label={k.label} labelFor={id}><select id={id} value={String(value)} onChange={(e) => set(e.target.value)}>{k.options.map((o) => <option key={o.key} value={o.key}>{o.value}</option>)}</select></Row>;
           case 'sensors-combobox':
             return <Row key={p.name} label={k.label} labelFor={id}><select id={id} value={String(value)} onChange={(e) => set(e.target.value)}>{SENSORS.map(([s, n]) => <option key={s} value={s}>{t(n)}</option>)}</select></Row>;
+          case 'media-selector':
+            return <Picture key={p.name} label={k.label} page={widget.page} name={p.name} chosen={Array.isArray(value)} onChange={set} />;
+          case 'sensors-factory':
+            return <Sensors key={p.name} label={k.label} value={value} onChange={set} />;
           default:
             return <Row key={p.name} label={k.label} hint={t('Пока не настраивается')}>{null}</Row>;
     }
@@ -116,8 +123,83 @@ function Settings({ widget, change }: { widget: Widget; change: (name: string, v
   );
 }
 
+/** Size of a picture or video as the browser sees it; null if it cannot show it. */
+async function sizeOf(file: File): Promise<[number, number] | null> {
+  const url = URL.createObjectURL(file);
+  try {
+    if (file.type.startsWith('video/')) {
+      const v = document.createElement('video');
+      v.src = url;
+      await new Promise((ok, no) => { v.onloadedmetadata = ok; v.onerror = no; });
+      return [v.videoWidth, v.videoHeight];
+    }
+    const i = new Image();
+    i.src = url;
+    await i.decode();
+    return [i.naturalWidth || 1000, i.naturalHeight || 1000]; // drawings may have no size
+  } catch {
+    return null;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+/** The file goes to the PC program; the setting is its name there and its size: runtime.js makes the rest. */
+function Picture({ label, page, name, chosen, onChange }: { label: string; page: string; name: string; chosen: boolean; onChange: (v: unknown) => void }) {
+  const [error, setError] = useState('');
+  const choose = async (file: File | undefined) => {
+    if (!file) return;
+    setError('');
+    const size = await sizeOf(file);
+    if (!size) return setError('Этот файл не открывается как картинка.');
+    if (file.size > 32 * 1024 * 1024) return setError('Файл больше 32 МБ.');
+    const kind = file.name.split('.').pop() ?? '';
+    const r = await fetch(`api/media?${page}&${name}&${encodeURIComponent(kind)}`, { method: 'POST', headers: { ...HEADERS, 'Content-Type': 'application/octet-stream' }, body: file });
+    if (r.ok) onChange([await r.json(), ...size]); else setError('Не получилось сохранить картинку.');
+  };
+  return (
+    <Row label={label} hint={error ? t(error) : chosen ? t('Выбрана') : undefined}>
+      <label className="button">{t('Выбрать файл')}
+        <input type="file" aria-label={label} accept="image/png,image/jpeg,image/gif,image/webp,image/svg+xml,video/mp4,video/webm" onChange={(e) => { void choose(e.target.files?.[0]); e.target.value = ''; }} />
+      </label>
+      {chosen && <button type="button" onClick={() => onChange('')}>{t('Убрать')}</button>}
+    </Row>
+  );
+}
+
+interface Sensor { sensorId: string; color: string }
+
+function Sensors({ label, value, onChange }: { label: string; value: unknown; onChange: (v: Sensor[]) => void }) {
+  // the author's default is one sensor, without a colour
+  const all: Sensor[] = Array.isArray(value) ? (value as Sensor[]) : typeof value === 'string' && value ? [{ sensorId: value, color: '#f0a060' }] : [];
+  const put = (i: number, s: Partial<Sensor>) => onChange(all.map((x, n) => (n === i ? { ...x, ...s } : x)));
+  const free = SENSORS.find(([s]) => !all.some((x) => x.sensorId === s));
+  return (
+    <div className="sensors" role="group" aria-label={label}>
+      <Row label={label}><button type="button" disabled={!free} onClick={() => onChange([...all, { sensorId: free![0], color: '#f0a060' }])}>{t('Добавить датчик')}</button></Row>
+      {all.map((s, i) => (
+        <div className="row-control" key={i}>
+          <select aria-label={t('Датчик')} value={s.sensorId} onChange={(e) => put(i, { sensorId: e.target.value })}>{SENSORS.map(([id, n]) => <option key={id} value={id}>{t(n)}</option>)}</select>
+          <Colour id={`sensor-${i}`} name={t('Цвет')} value={s.color} onChange={(color) => put(i, { color })} />
+          <button type="button" onClick={() => onChange(all.filter((_, n) => n !== i))}>{t('Убрать')}</button>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** What a widget wants beyond its own page; nothing is on until the user says so. */
+function Permissions({ wants, access, onChange }: { wants: Access; access: Access; onChange: (a: Access) => void }) {
+  return (
+    <>
+      {wants.near && <Toggle label={t('Связь с программами и устройствами')} hint={t('Виджет сможет обращаться к программам на этом ПК и к устройствам в домашней сети. Без этого он, скорее всего, не заработает.')} on={access.near} onChange={(near) => onChange({ ...access, near })} />}
+      {wants.files && <Toggle label={t('Чтение файлов')} hint={t('Только тех файлов и папок, которые виджет назвал при установке.')} on={access.files} onChange={(files) => onChange({ ...access, files })} />}
+    </>
+  );
+}
+
 /** The colour field reports every shade while the pointer moves; only the last one is sent. */
-function Colour({ id, value, onChange }: { id: string; value: string; onChange: (v: string) => void }) {
+function Colour({ id, name, value, onChange }: { id: string; name?: string; value: string; onChange: (v: string) => void }) {
   const [now, setNow] = useState(value);
   useEffect(() => setNow(value), [value]);
   useEffect(() => {
@@ -125,7 +207,7 @@ function Colour({ id, value, onChange }: { id: string; value: string; onChange: 
     const timer = setTimeout(() => onChange(now), 400);
     return () => clearTimeout(timer);
   }, [now]);
-  return <input id={id} type="color" value={/^#[0-9a-f]{6}/i.test(now) ? now.slice(0, 7) : '#ffffff'} onChange={(e) => setNow(e.target.value)} />;
+  return <input id={id} type="color" aria-label={name} value={/^#[0-9a-f]{6}/i.test(now) ? now.slice(0, 7) : '#ffffff'} onChange={(e) => setNow(e.target.value)} />;
 }
 
 function TextField({ id, wide, value, onChange }: { id: string; wide: boolean; value: string; onChange: (v: string) => void }) {
@@ -140,6 +222,7 @@ export function WidgetsPage({ act }: PageProps) {
   const [open, setOpen] = useState('');
   const [removing, setRemoving] = useState('');
   const [question, setQuestion] = useState<Question | null>(null);
+  const [allowed, setAllowed] = useState<Access>({ files: false, near: false });
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [over, setOver] = useState(false);
@@ -158,17 +241,18 @@ export function WidgetsPage({ act }: PageProps) {
     try {
       const r = await fetch('api/widget', { method: 'POST', headers: { ...HEADERS, 'Content-Type': 'application/octet-stream' }, body: file });
       const a = (await r.json()) as Question & { error?: string };
+      setAllowed({ files: false, near: false });
       if (r.ok) setQuestion(a); else setError(a.error ?? '');
     } catch (e) {
       setError(String(e));
     }
     setBusy(false);
   };
-  const install = async (allow: boolean) => {
+  const install = async () => {
     const token = question!.token;
     setQuestion(null);
     setBusy(true);
-    const done = (await act('widget-install', allow, token)) as { page?: string } | null;
+    const done = (await act('widget-install', allowed, token)) as { page?: string } | null;
     await load();
     // most widgets need to be told something first
     if (done?.page) setOpen(done.page);
@@ -177,6 +261,12 @@ export function WidgetsPage({ act }: PageProps) {
   const change = async (w: Widget, name: string, value: unknown) => {
     setWidgets((all) => all!.map((x) => (x.page === w.page ? { ...x, settings: { ...x.settings, [name]: value } } : x)));
     await act('widget-set', { name, value }, w.page);
+  };
+
+  const allow = async (w: Widget, access: Access) => {
+    setWidgets((all) => all!.map((x) => (x.page === w.page ? { ...x, access } : x)));
+    await act('widget-access', access, w.page);
+    await load(); // refused, or the page has been made anew
   };
 
   return (
@@ -193,13 +283,9 @@ export function WidgetsPage({ act }: PageProps) {
         <Card title={t('Установить этот виджет?')}>
           <pre className="about">{question.about}</pre>
           <p className="note">{t('Виджеты – это чужие программы. Ставьте только те, которым доверяете.')}</p>
+          <Permissions wants={question} access={allowed} onChange={setAllowed} />
           <div className="row-control answers">
-            {question.files ? (
-              <>
-                <button type="button" className="primary" onClick={() => void install(false)}>{t('Установить без доступа к файлам')}</button>
-                <button type="button" onClick={() => void install(true)}>{t('Установить и разрешить файлы')}</button>
-              </>
-            ) : <button type="button" className="primary" onClick={() => void install(false)}>{t('Установить')}</button>}
+            <button type="button" className="primary" onClick={() => void install()}>{t('Установить')}</button>
             <button type="button" onClick={() => setQuestion(null)}>{t('Отмена')}</button>
           </div>
         </Card>
@@ -215,6 +301,7 @@ export function WidgetsPage({ act }: PageProps) {
           {w.old && <p className="error">{t('Установлен старой версией Tableston и может не работать. Добавьте его файл ещё раз, настройки останутся.')}</p>}
           {open === w.page && (
             <>
+              {w.wants && w.access && <Permissions wants={w.wants} access={w.access} onChange={(a) => void allow(w, a)} />}
               <Settings widget={w} change={(n, v) => void change(w, n, v)} />
               <div className="row-control answers">
                 {removing === w.page ? (

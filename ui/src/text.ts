@@ -48,7 +48,11 @@ const EN: Record<string, string> = {
   // widgets
   'Минуту …': 'One moment …', 'Добавить виджет iCUE': 'Add an iCUE widget', 'Выберите файл .icuewidget или перетащите его сюда. Виджет станет отдельной страницей на планшете.': 'Choose an .icuewidget file or drop it here. The widget becomes a page of its own on the tablet.',
   'Установить этот виджет?': 'Install this widget?', 'Виджеты – это чужие программы. Ставьте только те, которым доверяете.': 'Widgets are programs by other people. Only install those you trust.', 'Установить': 'Install', 'Отмена': 'Cancel',
-  'Установить без доступа к файлам': 'Install without access to files', 'Установить и разрешить файлы': 'Install and allow the files', 'Пока ни одного виджета.': 'No widgets yet.', 'Страница на планшете': 'A page on the tablet', 'Спрятан': 'Hidden',
+  'Связь с программами и устройствами': 'Connection to programs and devices', 'Виджет сможет обращаться к программам на этом ПК и к устройствам в домашней сети. Без этого он, скорее всего, не заработает.': 'The widget may talk to programs on this PC and to devices in the home network. Without this it will hardly work.',
+  'Чтение файлов': 'Reading files', 'Только тех файлов и папок, которые виджет назвал при установке.': 'Only the files and folders the widget named when it was installed.',
+  'Выбрать файл': 'Choose a file', 'Выбрана': 'Chosen', 'Убрать': 'Remove', 'Этот файл не открывается как картинка.': 'This file does not open as a picture.', 'Файл больше 32 МБ.': 'The file is larger than 32 MB.', 'Не получилось сохранить картинку.': 'The picture could not be saved.',
+  'Добавить датчик': 'Add a sensor', 'Датчик': 'Sensor', 'Цвет': 'Colour',
+  'Пока ни одного виджета.': 'No widgets yet.', 'Страница на планшете': 'A page on the tablet', 'Спрятан': 'Hidden',
   'Настроить': 'Settings', 'Настройки': 'Settings', 'Показывать на планшете': 'Show on the tablet', 'Удалить вместе с его данными?': 'Remove it together with its data?', 'Удалить': 'Remove', 'Удалить виджет': 'Remove widget',
   'Установлен старой версией Tableston и может не работать. Добавьте его файл ещё раз, настройки останутся.': 'Installed by an older Tableston, it may not work. Add its file once more, the settings stay.',
   'Пока не настраивается': 'Cannot be set yet', 'У этого виджета нет настроек.': 'This widget has no settings.',
