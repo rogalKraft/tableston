@@ -87,6 +87,8 @@ AskRemoveVb=Also remove the virtual speaker (VB-CABLE)?%n%nChoose “No” if ot
 ru.AskRemoveVb=Удалить и виртуальный динамик (VB-CABLE)?%n%nВыберите «Нет», если им пользуются другие программы.
 AskRemoveData=Also delete the settings, the panel and the data of the widgets?
 ru.AskRemoveData=Удалить также настройки, панель и данные виджетов?
+HexStays=The dictation program Hex stays. If you do not need it, remove it in Windows Settings > Apps.
+ru.HexStays=Программа диктовки Hex останется. Если она не нужна, удалите её в «Параметры» → «Приложения».
 
 [Tasks]
 Name: "vbcable"; Description: "{cm:TaskVbCable}"; Check: not VbCableInstalled
@@ -135,6 +137,8 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"; ValueType: none; ValueName: "Tableston"; Flags: uninsdeletevalue dontcreatekey
 Root: HKCU; Subkey: "Software\Classes\AppUserModelId\Tableston.App"; ValueType: none; Flags: uninsdeletekey dontcreatekey
 Root: HKCU; Subkey: "Software\Classes\tableston"; ValueType: none; Flags: uninsdeletekey dontcreatekey
+; Windows keeps the switches for our notifications here
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Notifications\Settings\Tableston.App"; ValueType: none; Flags: uninsdeletekey dontcreatekey
 ; source of the webcam; the camera itself exists only while it is switched on in the menu
 Root: HKLM64; Subkey: "Software\Classes\CLSID\{{{#CamClsid}}"; ValueType: string; ValueName: ""; ValueData: "Tableston Tablet Webcam"; Flags: uninsdeletekey
 Root: HKLM64; Subkey: "Software\Classes\CLSID\{{{#CamClsid}}\InprocServer32"; ValueType: string; ValueName: ""; ValueData: "{app}\tableston_cam.dll"; Flags: uninsdeletekey
@@ -147,6 +151,8 @@ Filename: "{app}\Tableston.exe"; Parameters: "--remove-autostart-tasks"; Flags: 
 ; the bridge and the panel end with it
 Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM Tableston.exe /IM tableston-window.exe"; Flags: runhidden; RunOnceId: "KillHost"
 Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM tableston-bridge.exe"; Flags: runhidden; RunOnceId: "KillBridge"
+; normally gone with Tableston.exe; after a crash it would hold its files
+Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM tableston-panel.exe"; Flags: runhidden; RunOnceId: "KillPanel"
 ; the camera service lets go of tableston_cam.dll (it starts again when needed)
 Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -Command ""Stop-Service -Name FrameServer -Force -ErrorAction SilentlyContinue"""; Flags: runhidden waituntilterminated; RunOnceId: "UnloadCamera"
 Filename: "{app}\platform-tools\adb.exe"; Parameters: "kill-server"; Flags: runhidden; RunOnceId: "KillAdb"
@@ -161,6 +167,7 @@ Type: dirifempty; Name: "{app}"
 
 [Code]
 const
+  HexKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{6ED48C92-5177-41F4-B8D6-37B7B02CFDF4}_is1';
   UsbcdKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{8C4E2B1A-6D3F-4A7E-9B21-5F0C3D7E9A41}_is1';
 
 var
@@ -410,6 +417,9 @@ begin
     else
       RunQuiet(ExpandConstant('{app}\Tableston.exe'), '--restore-audio');
   end;
+  // not removed from here: its uninstaller lies in a folder of the user, and we have administrator rights
+  if (CurUninstallStep = usPostUninstall) and (not UninstallSilent) and RegKeyExists(HKCU, HexKey) then
+    MsgBox(CustomMessage('HexStays'), mbInformation, MB_OK);
   if (CurUninstallStep = usPostUninstall) and (not UninstallSilent) then
     if MsgBox(CustomMessage('AskRemoveData'), mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
       DelTree(ExpandConstant('{localappdata}\Tableston'), True, True, True);
