@@ -196,7 +196,7 @@ class StreamServer(
                         if (len >= 12) {
                             Stats.rttUs = java.nio.ByteBuffer.wrap(buf, 8, 4).int
                         }
-                        if (len >= 8) Proto.writeFrame(out, Proto.T_PONG, buf.copyOf(8))
+                        if (len >= 8) Proto.writeFrame(out, Proto.T_PONG, Stats.pong(buf))
                     }
                     Proto.T_SETTINGS -> {
                         val buf = ByteArray(len)

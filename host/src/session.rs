@@ -316,6 +316,7 @@ pub fn run(cfg: &Config, adb: &Adb, serial: &str, launch: bool) -> Outcome {
     // Meldungen und Schalter einer früheren Verbindung zählen nicht
     LINK.reset();
     let res = run_inner(cfg, adb, serial, launch);
+    crate::bench::connection_ended();
     LINK.reset();
     match res {
         Ok(()) => Outcome::Disconnected,
@@ -566,6 +567,9 @@ fn run_inner(cfg: &Config, adb: &Adb, serial: &str, launch: bool) -> Result<()> 
         audio,
     };
     loop {
+        if crate::bench::wanted() {
+            crate::bench::run(&live.cur, &hello, &live.steps, &live.params, &mut live.gen, &mut sock)?;
+        }
         // erstes Verbinden dieses Tablets: Dekoder wird geprüft, danach ggf. umgestellt –
         // das Tablet zeigt so lange den Verbindungsbildschirm (kein sichtbarer Ruckler)
         let check = live.params.probe;
@@ -1081,7 +1085,7 @@ impl Link {
     }
 
     /// Meldung für die laufende Einstellung abholen (ältere Meldungen verfallen).
-    fn take_failure(&self, gen: u32) -> Option<String> {
+    pub fn take_failure(&self, gen: u32) -> Option<String> {
         let mut g = self.decoder_fail.lock().ok()?;
         match g.take() {
             Some((n, reason)) if n == gen => Some(reason),

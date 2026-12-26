@@ -11,7 +11,7 @@ android {
         applicationId = "app.tableston"
         minSdk = 29
         targetSdk = 35
-        versionCode = 1020
+        versionCode = 1021
         versionName = "0.12"
     }
 

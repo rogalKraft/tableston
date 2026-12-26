@@ -117,6 +117,9 @@ const TEXTS: &[(&str, &str)] = &[
     ("no tablet speaker found – VB-CABLE missing, run the Tableston setup again", "динамик планшета не найден – нет VB-CABLE, запустите установщик Tableston ещё раз"),
     ("Tablet switched off", "Планшет выключен"),
     ("Tablet switched off – menu → “Switch tablet back on”", "Планшет выключен – меню → «Включить планшет снова»"),
+    // --- проверка ---
+    ("Connect the tablet as a monitor first.", "Сначала подключите планшет как монитор."),
+    ("The connection to the tablet broke off.", "Связь с планшетом прервалась."),
     // --- автозапуск ---
     // --- веб-камера ---
     ("Webcam turned on", "Веб-камера включена"),

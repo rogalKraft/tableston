@@ -9,6 +9,15 @@ object Stats {
     val bytesIn = AtomicLong()
     val decodeNs = AtomicLong()
     val decodeCount = AtomicInteger()
+    /** Seit dem Start der App: gezeigte Bilder, Dekodierzeit in ns, gemessene Bilder – für den Test am PC (host/src/bench.rs) */
+    val allShown = AtomicLong()
+    val allDecodeNs = AtomicLong()
+    val allDecoded = AtomicLong()
+
+    /** Antwort auf ein PING: dessen Zeitstempel und die Summen */
+    fun pong(stamp: ByteArray): ByteArray = java.nio.ByteBuffer.allocate(32)
+        .put(stamp, 0, 8).putLong(allShown.get()).putLong(allDecodeNs.get()).putLong(allDecoded.get()).array()
+
     /** Laufzeit PC → Tablet → PC in µs (misst der PC, schickt sie mit dem nächsten PING) */
     @Volatile var rttUs = 0
     @Volatile var stream = ""

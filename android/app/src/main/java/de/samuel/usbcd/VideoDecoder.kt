@@ -404,13 +404,17 @@ class VideoDecoder(
             if (idx >= 0) {
                 val q = synchronized(queuedAt) { queuedAt.remove(info.presentationTimeUs) }
                 if (q != null) {
-                    Stats.decodeNs.addAndGet(System.nanoTime() - q.at)
+                    val took = System.nanoTime() - q.at
+                    Stats.decodeNs.addAndGet(took)
                     Stats.decodeCount.incrementAndGet()
+                    Stats.allDecodeNs.addAndGet(took)
+                    Stats.allDecoded.incrementAndGet()
                     checkPrompt(q)
                 }
                 outSinceResync++
                 everOutput = true
                 Stats.framesShown.incrementAndGet()
+                Stats.allShown.incrementAndGet()
                 try {
                     c.releaseOutputBuffer(idx, true) // sofort anzeigen
                 } catch (e: Exception) {

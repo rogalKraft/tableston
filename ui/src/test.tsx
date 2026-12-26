@@ -1,0 +1,69 @@
+import { useState } from 'react';
+import type { Report, Run } from './api';
+import type { PageProps } from './pages';
+import { Card, Row } from './parts';
+import { t } from './text';
+
+const ISSUES = 'https://github.com/rogalKraft/tableston/issues/new';
+const name = (r: Run) => `${r.codec === 'hevc' ? 'HEVC' : 'H.264'} ${r.width}×${r.height}`;
+const delay = (r: Run) => (r.round_trip_ms === undefined || r.decode_ms === undefined ? undefined : r.round_trip_ms / 2 + r.decode_ms);
+
+/** The text that may be sent: English and plain, only models, versions and measurements. */
+function text(r: Report, via: string | null) {
+  const n = (v: number | undefined) => (v === undefined ? '-' : String(v));
+  return [
+    `Tableston ${r.version}, app ${r.tablet.app}, Windows build ${r.windows}`,
+    `PC: ${r.pc.cpu}, ${r.pc.cores}/${r.pc.threads} cores/threads, ${r.pc.ram} GB, ${r.pc.gpus.join(' + ')}`,
+    `Tablet: ${r.tablet.model}, ${r.tablet.width}x${r.tablet.height} @ ${r.tablet.hz} Hz, ${via === 'usb' ? 'USB' : 'Wi-Fi'}`,
+    `In use: ${r.now.codec} by ${r.now.encoder}, ${r.now.width}x${r.now.height} @ ${r.now.fps}${r.now.cpu_colour ? ', colours by the processor' : ''}`,
+    '',
+    '| Codec | Encoder | Size | Max fps | Sent | Shown | Decode ms | Round trip ms (max) | Mbit/s | CPU % | Error |',
+    '|---|---|---|---|---|---|---|---|---|---|---|',
+    ...r.runs.map((x) => `| ${x.codec} | ${x.encoder} | ${x.width}x${x.height} | ${n(x.max_fps)} | ${n(x.sent_fps)} | ${n(x.shown_fps)} | ${n(x.decode_ms)} | ${n(x.round_trip_ms)} (${n(x.round_trip_max_ms)}) | ${n(x.sent_mbit)} | ${n(x.cpu)} | ${(x.error ?? '').replaceAll('|', '/')} |`),
+  ].join('\n');
+}
+
+export function TestCard({ state, host, act }: PageProps) {
+  const { running, step, of, error, report } = host.test;
+  const [copied, setCopied] = useState(false);
+  const start = (label: string) => (
+    <button type="button" disabled={!host.connected} onClick={() => { setCopied(false); void act('test'); }}>{t(label)}</button>
+  );
+  const body = report ? text(report, state.tablet?.via ?? null) : '';
+  const title = report ? `Test: ${report.pc.cpu}, ${report.tablet.model}` : '';
+  return (
+    <Card title={t('Проверка связки ПК и планшета')} note={t('Планшет около минуты показывает тестовую картинку, а Tableston измеряет кодеки, кадры и задержку. Результат остаётся на этом ПК, пока вы сами его не отправите.')}>
+      {error && <p className="error" role="alert">{error}</p>}
+      {running ? <p className="status" role="status"><b>{t('Идёт проверка')}{of > 0 && ` ${step}/${of}`}.</b> {t('Не трогайте планшет, картинка вернётся сама.')}</p>
+        : !report && <Row label={host.connected ? '' : t('Сначала подключите планшет.')}>{start('Начать проверку')}</Row>}
+      {report && !running && (
+        <>
+          <table className="results">
+            <thead><tr><th>{t('Кодек')}</th><th>{t('На планшете')}</th><th>{t('Предел ПК')}</th><th>{t('Задержка')}</th></tr></thead>
+            <tbody>
+              {report.runs.map((r) => (
+                <tr key={r.encoder + name(r)}>
+                  <td>{name(r)}<small>{r.encoder === 'x264' ? t('процессор') : r.encoder}</small></td>
+                  {r.error ? <td colSpan={3}>{t('не работает')}<small>{r.error}</small></td> : (
+                    <>
+                      <td>{r.shown_fps ?? '–'} {t('кадр/с')}</td>
+                      <td>{r.max_fps ?? '–'} {t('кадр/с')}</td>
+                      <td>{delay(r)?.toFixed(0) ?? '–'} {t('мс')}</td>
+                    </>
+                  )}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <p className="note">{t('Задержка – путь до планшета и декодирование, без кодирования на ПК.')}</p>
+          <details><summary>{t('Посмотреть отчёт')}</summary><pre className="report">{body}</pre></details>
+          <Row label="" hint={t('Откроется страница GitHub с готовым текстом. Отчёт увидят все. В нём только модели, версии и замеры, без имён и адресов.')}>
+            {start('Повторить')}
+            <button type="button" onClick={() => void navigator.clipboard.writeText(body).then(() => setCopied(true))}>{t(copied ? 'Скопировано' : 'Скопировать отчёт')}</button>
+            <a className="button" target="_blank" rel="noreferrer" href={`${ISSUES}?title=${encodeURIComponent(title)}&body=${encodeURIComponent(body)}`}>{t('Отправить на GitHub')}</a>
+          </Row>
+        </>
+      )}
+    </Card>
+  );
+}

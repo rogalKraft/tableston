@@ -58,6 +58,13 @@ const EN: Record<string, string> = {
   'Язык интерфейса': 'Language', 'Окно, панель и планшет.': 'Window, panel and tablet.',
   'Оформление': 'Look', 'Одно на окно, панель и меню планшета.': 'One for the window, the panel and the menus of the tablet.', 'Камин': 'Hearth', 'Сумерки': 'Dusk', 'Лён': 'Linen',
   'О программе': 'About', 'Свободная программа, лицензия GPL-3.0. Без гарантий.': 'Free software, licence GPL-3.0. No warranty.', 'Основана на': 'Based on', 'Исходный код': 'Source code',
+  // test
+  'Проверка связки ПК и планшета': 'Test this PC with this tablet', 'Планшет около минуты показывает тестовую картинку, а Tableston измеряет кодеки, кадры и задержку. Результат остаётся на этом ПК, пока вы сами его не отправите.': 'For about a minute the tablet shows a test picture while Tableston measures codecs, frames and delay. The result stays on this PC until you send it yourself.',
+  'Начать проверку': 'Start the test', 'Повторить': 'Run again', 'Идёт проверка': 'Testing', 'Не трогайте планшет, картинка вернётся сама.': 'Leave the tablet alone, the picture comes back by itself.', 'Сначала подключите планшет.': 'Connect the tablet first.',
+  'Кодек': 'Codec', 'На планшете': 'On the tablet', 'Предел ПК': 'PC at most', 'Задержка': 'Delay', 'кадр/с': 'fps', 'мс': 'ms', 'не работает': 'does not work', 'процессор': 'processor',
+  'Задержка – путь до планшета и декодирование, без кодирования на ПК.': 'Delay is the way to the tablet and decoding, without encoding on the PC.',
+  'Скопировать отчёт': 'Copy the report', 'Скопировано': 'Copied', 'Отправить на GitHub': 'Send on GitHub', 'Посмотреть отчёт': 'Show the report',
+  'Откроется страница GitHub с готовым текстом. Отчёт увидят все. В нём только модели, версии и замеры, без имён и адресов.': 'Opens a GitHub page with the text filled in. Everybody can see the report. It only holds models, versions and measurements, no names or addresses.',
   // general
   'Tableston не отвечает': 'Tableston does not answer', 'Программа закрыта или запускается. Окно оживёт само.': 'The program is closed or starting. This window comes back by itself.', 'Не получилось': 'That did not work',
 };

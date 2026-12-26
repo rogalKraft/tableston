@@ -5,6 +5,7 @@ mod adb;
 mod audio;
 mod auth;
 mod autostart;
+mod bench;
 mod camera;
 mod config;
 mod control;

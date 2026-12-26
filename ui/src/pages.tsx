@@ -1,4 +1,5 @@
 import type { Act, Host, Mode, State, Tablet } from './api';
+import { TestCard } from './test';
 import { Card, Choice, Row, Slider, Toggle } from './parts';
 import { t } from './text';
 
@@ -222,6 +223,7 @@ export function ProgramPage({ state, host, act }: PageProps) {
           ))}
         </div>
       </Card>
+      <TestCard state={state} host={host} act={act} />
       <Card title={t('О программе')} note={t('Свободная программа, лицензия GPL-3.0. Без гарантий.')}>
         <ul className="credits">
           <li>{t('Основана на')} <a href="https://github.com/samuelgoestomars2607/USBCD" target="_blank" rel="noreferrer">USBCD</a> © 2026 Samuel E. Ramirez, GPL-3.0</li>

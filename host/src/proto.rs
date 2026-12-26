@@ -40,7 +40,8 @@ pub const T_AUTH_OK: u8 = 0x07;
 pub const T_INPUT: u8 = 0x08;
 /// PC → Tablet: [u64 Zeitstempel ns][u32 letzte Laufzeit µs] – Tablet antwortet mit PONG
 pub const T_PING: u8 = 0x09;
-/// Tablet → PC: die ersten 8 Byte des PING zurück
+/// Tablet → PC: die ersten 8 Byte des PING zurück, danach (ab App 1021) drei u64: gezeigte
+/// Bilder, Dekodierzeit in ns, gemessene Bilder seit dem Start der App (bench.rs)
 pub const T_PONG: u8 = 0x0A;
 pub const T_AFMT: u8 = 0x10;
 pub const T_PCM: u8 = 0x11;

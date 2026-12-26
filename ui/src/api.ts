@@ -24,7 +24,22 @@ export interface Settings {
   update_check: boolean;
 }
 
+export interface Run {
+  codec: string; encoder: string; width: number; height: number; fps: number; mbit: number;
+  error?: string; max_fps?: number; sent_fps?: number; sent_mbit?: number; shown_fps?: number;
+  decode_ms?: number; round_trip_ms?: number; round_trip_max_ms?: number; cpu?: number;
+}
+
+export interface Report {
+  version: string; windows: string;
+  pc: { cpu: string; cores: number; threads: number; ram: number; gpus: string[] };
+  tablet: { model: string; app: number; width: number; height: number; hz: number };
+  now: { codec: string; encoder: string; width: number; height: number; fps: number; cpu_colour: boolean };
+  runs: Run[];
+}
+
 export interface Host {
+  test: { running: boolean; step: number; of: number; error: string; report: Report | null };
   version: string;
   /** a newer one that is out */
   update: string | null;

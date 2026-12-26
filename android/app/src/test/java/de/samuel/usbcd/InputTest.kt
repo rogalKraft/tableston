@@ -50,6 +50,15 @@ class InputTest {
     }
 
     @Test
+    fun pongCarriesTotals() {
+        Stats.allShown.set(7)
+        val b = ByteBuffer.wrap(Stats.pong(ByteArray(12) { 1 }))
+        assertEquals(32, b.remaining())
+        assertEquals(0x0101010101010101L, b.long)
+        assertEquals(7L, b.long)
+    }
+
+    @Test
     fun hardwareKeys() {
         // A, Z, 0, F12, Enter, Strg links; Lautstärke, Zurück und Home bleiben bei Android
         assertEquals(listOf(65, 90, 48, 123, 13, 162), listOf(29, 54, 7, 142, 66, 113).map { HardKeys.vk(it) })

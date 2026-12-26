@@ -265,7 +265,7 @@ dependencies = [
 
 [[package]]
 name = "tableston-host"
-version = "0.12.3"
+version = "0.12.4"
 dependencies = [
  "anyhow",
  "getrandom",

@@ -144,24 +144,55 @@ pub fn ffmpeg_args(cfg: &Config, p: &StreamParams) -> Vec<String> {
     } else {
         colour_filter(p.encoder)
     };
-    let c = match p.codec {
-        Codec::Avc => "h264",
-        Codec::Hevc => "hevc",
-    };
-    // „Maximal“: mehr Puffer, damit detailreiche Bilder nicht gröber werden müssen
-    // (kostet bei großen Änderungen wenige Millisekunden über USB)
-    let max = cfg.quality_max;
-    let b = p.bitrate.to_string();
-    let frames_buf = if max { 8 } else { 4 };
-    let buf = (p.bitrate / p.fps.max(1) as u64 * frames_buf).to_string(); // ~4 Bilder Puffer
-    let gop = (p.fps * 2).to_string();
-
     let mut a: Vec<String> = ["-hide_banner", "-loglevel", "warning", "-nostdin"]
         .iter()
         .map(std::string::ToString::to_string)
         .collect();
-    // Aufnahme auf dem Grafikchip, der den Tablet-Monitor zeichnet und kodiert –
-    // auf Laptops mit zwei Grafikchips muss Windows die Bilder dann nicht hin- und herkopieren
+    a.extend(device_args(p));
+    a.push("-filter_complex".into());
+    a.push(format!("{src}{post}[v]"));
+    a.extend(encode_args(cfg, p));
+    a.extend(output_args(p));
+    a
+}
+
+fn codec_name(p: &StreamParams) -> &'static str {
+    match p.codec {
+        Codec::Avc => "h264",
+        Codec::Hevc => "hevc",
+    }
+}
+
+/// Testbild für bench.rs: bewegt, liegt fertig im Speicher (kostet also kaum Rechenzeit).
+/// `live`: im Takt an stdout, sonst so schnell es geht und nur mit Fortschrittsmeldungen.
+pub fn test_args(cfg: &Config, p: &StreamParams, live: bool) -> Vec<String> {
+    let mut a: Vec<String> = ["-hide_banner", "-loglevel", "error", "-nostdin"].map(String::from).to_vec();
+    if !live {
+        a.extend(["-progress", "pipe:1", "-stats_period", "0.25"].map(String::from));
+    }
+    a.extend(device_args(p));
+    let format = if p.encoder == Encoder::Software { "yuv420p" } else { "nv12" };
+    a.push("-filter_complex".into());
+    a.push(format!(
+        "testsrc2=s={}x{}:r={},format={format},loop=loop=-1:size=20:start=0{}[v]",
+        p.width,
+        p.height,
+        p.fps,
+        if live { ",realtime" } else { "" }
+    ));
+    a.extend(encode_args(cfg, p));
+    if live {
+        a.extend(output_args(p));
+    } else {
+        a.extend(["-f", "null", "-"].map(String::from));
+    }
+    a
+}
+
+/// Aufnahme auf dem Grafikchip, der den Tablet-Monitor zeichnet und kodiert –
+/// auf Laptops mit zwei Grafikchips muss Windows die Bilder dann nicht hin- und herkopieren
+fn device_args(p: &StreamParams) -> Vec<String> {
+    let mut a: Vec<String> = Vec::new();
     if let Some(v) = p.capture_gpu {
         a.push("-init_hw_device".into());
         a.push(format!("d3d11va=usbcd:,vendor_id=0x{v:04x}"));
@@ -173,8 +204,24 @@ pub fn ffmpeg_args(cfg: &Config, p: &StreamParams) -> Vec<String> {
         a.push("-filter_hw_device".into());
         a.push("usbcd".into());
     }
-    a.push("-filter_complex".into());
-    a.push(format!("{src}{post}[v]"));
+    a
+}
+
+fn output_args(p: &StreamParams) -> Vec<String> {
+    ["-f", codec_name(p), "-flush_packets", "1", "-avioflags", "direct", "pipe:1"].map(String::from).to_vec()
+}
+
+fn encode_args(cfg: &Config, p: &StreamParams) -> Vec<String> {
+    let c = codec_name(p);
+    // „Maximal“: mehr Puffer, damit detailreiche Bilder nicht gröber werden müssen
+    // (kostet bei großen Änderungen wenige Millisekunden über USB)
+    let max = cfg.quality_max;
+    let b = p.bitrate.to_string();
+    let frames_buf = if max { 8 } else { 4 };
+    let buf = (p.bitrate / p.fps.max(1) as u64 * frames_buf).to_string(); // ~4 Bilder Puffer
+    let gop = (p.fps * 2).to_string();
+
+    let mut a: Vec<String> = Vec::new();
     // passthrough: Bilder 1:1 weitergeben. Sonst füllt ffmpeg Pausen mit Kopien auf
     // und schiebt sie gesammelt nach – das erzeugte Sekunden an Verzögerung.
     a.extend(["-map", "[v]", "-an", "-fps_mode", "passthrough"].map(String::from));
@@ -193,13 +240,6 @@ pub fn ffmpeg_args(cfg: &Config, p: &StreamParams) -> Vec<String> {
         buf,
         "-g".into(),
         gop,
-        "-f".into(),
-        c.into(),
-        "-flush_packets".into(),
-        "1".into(),
-        "-avioflags".into(),
-        "direct".into(),
-        "pipe:1".into(),
     ]);
     a
 }
@@ -389,8 +429,42 @@ pub fn on_pong(payload: &[u8]) {
         let rtt = clock_ns().saturating_sub(sent) / 1000;
         if rtt < 10_000_000 {
             LAST_RTT_US.store(rtt as u32, std::sync::atomic::Ordering::Relaxed);
+            if let Ok(mut g) = ROUND_TRIPS.lock() {
+                // nur der Test liest sie; sonst bleiben die letzten
+                if g.len() >= 256 {
+                    g.remove(0);
+                }
+                g.push(rtt as u32);
+            }
         }
     }
+    if payload.len() >= 32 {
+        let n = |i: usize| u64::from_be_bytes(payload[i..i + 8].try_into().unwrap_or_default());
+        if let Ok(mut g) = TOTALS.lock() {
+            *g = Some(Totals { at: Instant::now(), shown: n(8), decode_ns: n(16), decoded: n(24) });
+        }
+    }
+}
+
+/// Was das Tablet seit dem Start der App gezeigt und dekodiert hat.
+#[derive(Clone, Copy)]
+pub struct Totals {
+    pub at: Instant,
+    pub shown: u64,
+    pub decode_ns: u64,
+    pub decoded: u64,
+}
+
+static TOTALS: std::sync::Mutex<Option<Totals>> = std::sync::Mutex::new(None);
+static ROUND_TRIPS: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
+
+pub fn tablet_totals() -> Option<Totals> {
+    TOTALS.lock().ok().and_then(|g| *g)
+}
+
+/// Laufzeiten in µs seit dem letzten Aufruf.
+pub fn take_round_trips() -> Vec<u32> {
+    ROUND_TRIPS.lock().map(|mut g| std::mem::take(&mut *g)).unwrap_or_default()
 }
 
 pub fn send_ping(sock: &mut TcpStream) -> std::io::Result<()> {
@@ -702,6 +776,18 @@ mod tests {
         assert!(!ffmpeg_args(&cfg, &p)
             .iter()
             .any(|s| s.contains("scale_mode")));
+    }
+
+    #[test]
+    fn test_picture_uses_the_same_encoder() {
+        let cfg = Config::default();
+        let p = params(Some(0x10DE));
+        let (live, fast, usual) = (test_args(&cfg, &p, true).join(" "), test_args(&cfg, &p, false).join(" "), ffmpeg_args(&cfg, &p).join(" "));
+        let encode = |s: &str| s[s.find("-c:v").unwrap()..s.find(" -g ").unwrap()].to_string();
+        assert_eq!(encode(&live), encode(&usual));
+        assert_eq!(encode(&fast), encode(&usual));
+        assert!(live.contains(",realtime[v]") && live.ends_with("pipe:1"));
+        assert!(!fast.contains("realtime") && fast.ends_with("-f null -"));
     }
 
     #[test]

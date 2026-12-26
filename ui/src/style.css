@@ -139,6 +139,11 @@ input[type="color"] { width: 52px; height: 34px; padding: 3px; background: var(-
 .steps li.done::before { content: "✓"; background: var(--raised); color: var(--good); }
 .steps p { color: var(--soft); max-width: 62ch; }
 
+.results { width: 100%; border-collapse: collapse; margin: 6px 0 10px; font-variant-numeric: tabular-nums; }
+.results th { text-align: left; font-weight: 500; font-size: 13px; opacity: .75; }
+.results th, .results td { padding: 7px 10px 7px 0; }
+.results small { display: block; opacity: .75; }
+.report { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; user-select: text; }
 .credits { margin: 8px 0 0; padding: 0; list-style: none; display: grid; gap: 6px; color: var(--soft); }
 .error { padding: 12px 18px; border-radius: 16px; background: #5a2418; color: #fdece6; }
 .lost { margin-block: auto; text-align: center; color: var(--soft); }
