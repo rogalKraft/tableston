@@ -13,7 +13,9 @@ import android.util.Log
 import android.view.Display
 import android.view.Gravity
 import android.view.KeyEvent
+import android.view.InputDevice
 import android.view.MotionEvent
+import android.view.PointerIcon
 import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
@@ -116,8 +118,8 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         }
         root.addView(stillView, FrameLayout.LayoutParams(-1, -1))
         loading = LoadingScreen(this, mode, ui,
-            onShow = { showingVideo = false; hideStill() },
-            onHide = { showingVideo = true })
+            onShow = { showingVideo = false; hideStill(); updatePointer() },
+            onHide = { showingVideo = true; updatePointer() })
         root.addView(loading.view, FrameLayout.LayoutParams(-1, -1))
         statsView = TextView(this).apply {
             typeface = Fonts.get(this@MainActivity, 500)
@@ -203,8 +205,16 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         val e = MotionEvent.obtain(ev)
         e.offsetLocation(-stage.x, -stage.y)
         val taken = input?.handle(e, stage.width, stage.height) == true
-        if (taken && e.getToolType(0) != MotionEvent.TOOL_TYPE_FINGER) watchPen(e) else e.recycle()
+        if (taken && e.getToolType(0) != MotionEvent.TOOL_TYPE_FINGER && !InputForwarder.isMouse(e)) watchPen(e) else e.recycle()
         return taken
+    }
+
+    /** В картинке ПК уже есть его курсор: второй, от Android, только мешал бы */
+    private var pcCursor = false
+
+    private fun updatePointer() {
+        val hide = showingVideo && pcCursor && input?.enabled == true
+        stage.pointerIcon = if (hide) PointerIcon.getSystemIcon(this, PointerIcon.TYPE_NULL) else null
     }
 
     /** Последнее событие пера, которое видел ПК, пока перо у экрана (уже в координатах картинки) */
@@ -251,7 +261,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
             edgeOpened = false
             edgeDown?.recycle()
             // перо не трогаем: штрих от самого края должен дойти целиком
-            edge = if (ev.getToolType(0) == MotionEvent.TOOL_TYPE_FINGER) shell.edgeAt(ev.x, ev.y) else null
+            edge = if (ev.getToolType(0) == MotionEvent.TOOL_TYPE_FINGER && !InputForwarder.isMouse(ev)) shell.edgeAt(ev.x, ev.y) else null
             edgeDown = if (edge != null) MotionEvent.obtain(ev) else null
             if (edgeDown != null) return true
         }
@@ -304,6 +314,10 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     // --- Lautstärketasten → Windows-Lautstärke des Tablet-Lautsprechers ------------
 
     override fun dispatchKeyEvent(ev: KeyEvent): Boolean {
+        // боковые кнопки мыши Android присылает ещё и как «Назад» и «Вперёд»; ПК их уже получил
+        if (showingVideo && ev.isFromSource(InputDevice.SOURCE_MOUSE) && ev.keyCode in setOf(KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_FORWARD)) return true
+        val soft = ev.flags and KeyEvent.FLAG_SOFT_KEYBOARD != 0
+        if (!soft && input?.key(ev, showingVideo && shell.takesKeys()) == true) return true
         val key = when (ev.keyCode) {
             KeyEvent.KEYCODE_VOLUME_UP -> 1
             KeyEvent.KEYCODE_VOLUME_DOWN -> 2
@@ -508,6 +522,8 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
             applyWindowSettings()
         }
         if (s.has("input")) input?.enabled = s.getBoolean("input")
+        if (s.has("cursor")) pcCursor = s.getBoolean("cursor")
+        updatePointer()
         if (s.has("stats")) showStats(s.getBoolean("stats"))
         if (s.has("volume_keys")) volumeKeys = s.getBoolean("volume_keys")
         if (s.has("dnd")) dnd.setWanted(s.getBoolean("dnd"))
@@ -566,7 +582,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) hideSystemBars()
+        if (hasFocus) hideSystemBars() else input?.releaseKeys()
     }
 
     override fun onDestroy() {

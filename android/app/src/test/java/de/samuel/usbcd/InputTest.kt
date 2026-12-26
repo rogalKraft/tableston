@@ -39,6 +39,23 @@ class InputTest {
         assertEquals(1024, bb.short.toInt()) // Druck auf 1 begrenzt
     }
 
+    /** Gleiche Bytes wie im Test in host/src/input.rs */
+    @Test
+    fun mouseAndKeys() {
+        assertArrayEquals(byteArrayOf(3, 3, 127, -1, 0, 0, -1, -120, 0, 60), InputForwarder.mouseBytes(3, 100f, 0f, -1f, 0.5f, 200, 100))
+        assertEquals(1 or 2 or 4 or 8 or 16, InputForwarder.buttons(1 or 2 or 4 or 8 or 16))
+        assertEquals(0, InputForwarder.buttons(0x20)) // Stifttaste
+        assertArrayEquals(byteArrayOf(4, 1, 65), InputForwarder.keyBytes(65, true))
+        assertArrayEquals(byteArrayOf(4, 0, -94), InputForwarder.keyBytes(162, false))
+    }
+
+    @Test
+    fun hardwareKeys() {
+        // A, Z, 0, F12, Enter, Strg links; Lautstärke, Zurück und Home bleiben bei Android
+        assertEquals(listOf(65, 90, 48, 123, 13, 162), listOf(29, 54, 7, 142, 66, 113).map { HardKeys.vk(it) })
+        assertEquals(listOf(null, null, null), listOf(24, 4, 3).map { HardKeys.vk(it) })
+    }
+
     @Test
     fun sideButtonsIncludeOtherPens() {
         // S Pen, USI/Wacom und zweite Taste zählen alle als Seitentaste

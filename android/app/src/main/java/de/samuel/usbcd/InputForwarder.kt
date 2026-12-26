@@ -1,5 +1,7 @@
 package de.samuel.usbcd
 
+import android.view.InputDevice
+import android.view.KeyEvent
 import android.view.MotionEvent
 import java.nio.ByteBuffer
 import kotlin.math.atan
@@ -8,7 +10,7 @@ import kotlin.math.sin
 import kotlin.math.tan
 
 /**
- * Schickt Touch und S Pen an den PC (Format: host/src/input.rs).
+ * Schickt Touch, S Pen, Maus und Tastatur an den PC (Format: host/src/input.rs).
  * Gesendet wird in einem eigenen Thread – nie im UI-Thread.
  */
 class InputForwarder(private val send: (Int, ByteArray) -> Boolean) {
@@ -30,6 +32,10 @@ class InputForwarder(private val send: (Int, ByteArray) -> Boolean) {
     /** true = Ereignis wurde an den PC weitergegeben. */
     fun handle(ev: MotionEvent, w: Int, h: Int): Boolean {
         if (!enabled || w <= 0 || h <= 0) return false
+        if (isMouse(ev)) {
+            mouse(ev, w, h)
+            return true
+        }
         val stylus = (0 until ev.pointerCount).firstOrNull {
             val t = ev.getToolType(it)
             t == MotionEvent.TOOL_TYPE_STYLUS || t == MotionEvent.TOOL_TYPE_ERASER
@@ -44,6 +50,54 @@ class InputForwarder(private val send: (Int, ByteArray) -> Boolean) {
             return true
         }
         return false
+    }
+
+    // --- Maus (am Tablet angeschlossen) ---
+
+    private var lastButtons = 0
+
+    private fun mouse(ev: MotionEvent, w: Int, h: Int) {
+        val action = ev.actionMasked
+        if (action == MotionEvent.ACTION_HOVER_EXIT) return // kommt auch vor jedem Klick
+        val pressed = action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_MOVE
+        val buttons = when {
+            action == MotionEvent.ACTION_CANCEL -> 0
+            // Tippen auf einem Touchpad: gedrückt, aber ohne Taste
+            pressed && ev.buttonState == 0 -> 1
+            else -> buttons(ev.buttonState)
+        }
+        val scroll = action == MotionEvent.ACTION_SCROLL
+        val moving = action == MotionEvent.ACTION_MOVE || action == MotionEvent.ACTION_HOVER_MOVE
+        val droppable = moving && buttons == lastButtons
+        lastButtons = buttons
+        post(mouseBytes(buttons, ev.x, ev.y,
+            if (scroll) ev.getAxisValue(MotionEvent.AXIS_VSCROLL) else 0f,
+            if (scroll) ev.getAxisValue(MotionEvent.AXIS_HSCROLL) else 0f, w, h), droppable)
+    }
+
+    // --- Tastatur (am Tablet angeschlossen) ---
+
+    /** Am PC gedrückte Tasten; Loslassen geht immer an den PC, auch wenn inzwischen ein Menü offen ist */
+    private val keys = sortedSetOf<Int>()
+
+    /** true = der PC hat die Taste bekommen. [allowed]: neue Tastendrücke gehören gerade dem PC. */
+    fun key(ev: KeyEvent, allowed: Boolean): Boolean {
+        val vk = HardKeys.vk(ev.keyCode) ?: return false
+        if (ev.action == KeyEvent.ACTION_UP) {
+            if (!keys.remove(vk)) return false
+            post(keyBytes(vk, false), false)
+            return true
+        }
+        if (ev.action != KeyEvent.ACTION_DOWN || !allowed || !enabled) return false
+        keys += vk
+        post(keyBytes(vk, true), false)
+        return true
+    }
+
+    /** Fenster verliert den Fokus: das Loslassen käme nicht mehr an. */
+    fun releaseKeys() {
+        keys.forEach { post(keyBytes(it, false), false) }
+        keys.clear()
     }
 
     // --- Stift ---
@@ -117,6 +171,36 @@ class InputForwarder(private val send: (Int, ByteArray) -> Boolean) {
 
     companion object {
         private const val MAX_TOUCH = 10
+
+        /** Maus oder Touchpad, nicht der Bildschirm und kein Stift */
+        fun isMouse(ev: MotionEvent): Boolean {
+            val t = ev.getToolType(0)
+            return ev.isFromSource(InputDevice.SOURCE_MOUSE) && t != MotionEvent.TOOL_TYPE_STYLUS && t != MotionEvent.TOOL_TYPE_ERASER
+        }
+
+        /** Android-Tasten → 1 links, 2 rechts, 4 Mitte, 8 zurück, 16 vor */
+        fun buttons(state: Int): Int {
+            var b = 0
+            if (state and MotionEvent.BUTTON_PRIMARY != 0) b = b or 1
+            if (state and MotionEvent.BUTTON_SECONDARY != 0) b = b or 2
+            if (state and MotionEvent.BUTTON_TERTIARY != 0) b = b or 4
+            if (state and MotionEvent.BUTTON_BACK != 0) b = b or 8
+            if (state and MotionEvent.BUTTON_FORWARD != 0) b = b or 16
+            return b
+        }
+
+        /** Maus-Nachricht (Format: host/src/input.rs); [wheel]: Rasten des Rads */
+        fun mouseBytes(buttons: Int, x: Float, y: Float, wheel: Float, tilt: Float, w: Int, h: Int): ByteArray =
+            ByteBuffer.allocate(10).apply {
+                put(3)
+                put(buttons.toByte())
+                putShort(norm(x, w).toShort())
+                putShort(norm(y, h).toShort())
+                putShort((wheel.coerceIn(-20f, 20f) * 120f).toInt().toShort())
+                putShort((tilt.coerceIn(-20f, 20f) * 120f).toInt().toShort())
+            }.array()
+
+        fun keyBytes(vk: Int, down: Boolean) = byteArrayOf(4, if (down) 1 else 0, vk.toByte())
 
         /** Position 0 … Größe → 0 … 65535 */
         fun norm(v: Float, size: Int): Int = ((v / size.coerceAtLeast(1)) * 65535f).toInt().coerceIn(0, 65535)

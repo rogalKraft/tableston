@@ -10,6 +10,9 @@
 //!           flags: 1 = in Reichweite, 2 = berührt, 4 = Seitentaste, 8 = Radierer
 //!   Touch:  [2][anzahl] + je Finger [id][flags][x u16][y u16]
 //!           flags: 1 = berührt (0 = gerade losgelassen), 2 = abgebrochen
+//!   Maus:   [3][tasten][x u16][y u16][rad i16][rad quer i16] – am Tablet angeschlossen
+//!           tasten: 1 = links, 2 = rechts, 4 = Mitte, 8 = zurück, 16 = vor; Rad: 120 = eine Raste
+//!   Taste:  [4][1 = gedrückt, 0 = losgelassen][virtueller Tastencode]
 
 use crate::display::{Placement, VirtualDisplay};
 use std::time::{Duration, Instant};
@@ -25,6 +28,14 @@ use windows_sys::Win32::UI::Input::Pointer::{
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     PEN_FLAG_BARREL, PEN_FLAG_ERASER, PEN_FLAG_INVERTED, PEN_MASK_PRESSURE, PEN_MASK_TILT_X,
     PEN_MASK_TILT_Y, PT_PEN, PT_TOUCH, TOUCH_FLAG_NONE, TOUCH_MASK_NONE,
+};
+
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    MapVirtualKeyW, SendInput, INPUT, INPUT_KEYBOARD, INPUT_MOUSE, KEYEVENTF_EXTENDEDKEY,
+    KEYEVENTF_KEYUP, MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_HWHEEL, MOUSEEVENTF_LEFTDOWN,
+    MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_MOVE,
+    MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_VIRTUALDESK, MOUSEEVENTF_WHEEL,
+    MOUSEEVENTF_XDOWN, MOUSEEVENTF_XUP,
 };
 
 pub const MAX_TOUCH: usize = 10;
@@ -53,10 +64,82 @@ pub struct Touch {
     pub y: u16,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Mouse {
+    pub buttons: u8,
+    pub x: u16,
+    pub y: u16,
+    pub wheel: i16,
+    pub hwheel: i16,
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum Event {
     Pen(Pen),
     Touch(Vec<Touch>),
+    Mouse(Mouse),
+    Key { vk: u16, down: bool },
+}
+
+/// Tasten der Maus: Bit, gedrückt, losgelassen, Zusatzwert (X1/X2)
+const BUTTONS: [(u8, u32, u32, i32); 5] = [
+    (1, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, 0),
+    (2, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, 0),
+    (4, MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP, 0),
+    (8, MOUSEEVENTF_XDOWN, MOUSEEVENTF_XUP, 1),
+    (16, MOUSEEVENTF_XDOWN, MOUSEEVENTF_XUP, 2),
+];
+
+/// Was sich an den Maustasten geändert hat: (Flag, Zusatzwert).
+fn button_steps(prev: u8, cur: u8) -> Vec<(u32, i32)> {
+    BUTTONS
+        .iter()
+        .filter(|(bit, ..)| (prev ^ cur) & bit != 0)
+        .map(|&(bit, down, up, data)| (if cur & bit != 0 { down } else { up }, data))
+        .collect()
+}
+
+/// Tasten, die das Tablet drücken darf (HardKeys.kt).
+fn known_key(vk: u8) -> bool {
+    matches!(vk, 8 | 9 | 13 | 19 | 20 | 27 | 32..=40 | 44..=46 | 48..=57 | 65..=93 | 96..=107 | 109..=123 | 144 | 145 | 160..=165 | 186..=192 | 219..=222)
+}
+
+/// Tasten, die sich ihren Scancode mit dem Ziffernblock teilen.
+fn extended(vk: u16) -> bool {
+    matches!(vk, 33..=40 | 44..=46 | 91..=93 | 111 | 144 | 163 | 165)
+}
+
+fn mouse_input(flags: u32, dx: i32, dy: i32, data: i32) -> INPUT {
+    let mut i: INPUT = unsafe { std::mem::zeroed() };
+    i.r#type = INPUT_MOUSE;
+    i.Anonymous.mi.dwFlags = flags;
+    i.Anonymous.mi.dx = dx;
+    i.Anonymous.mi.dy = dy;
+    i.Anonymous.mi.mouseData = data as _;
+    i
+}
+
+fn key_input(vk: u16, down: bool) -> INPUT {
+    let mut i: INPUT = unsafe { std::mem::zeroed() };
+    i.r#type = INPUT_KEYBOARD;
+    i.Anonymous.ki.wVk = vk;
+    i.Anonymous.ki.wScan = unsafe { MapVirtualKeyW(vk as u32, 0) } as u16;
+    i.Anonymous.ki.dwFlags =
+        if down { 0 } else { KEYEVENTF_KEYUP } | if extended(vk) { KEYEVENTF_EXTENDEDKEY } else { 0 };
+    i
+}
+
+/// Pixel im gesamten Desktop → 0..65535, wie SendInput es erwartet (Mitte des Pixels).
+fn absolute(v: i32, len: i32) -> i32 {
+    let len = len.max(1) as i64;
+    ((v as i64 * 65536 + 32768) / len).clamp(0, 65535) as i32
+}
+
+/// Hat der PC einen Mauszeiger? Ohne angeschlossene Maus zeigt Windows keinen – dann behält
+/// das Tablet seinen eigenen.
+pub fn has_cursor() -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_MOUSEPRESENT};
+    unsafe { GetSystemMetrics(SM_MOUSEPRESENT) != 0 }
 }
 
 /// Druckkurve des S Pen (0–1024): „weich“ = wenig Kraft für kräftige Striche, „hart“ =
@@ -219,6 +302,17 @@ pub fn parse(b: &[u8]) -> Option<Event> {
             }
             Some(Event::Touch(v))
         }
+        3 if b.len() == 10 => Some(Event::Mouse(Mouse {
+            buttons: b[1] & 31,
+            x: u16_at(b, 2),
+            y: u16_at(b, 4),
+            wheel: u16_at(b, 6) as i16,
+            hwheel: u16_at(b, 8) as i16,
+        })),
+        4 if b.len() == 3 && known_key(b[2]) => Some(Event::Key {
+            vk: b[2] as u16,
+            down: b[1] != 0,
+        }),
         _ => None,
     }
 }
@@ -373,6 +467,9 @@ pub struct Injector {
     button: PenButton,
     pen_seen: Option<Instant>,
     touches: Vec<Touch>,
+    /// gedrückte Maustasten und Tasten (beim Trennen loslassen)
+    buttons: u8,
+    keys: Vec<u16>,
     errors: u32,
 }
 
@@ -404,6 +501,8 @@ impl Injector {
             button: PenButton::new(),
             pen_seen: None,
             touches: Vec::new(),
+            buttons: 0,
+            keys: Vec::new(),
             errors: 0,
         }
     }
@@ -460,12 +559,59 @@ impl Injector {
             match &mut ev {
                 Event::Pen(p) => fit(&mut p.x, &mut p.y),
                 Event::Touch(v) => v.iter_mut().for_each(|t| fit(&mut t.x, &mut t.y)),
+                Event::Mouse(m) => fit(&mut m.x, &mut m.y),
+                Event::Key { .. } => {}
             }
         }
         match ev {
             Event::Pen(p) => self.pen(p),
             Event::Touch(t) => self.touch(t),
+            Event::Mouse(m) => self.mouse(m),
+            Event::Key { vk, down } => self.key(vk, down),
         }
+    }
+
+    fn send(&mut self, inputs: &[INPUT]) {
+        if inputs.is_empty() {
+            return;
+        }
+        let n = unsafe { SendInput(inputs.len() as u32, inputs.as_ptr(), std::mem::size_of::<INPUT>() as i32) };
+        if n != inputs.len() as u32 {
+            self.errors += 1;
+            if self.errors <= 3 {
+                crate::log!("Mouse/keyboard handed to Windows: {}", std::io::Error::last_os_error());
+            }
+        }
+    }
+
+    fn mouse(&mut self, m: Mouse) {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN};
+        let Some(a) = self.area() else { return };
+        let at = map(m.x, m.y, &a);
+        let (w, h) = unsafe { (GetSystemMetrics(SM_CXVIRTUALSCREEN), GetSystemMetrics(SM_CYVIRTUALSCREEN)) };
+        let mut v = vec![mouse_input(
+            MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK,
+            absolute(at.x, w),
+            absolute(at.y, h),
+            0,
+        )];
+        v.extend(button_steps(self.buttons, m.buttons).into_iter().map(|(f, d)| mouse_input(f, 0, 0, d)));
+        if m.wheel != 0 {
+            v.push(mouse_input(MOUSEEVENTF_WHEEL, 0, 0, m.wheel as i32));
+        }
+        if m.hwheel != 0 {
+            v.push(mouse_input(MOUSEEVENTF_HWHEEL, 0, 0, m.hwheel as i32));
+        }
+        self.buttons = m.buttons;
+        self.send(&v);
+    }
+
+    fn key(&mut self, vk: u16, down: bool) {
+        self.keys.retain(|k| *k != vk);
+        if down {
+            self.keys.push(vk);
+        }
+        self.send(&[key_input(vk, down)]);
     }
 
     fn inject(&mut self, dev: HSYNTHETICPOINTERDEVICE, info: &[POINTER_TYPE_INFO]) {
@@ -661,6 +807,9 @@ impl Drop for Injector {
             self.pen(gone);
         }
         self.cancel_touches();
+        let mut up: Vec<INPUT> = button_steps(self.buttons, 0).into_iter().map(|(f, d)| mouse_input(f, 0, 0, d)).collect();
+        up.extend(self.keys.iter().map(|k| key_input(*k, false)));
+        self.send(&up);
         unsafe {
             if !self.pen_dev.is_null() {
                 DestroySyntheticPointerDevice(self.pen_dev);
@@ -794,6 +943,34 @@ mod tests {
         assert_eq!(parse(&[1, 0, 0]), None);
         assert_eq!(parse(&[9]), None);
         assert_eq!(parse(&[]), None);
+    }
+
+    #[test]
+    fn parses_mouse_and_keys() {
+        // genau so erzeugt von der Android-App (InputTest.mouseAndKeys)
+        assert_eq!(
+            parse(&[3, 3, 127, 255, 0, 0, 255, 136, 0, 60]),
+            Some(Event::Mouse(Mouse { buttons: 3, x: 32767, y: 0, wheel: -120, hwheel: 60 }))
+        );
+        assert_eq!(parse(&[4, 1, 65]), Some(Event::Key { vk: 65, down: true }));
+        assert_eq!(parse(&[4, 0, 162]), Some(Event::Key { vk: 162, down: false }));
+        assert_eq!(parse(&[4, 1, 255]), None);
+        assert_eq!(parse(&[4, 1]), None);
+        assert_eq!(parse(&[3, 1, 0]), None);
+    }
+
+    #[test]
+    fn mouse_buttons_and_position() {
+        assert_eq!(button_steps(0, 1), vec![(MOUSEEVENTF_LEFTDOWN, 0)]);
+        assert_eq!(button_steps(3, 1), vec![(MOUSEEVENTF_RIGHTUP, 0)]);
+        assert_eq!(button_steps(8, 16), vec![(MOUSEEVENTF_XUP, 1), (MOUSEEVENTF_XDOWN, 2)]);
+        assert!(button_steps(5, 5).is_empty());
+        // Windows rechnet v * Breite / 65536 zurück: jedes Pixel muss sich selbst treffen
+        for len in [1024, 1920, 2560, 4480, 6400] {
+            for px in [0, 1, len / 3, len / 2, len - 1] {
+                assert_eq!(absolute(px, len) as i64 * len as i64 / 65536, px as i64, "{px}/{len}");
+            }
+        }
     }
 
     #[test]

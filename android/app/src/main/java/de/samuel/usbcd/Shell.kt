@@ -148,6 +148,9 @@ class Shell(private val activity: Activity, private val root: FrameLayout, priva
         return hit(stage, x, y)
     }
 
+    /** Клавиатура, подключённая к планшету, печатает на ПК: его картинка видна и не закрыта меню. */
+    fun takesKeys() = mode != Mode.PANEL && scrim.visibility != View.VISIBLE && drawer.visibility != View.VISIBLE
+
     private fun hit(v: View, x: Float, y: Float) = x >= v.x && x < v.x + v.width && y >= v.y && y < v.y + v.height
 
     /** true = что-то было открыто и закрылось. */

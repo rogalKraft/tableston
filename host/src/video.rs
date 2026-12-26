@@ -90,6 +90,9 @@ pub struct StreamParams {
     pub bitrate: u64,
     /// Grafikchip (PCI-Hersteller) für die Aufnahme; None = Windows-Standard
     pub capture_gpu: Option<u32>,
+    /// Intel: Farben rechnet der Prozessor um, kodiert wird weiter im Grafikchip. Ältere
+    /// Chips (6. Generation) können die Umrechnung im Chip nicht (`vpp_qsv` bricht ab).
+    pub qsv_cpu_colour: bool,
     /// gleichmäßiger Bildstrom (Kopien füllen Pausen); false = nur bei Änderungen
     pub dup_frames: bool,
     /// Dekoder-Prüfung beim ersten Verbinden: 5 Bilder/s, damit das Tablet eindeutig
@@ -136,7 +139,11 @@ pub fn bitrate_for(cfg: &Config, w: u32, h: u32, fps: u32, codec: Codec) -> u64 
 
 pub fn ffmpeg_args(cfg: &Config, p: &StreamParams) -> Vec<String> {
     let src = capture_source(cfg, p);
-    let post = colour_filter(p.encoder);
+    let post = if p.encoder == Encoder::Qsv && p.qsv_cpu_colour {
+        ",hwdownload,format=bgra,format=nv12,setparams=colorspace=smpte170m:range=tv"
+    } else {
+        colour_filter(p.encoder)
+    };
     let c = match p.codec {
         Codec::Avc => "h264",
         Codec::Hevc => "hevc",
@@ -158,6 +165,11 @@ pub fn ffmpeg_args(cfg: &Config, p: &StreamParams) -> Vec<String> {
     if let Some(v) = p.capture_gpu {
         a.push("-init_hw_device".into());
         a.push(format!("d3d11va=usbcd:,vendor_id=0x{v:04x}"));
+        if p.encoder == Encoder::Qsv && p.qsv_cpu_colour {
+            // die Bilder kommen aus dem Arbeitsspeicher: dem Encoder den Chip ausdrücklich nennen
+            a.push("-init_hw_device".into());
+            a.push("qsv=enc@usbcd".into());
+        }
         a.push("-filter_hw_device".into());
         a.push("usbcd".into());
     }
@@ -277,6 +289,12 @@ fn encoder_args(p: &StreamParams, c: &str, max: bool) -> Vec<String> {
             }
             v
         }
+        // sparsam mit Optionen: der Weg für ältere Chips
+        Encoder::Qsv if p.qsv_cpu_colour => {
+            let mut v = vec![format!("{c}_qsv")];
+            v.extend(["-preset", "veryfast", "-async_depth", "1", "-bf", "0"].map(String::from));
+            v
+        }
         Encoder::Qsv => vec![
             format!("{c}_qsv"),
             "-preset".into(),
@@ -345,6 +363,7 @@ pub fn send_settings(sock: &mut TcpStream) -> std::io::Result<()> {
     let j = serde_json::json!({
         "brightness": b,
         "input": c.tablet_input,
+        "cursor": c.capture_cursor && crate::input::has_cursor(),
         "stats": c.show_stats,
         "dnd": c.tablet_dnd,
         // nur, wenn der Windows-Regler den Tablet-Ton auch wirklich beeinflusst
@@ -627,6 +646,7 @@ mod tests {
             encoder: Encoder::Nvenc,
             bitrate: 40_000_000,
             capture_gpu,
+            qsv_cpu_colour: false,
             dup_frames: true,
             probe: false,
             native: true,
@@ -693,6 +713,12 @@ mod tests {
         assert!(a
             .iter()
             .any(|s| s.contains("vpp_qsv=format=nv12:out_color_matrix=bt709:out_range=limited")));
+        // ältere Intel-Chips: ohne vpp_qsv, aber weiter mit dem Encoder des Chips
+        p.qsv_cpu_colour = true;
+        p.capture_gpu = Some(0x8086);
+        let a = ffmpeg_args(&cfg, &p).join(" ");
+        assert!(!a.contains("vpp_qsv") && !a.contains("low_delay_brc") && a.contains("format=nv12"));
+        assert!(a.contains("-init_hw_device qsv=enc@usbcd") && a.contains("_qsv -preset"));
         p.encoder = Encoder::Software;
         let a = ffmpeg_args(&cfg, &p);
         assert!(a

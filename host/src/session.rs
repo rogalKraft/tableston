@@ -519,6 +519,7 @@ fn run_inner(cfg: &Config, adb: &Adb, serial: &str, launch: bool) -> Result<()> 
         encoder,
         bitrate,
         capture_gpu,
+        qsv_cpu_colour: QSV_CPU_COLOUR.load(std::sync::atomic::Ordering::Relaxed),
         dup_frames: !sparse_allowed(&cfg_serial_prompt(cfg, serial)),
         // erstes Verbinden dieses Tablets: erst den Dekoder prüfen
         probe: cfg.sparse_frames
@@ -802,6 +803,9 @@ struct Ctx<'a> {
     sig: String,
 }
 
+/// Dieser Intel-Chip kann die Farben nicht selbst umrechnen (gemerkt bis zum Programmende).
+static QSV_CPU_COLOUR: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// Laufende Übertragung: ändert sich bei Neustarts, neuen Einstellungen und neuen Stufen.
 struct Live {
     params: StreamParams,
@@ -838,6 +842,18 @@ impl Live {
         }
         if started.elapsed() > Duration::from_secs(20) {
             self.restarts = 0;
+        }
+        // Intel bricht gleich beim Start ab: erst die Farben im Prozessor umrechnen, bevor es
+        // zum Software-Encoder geht (der kann kein HEVC und kostet viel mehr)
+        if self.params.encoder == Encoder::Qsv
+            && !self.params.qsv_cpu_colour
+            && started.elapsed() < Duration::from_secs(5)
+            && display::hmonitor_for(&ctx.vd.device_name) == Some(self.params.hmonitor)
+        {
+            crate::log!("Intel encoder ended at once, the processor now converts the colours for it");
+            self.params.qsv_cpu_colour = true;
+            QSV_CPU_COLOUR.store(true, std::sync::atomic::Ordering::Relaxed);
+            return Ok(());
         }
         self.restarts += 1;
         if self.restarts > 5 {
