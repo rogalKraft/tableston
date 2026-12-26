@@ -3,7 +3,8 @@
 # among the artifacts of the run.
 #
 # Secret ANDROID_KEYSTORE: the keystore that signs the tablet app, as base64. It has to stay the
-# same for ever, or tablets refuse the update. See docs/build.md.
+# same for ever, or tablets refuse the update. Secret UPDATE_KEY: signs the setup for the updater of
+# the program (host/src/update.rs), which accepts no other key. See docs/build.md for both.
 name: Release
 
 on:
@@ -69,6 +70,16 @@ jobs:
           $out = & $signer.FullName verify --print-certs installer\deps\Tableston.apk
           if ($LASTEXITCODE -ne 0) { throw 'the app is not signed' }
           if (-not ($out -match 'c3ec1df9c60d1dfe623842bb2c18246f044d1d840aa1229e7d4b5b5806722e30')) { throw "signed with another key: tablets would refuse the update`n$out" }
+
+      - name: Signature for the updater
+        env:
+          UPDATE_KEY: ${{ secrets.UPDATE_KEY }}
+        run: |
+          $setup = (Get-Item installer\Output\Tableston-Setup-*.exe).FullName
+          node tools\sign-update.js $setup
+          if ($LASTEXITCODE -ne 0) { throw 'not signed' }
+          $p = Start-Process host\target\release\Tableston.exe -ArgumentList "--verify-update `"$setup`" `"$setup.sig`"" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "the program itself refuses the signature ($($p.ExitCode))" }
 
       - name: Checksum
         run: |

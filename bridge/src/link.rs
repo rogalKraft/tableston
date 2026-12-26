@@ -130,7 +130,10 @@ async fn serve() -> Result<()> {
     crate::cursor::init();
     tokio::spawn(crate::host::run());
     tokio::spawn(crate::settings::run());
-    tokio::spawn(crate::language::settle());
+    tokio::spawn(async {
+        let _ = tokio::task::spawn_blocking(crate::widget::renew).await;
+        crate::language::settle().await;
+    });
     tokio::spawn(async {
         let mut t = tokio::time::interval(Duration::from_millis(120));
         loop {

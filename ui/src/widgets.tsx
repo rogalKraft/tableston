@@ -8,6 +8,7 @@ interface Widget {
   page: string;
   title: string;
   enabled: boolean;
+  old?: boolean;
   properties: Property[];
   settings: Record<string, unknown>;
   translations: unknown;
@@ -211,6 +212,7 @@ export function WidgetsPage({ act }: PageProps) {
             <input type="checkbox" role="switch" className="switch" aria-label={t('Показывать на планшете')} checked={w.enabled}
               onChange={(e) => { const on = e.target.checked; setWidgets((all) => all!.map((x) => (x.page === w.page ? { ...x, enabled: on } : x))); void act('widget-show', on, w.page); }} />
           </Row>
+          {w.old && <p className="error">{t('Установлен старой версией Tableston и может не работать. Добавьте его файл ещё раз, настройки останутся.')}</p>}
           {open === w.page && (
             <>
               <Settings widget={w} change={(n, v) => void change(w, n, v)} />

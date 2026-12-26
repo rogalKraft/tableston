@@ -195,6 +195,12 @@ export function ProgramPage({ state, host, act }: PageProps) {
           <button type="button" onClick={() => void act('folder')}>{t('Открыть')}</button>
         </Row>
         <Row label={t('Версия')} hint={state.tablet?.app ? `${t('приложение на планшете')}: ${state.tablet.app}` : undefined}><span className="value">{host.version}</span></Row>
+        {host.update && (
+          <Row label={`${t('Вышла версия')} ${host.update}`} hint={t('Настройки останутся. Windows спросит разрешение на установку.')}>
+            <button type="button" className="primary" onClick={() => void act('update', host.update)}>{t('Обновить')}</button>
+          </Row>
+        )}
+        <Toggle label={t('Сообщать о новых версиях')} hint={t('Раз в день спрашивает GitHub. Без вашего согласия ничего не ставит.')} on={host.settings.update_check} onChange={set(act, 'update_check')} />
       </Card>
       <Card title={t('Оформление')} note={t('Одно на окно, панель и меню планшета.')}>
         <div className="themes" role="radiogroup" aria-label={t('Оформление')}>

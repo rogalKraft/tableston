@@ -20,7 +20,20 @@ const TEXTS: &[(&str, &str)] = &[
     ("About Tableston …", "О программе …"),
     ("About Tableston", "О программе Tableston"),
     ("Quit Tableston", "Закрыть Tableston"),
-    // --- виджеты ---
+    // --- обновления ---
+    ("Tableston update available", "Вышло обновление Tableston"),
+    ("Version {v} is available (installed: {i}).", "Версия {v}, у вас {i}."),
+    ("Update now", "Обновить"),
+    ("What's new?", "Что нового"),
+    ("Skip version", "Пропустить"),
+    ("Tableston update not installed", "Обновление не установлено"),
+    ("Downloading Tableston update", "Загружаю обновление Tableston"),
+    ("Version {v} is being downloaded and verified …", "Загружаю и проверяю версию {v} …"),
+    ("The signature could not be downloaded. Please try again later.", "Не удалось загрузить подпись обновления. Попробуйте позже."),
+    ("The setup could not be downloaded. Please try again later.", "Не удалось загрузить установщик. Попробуйте позже."),
+    ("The downloaded setup has no valid signature from the Tableston publisher and was deleted. Please report this in the Tableston project on GitHub.", "У загруженного установщика нет верной подписи Tableston, он удалён. Сообщите об этом на странице Tableston на GitHub."),
+    ("The setup is not newer than the installed version.", "Эта версия не новее установленной."),
+    ("The setup could not be started.", "Не удалось запустить установщик."),
     // --- состояние ---
     ("Getting ready …", "Подготовка …"),
     ("Waiting for tablet (connect via USB-C)", "Жду планшет (первый раз – по кабелю USB-C)"),

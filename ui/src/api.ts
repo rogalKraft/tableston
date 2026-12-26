@@ -20,10 +20,13 @@ export interface Settings {
   camera: string | null;
   autostart: boolean;
   dictation: boolean;
+  update_check: boolean;
 }
 
 export interface Host {
   version: string;
+  /** a newer one that is out */
+  update: string | null;
   status: string;
   connected: boolean;
   paused: boolean;

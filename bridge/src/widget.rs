@@ -17,6 +17,8 @@ use std::time::Duration;
 const RUNTIME: &str = include_str!("../../icue/runtime.js");
 const PANEL: &str = "127.0.0.1:18765";
 const MAX: usize = 12 << 20;
+/// Raise it when a page made by this file changes in a way that installed widgets need too.
+const FORMAT: u64 = 1;
 /// Plugins that do their job
 const KNOWN: &[&str] = &[
     "Sensorsdataprovider", "Mediadataprovider", "Linkprovider", "Fpsdataprovider",
@@ -38,6 +40,10 @@ struct Options {
 }
 
 pub fn run(args: &[&str]) -> i32 {
+    if args == ["--renew"] {
+        renew();
+        return 0;
+    }
     match options(args).and_then(install) {
         Ok(text) => {
             println!("{text}");
@@ -91,12 +97,60 @@ fn install(o: Options) -> Result<String> {
         std::fs::write(out, html)?;
         return Ok(w.about());
     }
-    let config = o.config.unwrap_or_else(config);
-    let text = std::fs::read_to_string(&config).with_context(|| config.display().to_string())?;
-    let mut cfg: Value = serde_json::from_str(text.trim_start_matches('\u{feff}'))?;
-    add_page(&mut cfg, &w.id, &w.name, html)?;
-    save(&config, &serde_json::to_string_pretty(&cfg)?)?;
+    let ours = o.config.is_none();
+    edit(&o.config.unwrap_or_else(config), |cfg| add_page(cfg, &w.id, &w.name, html))?;
+    if ours {
+        keep(&o.source, &page_id(&w.id))?;
+    }
     Ok(w.about())
+}
+
+/// The package of an installed widget, for renew().
+fn package(page: &str) -> PathBuf {
+    crate::dir().join("widgets").join(format!("{page}.icuewidget"))
+}
+
+fn keep(source: &Path, page: &str) -> Result<()> {
+    let to = package(page);
+    if source == to {
+        return Ok(());
+    }
+    // installed from a folder: an older package must not come back
+    let _ = std::fs::remove_file(&to);
+    if source.is_file() {
+        std::fs::create_dir_all(crate::dir().join("widgets"))?;
+        std::fs::copy(source, to)?;
+    }
+    Ok(())
+}
+
+/// Made by another version of this program?
+fn is_old(html: &str, data: &Value) -> bool {
+    let plain = |s: &str| s.replace('\r', "");
+    let runtime = plain(&harmless(RUNTIME));
+    let ours = runtime.split("(__WIDGET__)").next().unwrap_or("");
+    data["format"].as_u64().unwrap_or(1) != FORMAT || !plain(html).contains(ours)
+}
+
+/// After an update of Tableston: makes the pages of the installed widgets anew. Settings, data and
+/// permissions stay as they are.
+pub fn renew() {
+    let Ok(all) = all() else { return }; // no panel yet
+    let granted = load(&crate::dir().join("widgets.json")).unwrap_or(Value::Null);
+    for w in all.as_array().into_iter().flatten().filter(|w| w["old"] == true) {
+        let page = w["page"].as_str().unwrap_or("");
+        let file = package(page);
+        if !file.is_file() {
+            crate::link::log(&format!("widget {page} is from an older version, its package is not here"));
+            continue;
+        }
+        let files = granted.as_object().into_iter().flatten()
+            .any(|(_, g)| page_id(g["id"].as_str().unwrap_or("")) == page && g["files"].as_array().is_some_and(|f| !f.is_empty()));
+        match put(&file, files) {
+            Ok(_) => crate::link::log(&format!("widget {page} renewed")),
+            Err(e) => crate::link::log(&format!("widget {page} not renewed: {e:#}")),
+        }
+    }
 }
 
 fn config() -> PathBuf {
@@ -152,10 +206,10 @@ pub fn all() -> Result<Value> {
         if !p["id"].as_str().is_some_and(|i| i.starts_with("icue-")) {
             continue;
         }
-        let Some((_, d)) = html_of(p).and_then(|h| data_of(h.as_str()?)) else { continue };
+        let Some((d, old)) = html_of(p).and_then(|h| h.as_str()).and_then(|h| data_of(h).map(|(_, d)| { let old = is_old(h, &d); (d, old) })) else { continue };
         out.push(json!({
             "page": p["id"], "title": p["title"], "enabled": p["enabled"], "properties": d["properties"], "settings": d["settings"],
-            "translations": d["translations"], "modules": d["modules"], "groups": d["groups"],
+            "translations": d["translations"], "modules": d["modules"], "groups": d["groups"], "old": old,
         }));
     }
     Ok(out.into())
@@ -218,6 +272,7 @@ pub fn remove(page: &str) -> Result<()> {
         }
         Ok(())
     })?;
+    let _ = std::fs::remove_file(package(page));
     if id.is_empty() {
         return Ok(());
     }
@@ -564,7 +619,7 @@ impl Widget {
         let mut w = json!({
             "uniqueId": format!("tableston-{}", self.id), "language": language, "properties": properties, "settings": set,
             "translations": translations, "modules": self.modules(), "groups": self.groups(&self.text("index.html")), "files": files, "plugins": self.wanted,
-            "state": { "pc": state["pc"], "media": state["media"] },
+            "state": { "pc": state["pc"], "media": state["media"] }, "format": FORMAT,
         });
         if let Some(k) = key {
             w["key"] = k.into();
@@ -798,6 +853,16 @@ mod tests {
         assert_eq!((&before[..old.start], &before[old.end..], &was["files"]), (&after[..place.start], &after[place.end..], &d["files"]));
         assert!(set_in(page, "other", &json!(1)).is_err());
         assert!(set_in(page, "color", &json!({ "a": 1 })).is_err());
+    }
+
+    #[test]
+    fn pages_of_other_versions_are_known() {
+        let html = sample().page(Some("k"), &Map::new(), &Value::Null, "ru");
+        let d = data_of(&html).unwrap().1;
+        assert!(!is_old(&html, &d) && !is_old(&html.replace('\n', "\r\n"), &d));
+        assert!(is_old(&html.replacen("__tablestonModule", "x", 1), &d), "another runtime");
+        assert!(is_old(&html, &json!({ "format": 0 })));
+        assert!(!is_old(&html, &json!({})), "0.12.0 did not write it");
     }
 
     #[test]

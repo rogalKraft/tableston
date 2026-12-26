@@ -62,6 +62,7 @@ fn answer(r: &Value) -> Result<Value> {
             tray::set_device(serial, &tray::name_of(serial), v.as_bool().context("true or false")?);
         }
         "language" => crate::i18n::reload(),
+        "update" => crate::update::install(v.as_str().context("version")?),
         "folder" => tray::open(&config::data_dir().to_string_lossy()),
         "windows" => match v.as_str() {
             Some(p @ ("display" | "sound")) => tray::open(&format!("ms-settings:{p}")),
@@ -85,6 +86,7 @@ fn current() -> Value {
     let labels = crate::camera::labels(&cams);
     json!({
         "version": env!("CARGO_PKG_VERSION"),
+        "update": crate::update::available().map(|r| r.version),
         "status": state::status(),
         "connected": crate::session::active_serial().is_some(),
         "paused": state::paused(),
@@ -109,6 +111,7 @@ fn current() -> Value {
             "camera": camera,
             "autostart": tray::autostart_known(),
             "dictation": c.dictation,
+            "update_check": c.update_check,
         },
     })
 }
@@ -167,6 +170,13 @@ fn set(key: &str, v: &Value) -> Result<()> {
             state::request_reconnect();
         }
         "webcam" => tray::set_webcam(on()?),
+        "update_check" => {
+            let on = on()?;
+            config::update(|c| c.update_check = on);
+            if on {
+                crate::update::check_now();
+            }
+        }
         "camera" => crate::camera::choose(text()?),
         "autostart" => tray::set_autostart(on()?)?,
         "dictation" => {

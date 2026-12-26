@@ -44,10 +44,12 @@ const EN: Record<string, string> = {
   'Установить этот виджет?': 'Install this widget?', 'Виджеты – это чужие программы. Ставьте только те, которым доверяете.': 'Widgets are programs by other people. Only install those you trust.', 'Установить': 'Install', 'Отмена': 'Cancel',
   'Установить без доступа к файлам': 'Install without access to files', 'Установить и разрешить файлы': 'Install and allow the files', 'Пока ни одного виджета.': 'No widgets yet.', 'Страница на планшете': 'A page on the tablet', 'Спрятан': 'Hidden',
   'Настроить': 'Settings', 'Настройки': 'Settings', 'Показывать на планшете': 'Show on the tablet', 'Удалить вместе с его данными?': 'Remove it together with its data?', 'Удалить': 'Remove', 'Удалить виджет': 'Remove widget',
+  'Установлен старой версией Tableston и может не работать. Добавьте его файл ещё раз, настройки останутся.': 'Installed by an older Tableston, it may not work. Add its file once more, the settings stay.',
   'Пока не настраивается': 'Cannot be set yet', 'У этого виджета нет настроек.': 'This widget has no settings.',
   'Процессор, загрузка': 'Processor, load', 'Процессор, температура': 'Processor, temperature', 'Процессор, мощность': 'Processor, power', 'Видеокарта, загрузка': 'Graphics, load', 'Видеокарта, температура': 'Graphics, temperature', 'Видеокарта, мощность': 'Graphics, power', 'Видеокарта, вентилятор': 'Graphics, fan', 'Видеокарта, память': 'Graphics, memory', 'Память': 'Memory',
   // program
   'Запускать вместе с Windows': 'Start with Windows', 'Папка настроек и журналов': 'Folder with settings and logs', 'Открыть': 'Open', 'Версия': 'Version', 'приложение на планшете': 'app on the tablet',
+  'Вышла версия': 'New version', 'Настройки останутся. Windows спросит разрешение на установку.': 'Your settings stay. Windows asks before it installs.', 'Обновить': 'Update', 'Сообщать о новых версиях': 'Tell me about new versions', 'Раз в день спрашивает GitHub. Без вашего согласия ничего не ставит.': 'Asks GitHub once a day. Installs nothing without your consent.',
   'Язык интерфейса': 'Language', 'Окно, панель и планшет.': 'Window, panel and tablet.',
   'Оформление': 'Look', 'Одно на окно, панель и меню планшета.': 'One for the window, the panel and the menus of the tablet.', 'Камин': 'Hearth', 'Сумерки': 'Dusk', 'Лён': 'Linen',
   'О программе': 'About', 'Свободная программа, лицензия GPL-3.0. Без гарантий.': 'Free software, licence GPL-3.0. No warranty.', 'Основана на': 'Based on', 'Исходный код': 'Source code',

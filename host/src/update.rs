@@ -556,6 +556,11 @@ pub fn start(test: bool) {
     });
 }
 
+/// Asks now instead of at the next daily time.
+pub fn check_now() {
+    CHECK_NOW.store(true, Ordering::SeqCst);
+}
+
 fn check() {
     let release = match fetch_latest() {
         Ok(r) => r,
