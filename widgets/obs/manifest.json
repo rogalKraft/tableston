@@ -1,0 +1,14 @@
+{
+  "author": "Tableston",
+  "id": "com.tableston.obs",
+  "name": "OBS",
+  "description": "Scenes, sound, streaming and recording of OBS Studio 28 or newer, with a live picture.",
+  "version": "1.0.0",
+  "preview_icon": "resources/icon.svg",
+  "min_framework_version": "1.0.0",
+  "min_app_version": "5.47",
+  "os": [{ "platform": "windows" }],
+  "supported_devices": [{ "type": "dashboard_lcd" }],
+  "interactive": true,
+  "permissions": [{ "type": "url", "domain": "127.0.0.1", "port": 4455 }]
+}

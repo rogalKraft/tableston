@@ -1,0 +1,28 @@
+{
+  "en": {
+    "translation": {
+      "Connection": "Connection",
+      "Password": "Password from OBS",
+      "Port": "Port",
+      "Picture": "Picture",
+      "Show picture": "Show the picture",
+      "Pictures per second": "Pictures per second",
+      "Behaviour": "Behaviour",
+      "Ask twice": "Second tap to start or stop streaming and to stop recording",
+      "Help": "In OBS: Tools, WebSocket Server Settings. Enable the server, press Show Connect Info and copy the password here."
+    }
+  },
+  "ru": {
+    "translation": {
+      "Connection": "Подключение",
+      "Password": "Пароль из OBS",
+      "Port": "Порт",
+      "Picture": "Картинка",
+      "Show picture": "Показывать картинку",
+      "Pictures per second": "Кадров в секунду",
+      "Behaviour": "Поведение",
+      "Ask twice": "Второе касание, чтобы начать или закончить эфир и остановить запись",
+      "Help": "В OBS: Сервис → Настройки сервера WebSocket. Включите сервер, нажмите «Показать сведения о подключении» и скопируйте пароль сюда."
+    }
+  }
+}

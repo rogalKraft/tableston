@@ -1,0 +1,15 @@
+{
+  "author": "Tableston",
+  "id": "com.tableston.discord",
+  "name": "Discord",
+  "description": "The voice channel you are in, who is speaking, microphone and sound, channels to join, chat to read and the soundboard. Works in Tableston only.",
+  "version": "1.0.0",
+  "preview_icon": "resources/icon.svg",
+  "min_framework_version": "1.0.0",
+  "min_app_version": "5.47",
+  "os": [{ "platform": "windows" }],
+  "supported_devices": [{ "type": "dashboard_lcd" }],
+  "interactive": true,
+  "required_plugins": ["tableston.discordprovider:Discord:1.0"],
+  "permissions": []
+}

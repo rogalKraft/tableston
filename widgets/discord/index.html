@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Discord</title>
+    <link rel="icon" type="image/svg+xml" href="resources/icon.svg" />
+    <meta name="x-icue-property" content="firstTab" data-label="tr('Start with')" data-type="combobox" data-default="'voice'" data-values="[{ key: 'voice', value: tr('Voice') }, { key: 'chat', value: tr('Chat') }, { key: 'sounds', value: tr('Sounds') }]" />
+    <meta name="x-icue-property" content="showNames" data-label="tr('Names')" data-type="switch" data-default="true" />
+    <script type="application/json" id="x-icue-groups">[{ "title": "tr('View')", "properties": ["firstTab", "showNames"] }]</script>
+    <link rel="stylesheet" href="styles/style.css" />
+  </head>
+  <body>
+    <main id="app" hidden>
+      <section id="call">
+        <header><h1></h1><small></small></header>
+        <div id="people"></div>
+        <p id="warn" role="status" hidden></p>
+        <div id="buttons"></div>
+      </section>
+      <section id="side">
+        <nav id="tabs" role="tablist"></nav>
+        <div id="list"></div>
+      </section>
+    </main>
+    <section id="away"><img src="resources/icon.svg" alt="" /><h1></h1><p></p></section>
+    <script src="scripts/app.js"></script>
+  </body>
+</html>

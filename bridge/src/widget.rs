@@ -25,6 +25,8 @@ const KNOWN: &[&str] = &[
     "Sensorsdataprovider", "Mediadataprovider", "Linkprovider", "Fpsdataprovider",
     "Notificationsprovider", "Filesystemprovider", "Deviceactionprovider",
 ];
+/// Only for our own widgets: voices and messages of other people
+const PRIVATE: &str = "Discordprovider";
 /// Plugins that load, but cannot do their job: the widget is told so
 const PARTLY: &[&str] = &["Streamdeck"];
 
@@ -109,8 +111,7 @@ fn options(args: &[&str]) -> Result<Options> {
 }
 
 fn install(o: Options) -> Result<String> {
-    let files = read(&o.source)?;
-    let w = Widget::new(files)?;
+    let w = Widget::from(&o.source)?;
     if o.check {
         return Ok(w.about(true));
     }
@@ -134,6 +135,14 @@ fn package(page: &str) -> PathBuf {
     crate::dir().join("widgets").join(format!("{page}.icuewidget"))
 }
 
+/// Where the widget of this page can be made anew from.
+fn origin(page: &str) -> Option<PathBuf> {
+    let ours = crate::own::names().map(|n| PathBuf::from(format!("tableston:{n}")));
+    let file = package(page);
+    // a package first: nothing of ours is ever kept as one
+    if file.is_file() { Some(file) } else { ours.into_iter().find(|s| Widget::from(s).is_ok_and(|w| page_id(&w.id) == page)) }
+}
+
 fn keep(source: &Path, page: &str) -> Result<()> {
     let to = package(page);
     if source == to {
@@ -153,7 +162,13 @@ fn is_old(html: &str, data: &Value) -> bool {
     let plain = |s: &str| s.replace('\r', "");
     let runtime = plain(&harmless(RUNTIME));
     let ours = runtime.split("(__WIDGET__)").next().unwrap_or("");
-    data["format"].as_u64().unwrap_or(1) != FORMAT || !plain(html).contains(ours)
+    data["format"].as_u64().unwrap_or(1) != FORMAT || !plain(html).contains(ours) || data["own"].as_str().is_some_and(|v| is_other(data, v))
+}
+
+/// One of our own widgets, but not as it is compiled in now?
+fn is_other(data: &Value, version: &str) -> bool {
+    let id = data["uniqueId"].as_str().and_then(|u| u.strip_prefix("tableston-")).unwrap_or("");
+    origin(&page_id(id)).and_then(|s| Widget::from(&s).ok()).is_some_and(|w| w.version() != version)
 }
 
 /// After an update of Tableston: makes the pages of the installed widgets anew. Settings, data and
@@ -163,11 +178,10 @@ pub fn renew() {
     let granted = load(&crate::dir().join("widgets.json")).unwrap_or(Value::Null);
     for w in all.as_array().into_iter().flatten().filter(|w| w["old"] == true) {
         let page = w["page"].as_str().unwrap_or("");
-        let file = package(page);
-        if !file.is_file() {
+        let Some(file) = origin(page) else {
             crate::link::log(&format!("widget {page} is from an older version, its package is not here"));
             continue;
-        }
+        };
         match put(&file, allowed(&granted, page)) {
             Ok(_) => crate::link::log(&format!("widget {page} renewed")),
             Err(e) => crate::link::log(&format!("widget {page} not renewed: {e:#}")),
@@ -185,10 +199,7 @@ fn allowed(granted: &Value, page: &str) -> Access {
 
 /// Gives or takes a permission later.
 pub fn access(page: &str, access: Access) -> Result<()> {
-    let file = package(page);
-    if !page.starts_with("icue-") || !file.is_file() {
-        bail!("{}", say("Добавьте файл виджета ещё раз", "Add the file of the widget once more"));
-    }
+    let file = origin(page).context(say("Добавьте файл виджета ещё раз", "Add the file of the widget once more"))?;
     put(&file, access).map(|_| ())
 }
 
@@ -217,14 +228,25 @@ fn script_json(v: &Value) -> String {
 
 /// What a package is and wants, before the user decides.
 pub fn look(file: &Path) -> Result<Value> {
-    let w = Widget::new(read(file)?)?;
+    let w = Widget::from(file)?;
     let about: Vec<String> = w.about(true).lines().map(|l| l.strip_prefix("files: ").or_else(|| l.strip_prefix("near: ")).unwrap_or(l).to_string()).collect();
     Ok(json!({ "about": about.join("\n"), "files": !w.paths().is_empty(), "near": !w.near().places().is_empty() }))
 }
 
+/// Our own widgets for the window: name, title, what it does, its page if it is installed.
+pub fn own() -> Result<Value> {
+    let all = all()?;
+    let on = |page: &str| all.as_array().into_iter().flatten().any(|w| w["page"] == page);
+    crate::own::names().map(|n| {
+        let w = Widget::from(Path::new(&format!("tableston:{n}")))?;
+        let page = page_id(&w.id);
+        Ok(json!({ "name": n, "title": w.name, "installed": on(&page), "page": page }))
+    }).collect::<Result<Vec<_>>>().map(Value::from)
+}
+
 /// Installs or renews a widget; what the user has set stays. Returns its page.
 pub fn put(file: &Path, access: Access) -> Result<String> {
-    let w = Widget::new(read(file)?)?;
+    let w = Widget::from(file)?;
     let page = page_id(&w.id);
     let old = all()?.as_array().into_iter().flatten().find(|o| o["page"] == page.as_str()).map(|o| o["settings"].clone());
     let set = old.and_then(|s| s.as_object().cloned()).unwrap_or_default();
@@ -410,6 +432,8 @@ struct Widget {
     manifest: Value,
     files: Files,
     wanted: Vec<String>,
+    /// one of own.rs
+    own: bool,
 }
 
 fn rx(s: &str) -> Regex {
@@ -486,6 +510,17 @@ fn percent_decode(s: &str) -> String {
 }
 
 impl Widget {
+    fn from(source: &Path) -> Result<Self> {
+        match crate::own::files(source) {
+            Some(files) => Ok(Self { own: true, ..Self::new(files)? }),
+            None => Self::new(read(source)?),
+        }
+    }
+
+    fn version(&self) -> &str {
+        self.manifest["version"].as_str().unwrap_or("")
+    }
+
     fn new(files: Files) -> Result<Self> {
         for need in ["manifest.json", "index.html"] {
             if !files.contains_key(need) {
@@ -508,6 +543,7 @@ impl Widget {
             id,
             manifest,
             files,
+            own: false,
         })
     }
 
@@ -697,6 +733,9 @@ impl Widget {
         if let Some(k) = key {
             w["key"] = k.into();
         }
+        if self.own {
+            w["own"] = self.version().into();
+        }
         let data = script_json(&w);
         let script = format!("<script>{}</script>", harmless(RUNTIME).replacen("(__WIDGET__)", &format!("({data})"), 1));
         match rx("(?i)<head[^>]*>").find(&html) {
@@ -800,7 +839,7 @@ impl Widget {
                 crate::hex(&k)
             }
         };
-        let plugins: Vec<&String> = self.wanted.iter().filter(|n| KNOWN.contains(&n.as_str())).collect();
+        let plugins: Vec<&String> = self.wanted.iter().filter(|n| KNOWN.contains(&n.as_str()) || self.own && *n == PRIVATE).collect();
         all.insert(key.clone(), json!({
             "id": self.id, "plugins": plugins, "sites": self.sites(),
             "files": if access.files { self.paths() } else { Vec::new() },
@@ -818,6 +857,8 @@ impl Widget {
         for n in &self.wanted {
             if PARTLY.contains(&n.as_str()) {
                 out.push(format!("{n}: {}", say("нет связи, виджет покажет, что оно недоступно", "no connection, the widget will say so")));
+            } else if self.own && n == PRIVATE {
+                out.push(say("Discord: голос, чат и звуки", "Discord: voice, chat and sounds").into());
             } else if !KNOWN.contains(&n.as_str()) {
                 out.push(format!("{n}: {}", say("не поддерживается", "not supported")));
             }
@@ -998,6 +1039,36 @@ mod tests {
         let h = w.page(None, &Map::new(), &Value::Null, "ru");
         assert!(!h.contains("Content-Security-Policy") && h.contains(r#"<meta charset="utf-8">"#));
         assert!(h.contains("<script>last()</script></head>") && h.ends_with(r"<b></b><script>let s = '<\/script>';</script></body>"));
+    }
+
+    #[test]
+    fn our_own_widgets_are_complete() {
+        for n in crate::own::names() {
+            let w = Widget::from(Path::new(&format!("tableston:{n}"))).unwrap();
+            let html = w.text("index.html");
+            assert!(!w.is_silent() && w.id.starts_with("com.tableston."));
+            for c in rx(r#"(?:src|href)="([^"]+)""#).captures_iter(&html) {
+                assert!(w.files.contains_key(&c[1]), "{n}: {} is not compiled in", &c[1]);
+            }
+            assert_eq!(data_of(&w.page(Some("k"), &Map::new(), &Value::Null, "ru")).unwrap().1["own"], w.version());
+            // what every setting is called, in both languages
+            let t: Value = serde_json::from_str(&w.text("translation.json")).unwrap();
+            for c in rx(r"tr\('([^']+)'\)").captures_iter(&html) {
+                assert!(["en", "ru"].iter().all(|l| t[l]["translation"][&c[1]].is_string()), "{n}: {}", &c[1]);
+            }
+        }
+        // somebody else's widget does not get what is only for ours
+        let mut w = Widget::new(crate::own::files(Path::new("tableston:discord")).unwrap()).unwrap();
+        let file = std::env::temp_dir().join(format!("tableston-own-{}.json", std::process::id()));
+        let plugins = |w: &Widget| {
+            let _ = std::fs::remove_file(&file);
+            let k = w.grant(&file, Access::default()).unwrap();
+            serde_json::from_str::<Value>(&std::fs::read_to_string(&file).unwrap()).unwrap()[&k]["plugins"].clone()
+        };
+        assert_eq!(plugins(&w), json!([]));
+        w.own = true;
+        assert_eq!(plugins(&w), json!([PRIVATE]));
+        std::fs::remove_file(&file).unwrap();
     }
 
     #[test]

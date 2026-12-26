@@ -19,9 +19,16 @@ interface Widget {
   groups?: { title?: string; info?: string; properties?: string[] }[] | null;
 }
 interface Known { label: string; value: unknown; options: { key: string; value: string }[]; min: number; max: number; step: number }
+interface Own { name: string; title: string; page: string; installed: boolean }
 interface Question extends Access { token: string; about: string }
 
 const HEADERS = { 'X-Tableston': '1' };
+
+/** What our own widgets are for; their names come from the PC program. */
+const OWN: Record<string, string> = {
+  obs: 'Сцены, звук, эфир и запись с живой картинкой. Нужен OBS 28 или новее.',
+  discord: 'Голосовой канал, кто говорит, микрофон, чат и звуки. Сначала включите Discord в разделе «Панель».',
+};
 
 /**
  * Labels, defaults and lists of a widget are little programs by its author. They run in a frame
@@ -219,6 +226,7 @@ function TextField({ id, wide, value, onChange }: { id: string; wide: boolean; v
 
 export function WidgetsPage({ act }: PageProps) {
   const [widgets, setWidgets] = useState<Widget[] | null>(null);
+  const [own, setOwn] = useState<Own[]>([]);
   const [open, setOpen] = useState('');
   const [removing, setRemoving] = useState('');
   const [question, setQuestion] = useState<Question | null>(null);
@@ -230,6 +238,8 @@ export function WidgetsPage({ act }: PageProps) {
   const load = useCallback(async () => {
     const r = await fetch('api/widgets', { headers: HEADERS, cache: 'no-store' });
     if (r.ok) setWidgets((await r.json()) as Widget[]);
+    const o = await fetch('api/own-widgets', { headers: HEADERS, cache: 'no-store' });
+    if (o.ok) setOwn((await o.json()) as Own[]);
   }, []);
   useEffect(() => { void load(); }, [load]);
 
@@ -255,6 +265,13 @@ export function WidgetsPage({ act }: PageProps) {
     const done = (await act('widget-install', allowed, token)) as { page?: string } | null;
     await load();
     // most widgets need to be told something first
+    if (done?.page) setOpen(done.page);
+    setBusy(false);
+  };
+  const add = async (name: string) => {
+    setBusy(true);
+    const done = (await act('widget-own', true, name)) as { page?: string } | null;
+    await load();
     if (done?.page) setOpen(done.page);
     setBusy(false);
   };
@@ -288,6 +305,13 @@ export function WidgetsPage({ act }: PageProps) {
             <button type="button" className="primary" onClick={() => void install()}>{t('Установить')}</button>
             <button type="button" onClick={() => setQuestion(null)}>{t('Отмена')}</button>
           </div>
+        </Card>
+      )}
+      {own.some((o) => !o.installed) && (
+        <Card title={t('Готовые виджеты')}>
+          {own.filter((o) => !o.installed).map((o) => (
+            <Row key={o.name} label={o.title} hint={OWN[o.name] ? t(OWN[o.name]) : undefined}><button type="button" disabled={busy} onClick={() => void add(o.name)}>{t('Добавить')}</button></Row>
+          ))}
         </Card>
       )}
       {widgets?.length === 0 && !question && <p className="note">{t('Пока ни одного виджета.')}</p>}

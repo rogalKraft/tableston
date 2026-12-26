@@ -51,6 +51,8 @@ const EN: Record<string, string> = {
   'Связь с программами и устройствами': 'Connection to programs and devices', 'Виджет сможет обращаться к программам на этом ПК и к устройствам в домашней сети. Без этого он, скорее всего, не заработает.': 'The widget may talk to programs on this PC and to devices in the home network. Without this it will hardly work.',
   'Чтение файлов': 'Reading files', 'Только тех файлов и папок, которые виджет назвал при установке.': 'Only the files and folders the widget named when it was installed.',
   'Выбрать файл': 'Choose a file', 'Выбрана': 'Chosen', 'Убрать': 'Remove', 'Этот файл не открывается как картинка.': 'This file does not open as a picture.', 'Файл больше 32 МБ.': 'The file is larger than 32 MB.', 'Не получилось сохранить картинку.': 'The picture could not be saved.',
+  'Готовые виджеты': 'Ready-made widgets', 'Добавить': 'Add', 'Сцены, звук, эфир и запись с живой картинкой. Нужен OBS 28 или новее.': 'Scenes, sound, streaming and recording with a live picture. Needs OBS 28 or newer.',
+  'Голосовой канал, кто говорит, микрофон, чат и звуки. Сначала включите Discord в разделе «Панель».': 'The voice channel, who is speaking, microphone, chat and sounds. Turn Discord on in the Panel section first.',
   'Добавить датчик': 'Add a sensor', 'Датчик': 'Sensor', 'Цвет': 'Colour',
   'Пока ни одного виджета.': 'No widgets yet.', 'Страница на планшете': 'A page on the tablet', 'Спрятан': 'Hidden',
   'Настроить': 'Settings', 'Настройки': 'Settings', 'Показывать на планшете': 'Show on the tablet', 'Удалить вместе с его данными?': 'Remove it together with its data?', 'Удалить': 'Remove', 'Удалить виджет': 'Remove widget',

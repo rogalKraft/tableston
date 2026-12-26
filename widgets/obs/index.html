@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>OBS</title>
+    <link rel="icon" type="image/svg+xml" href="resources/icon.svg" />
+    <meta name="x-icue-property" content="obsPassword" data-label="tr('Password')" data-type="textfield" data-default="''" />
+    <meta name="x-icue-property" content="obsPort" data-label="tr('Port')" data-type="textfield" data-default="'4455'" />
+    <meta name="x-icue-property" content="showPicture" data-label="tr('Show picture')" data-type="switch" data-default="true" />
+    <meta name="x-icue-property" content="pictureRate" data-label="tr('Pictures per second')" data-type="slider" data-default="4" data-min="1" data-max="15" data-step="1" />
+    <meta name="x-icue-property" content="askTwice" data-label="tr('Ask twice')" data-type="switch" data-default="true" />
+    <script type="application/json" id="x-icue-groups">
+      [
+        { "title": "tr('Connection')", "info": "tr('Help')", "properties": ["obsPassword", "obsPort"] },
+        { "title": "tr('Picture')", "properties": ["showPicture", "pictureRate"] },
+        { "title": "tr('Behaviour')", "properties": ["askTwice"] }
+      ]
+    </script>
+    <link rel="stylesheet" href="styles/style.css" />
+  </head>
+  <body>
+    <main id="app" hidden>
+      <section id="view">
+        <figure id="program"><img alt="" /><figcaption></figcaption></figure>
+        <figure id="preview" hidden><img alt="" /><figcaption></figcaption></figure>
+      </section>
+      <section id="scenes"></section>
+      <section id="side">
+        <nav id="tabs" role="tablist"></nav>
+        <div id="mixer"></div>
+        <div id="sources" hidden></div>
+      </section>
+      <footer id="bar">
+        <div id="buttons"></div>
+        <div id="stats"></div>
+      </footer>
+    </main>
+    <section id="away"><img src="resources/icon.svg" alt="" /><h1></h1><p></p></section>
+    <script src="scripts/obs.js"></script>
+    <script src="scripts/app.js"></script>
+  </body>
+</html>

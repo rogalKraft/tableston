@@ -1,0 +1,22 @@
+{
+  "en": {
+    "translation": {
+      "View": "View",
+      "Start with": "Open first",
+      "Voice": "Voice channels",
+      "Chat": "Chat",
+      "Sounds": "Sounds",
+      "Names": "Show names under the pictures"
+    }
+  },
+  "ru": {
+    "translation": {
+      "View": "Вид",
+      "Start with": "Открывать сначала",
+      "Voice": "Голосовые каналы",
+      "Chat": "Чат",
+      "Sounds": "Звуки",
+      "Names": "Имена под картинками"
+    }
+  }
+}

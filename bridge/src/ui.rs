@@ -4,6 +4,7 @@
 //!   GET  /tableston/api/state   everything the pages show
 //!   GET  /tableston/api/dictation   for its page only, it asks Hex
 //!   GET  /tableston/api/widgets
+//!   GET  /tableston/api/own-widgets   those that come with Tableston (own.rs)
 //!   POST /tableston/api/widget  a package; the answer says what it wants
 //!   POST /tableston/api/media?<page>&<setting>&<png|mp4|…>  a picture for a widget; its name
 //!   POST /tableston/api/do      {"do": …, "key": …, "value": …}
@@ -74,6 +75,7 @@ pub async fn serve(s: &mut TcpStream, head: &str, rest: &[u8]) -> Result<Answer>
         ("GET", "state") => Ok(state().await),
         ("GET", "dictation") => Ok(crate::dictation::state().await),
         ("GET", "widgets") => blocking(crate::widget::all).await,
+        ("GET", "own-widgets") => blocking(crate::widget::own).await,
         ("POST", "widget") => match body(s, header("content-length"), rest, MAX_WIDGET).await {
             Ok(b) => blocking(move || look(&b)).await,
             Err(e) => Err(e),
@@ -155,6 +157,14 @@ fn widget(what: &str, key: &str, value: &Value) -> Result<Value> {
             let r = crate::widget::put(&file, access);
             drop_waiting();
             return Ok(json!({ "page": r? }));
+        }
+        "own" => {
+            if !crate::own::names().any(|n| n == key) {
+                bail!("no such widget");
+            }
+            // pressed in our own list: what our widget needs is part of what was asked for
+            let all = crate::widget::Access { files: true, near: true };
+            return Ok(json!({ "page": crate::widget::put(std::path::Path::new(&format!("tableston:{key}")), all)? }));
         }
         "show" => crate::widget::show(key, on()?)?,
         "set" => crate::widget::set(key, value["name"].as_str().unwrap_or(""), &value["value"])?,

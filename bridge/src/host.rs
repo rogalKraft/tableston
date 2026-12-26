@@ -127,11 +127,23 @@ async fn serve(mut s: TcpStream, rx: watch::Receiver<Facts>) -> Result<()> {
             None => reply(&mut s, "404 Not Found", "text/plain", b"").await,
         };
     }
+    if path == "/discord" && widget.plugins.contains("Discordprovider") {
+        let method = head.split(' ').next().unwrap_or("");
+        let ask = rest.strip_prefix("p=").and_then(decode).filter(|p| is_discord(method, p));
+        let answer = match ask {
+            Some(p) => panel(method, &format!("/api/discord{p}"), "X-PhoneBox-Panel: 1\r\n", b"").await,
+            None => Err(anyhow::anyhow!("no such request")),
+        };
+        return match answer {
+            Ok((status, b)) => reply(&mut s, &format!("{status} Answer"), if b.starts_with(b"{") || b.starts_with(b"[") { "application/json" } else { "image/png" }, &b).await,
+            Err(_) => reply(&mut s, "502 No Panel", "application/json", b"{}").await,
+        };
+    }
     if path != "/state" {
         return answer(&mut s, "404 Not Found", "{}").await;
     }
     let f = rx.borrow().clone();
-    let body = json!({ "storage": load(&widget.id), "facts": shown(&widget, &f) }).to_string();
+    let body = json!({ "storage": load(&widget.id), "facts": shown(&widget, &f), "theme": crate::theme::current()["colors"] }).to_string();
     answer(&mut s, "200 OK", &body).await
 }
 
@@ -152,6 +164,17 @@ async fn head(s: &TcpStream) -> Result<(String, usize)> {
         }
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
+}
+
+/// What the Discord widget may ask of the panel, which holds the connection to Discord.
+fn is_discord(method: &str, path: &str) -> bool {
+    let (path, query) = path.split_once('?').unwrap_or((path, ""));
+    let known = match method {
+        "GET" => ["", "/chat", "/share", "/sounds", "/img"].contains(&path),
+        "POST" => ["/mute", "/deafen", "/inputmode", "/leave", "/join", "/watch", "/chat/choose", "/chat/open", "/share/app", "/share/pick", "/share/stop", "/sound"].contains(&path),
+        _ => false,
+    };
+    known && query.len() < 2000 && query.bytes().all(|b| b.is_ascii_alphanumeric() || b"=&_-.,%".contains(&b))
 }
 
 /// %xx of a query back into text
@@ -586,6 +609,14 @@ mod tests {
     fn base64_matches_the_standard() {
         for (a, b) in [("", ""), ("f", "Zg=="), ("fo", "Zm8="), ("foo", "Zm9v"), ("foobar", "Zm9vYmFy")] {
             assert_eq!(base64(a.as_bytes()), b);
+        }
+    }
+
+    #[test]
+    fn discord_only_by_its_own_paths() {
+        assert!(is_discord("GET", "") && is_discord("GET", "/img?kind=user&id=1&hash=a_b") && is_discord("POST", "/join?channel=12"));
+        for (m, p) in [("POST", ""), ("GET", "/mute"), ("GET", "/../settings"), ("GET", "?a b"), ("GET", "?a\r\nX: 1"), ("DELETE", ""), ("GET", "x")] {
+            assert!(!is_discord(m, p), "{m} {p}");
         }
     }
 

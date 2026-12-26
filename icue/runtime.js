@@ -37,7 +37,7 @@
       x.open('GET', `http://${HOST}/state?t=${W.key}`, false);
       x.send();
       const s = JSON.parse(x.responseText);
-      Object.assign(host, { storage: s.storage || {}, facts: s.facts || {} });
+      Object.assign(host, { storage: s.storage || {}, facts: s.facts || {}, theme: s.theme });
     });
     guard(() => host.connect());
   }
@@ -51,6 +51,9 @@
     allTimeZones: () => Intl.supportedValuesOf('timeZone').map((z) => ({ key: z, value: z })) };
   const text = (key) => W.translations[W.language]?.translation?.[key] ?? W.translations.en?.translation?.[key] ?? key;
   window.tr = (key) => Promise.resolve(text(key));
+
+  // Beyond iCUE. A widget that wants to run in both asks for window.tableston first (docs/widgets.md).
+  window.tableston = { theme: host.theme || {} };
 
   // --- Storage: a sandboxed frame has none of its own; localStorage is kept on the PC ------
   for (const name of ['localStorage', 'sessionStorage']) {
@@ -140,6 +143,13 @@
     window[name] = { [name]: class extends Real { constructor(url, ...rest) { super(viaPc(url) ?? url, ...rest); } } }[name];
   }
   const realFetch = window.fetch;
+  if (W.own && W.plugins.includes('Discordprovider')) {
+    const at = (path) => `http://${HOST}/discord?t=${W.key}&p=${encodeURIComponent(path)}`;
+    window.tableston.discord = {
+      ask: async (path, method = 'GET') => { const r = await realFetch(at(path), { method, cache: 'no-store' }); return { ok: r.ok, status: r.status, body: await r.json().catch(() => ({})) }; },
+      picture: (kind, id, hash) => at(`/img?kind=${kind}&id=${encodeURIComponent(id)}&hash=${encodeURIComponent(hash)}`),
+    };
+  }
   const nearFetch = async (to, input, init) => {
     const from = input instanceof Request ? { method: input.method, headers: input.headers, signal: input.signal, body: /^(GET|HEAD)$/.test(input.method) ? undefined : await input.arrayBuffer() } : {};
     const r = await realFetch(to, { ...from, ...init, credentials: 'omit', mode: 'cors' });
