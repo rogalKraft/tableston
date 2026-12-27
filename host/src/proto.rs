@@ -67,6 +67,9 @@ pub const T_SELFTEST: u8 = 0x1A;
 pub const T_CAM_LIST: u8 = 0x1B;
 /// PC → Tablet: Zeit vom Tippen bis zum Bild messen (JSON {count}); Tablet → PC: {ms:[…]} (press.rs)
 pub const T_PRESSES: u8 = 0x1C;
+/// Tablet → PC: [1] the picture of the PC can be seen, [0] it cannot (only the panel, app not in
+/// front, display off): then nothing has to be captured and encoded. Older apps do not say it.
+pub const T_VISIBLE: u8 = 0x1D;
 
 pub const VF_KEY: u8 = 1;
 pub const VF_CONFIG: u8 = 2;
@@ -393,6 +396,7 @@ pub(crate) mod kotlin_sync {
             ("T_SELFTEST", T_SELFTEST),
             ("T_CAM_LIST", T_CAM_LIST),
             ("T_PRESSES", T_PRESSES),
+            ("T_VISIBLE", T_VISIBLE),
             ("VF_KEY", VF_KEY),
             ("VF_CONFIG", VF_CONFIG),
         ];

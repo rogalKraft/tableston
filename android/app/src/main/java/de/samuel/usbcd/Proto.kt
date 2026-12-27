@@ -46,6 +46,8 @@ object Proto {
     const val T_CAM_LIST = 0x1B
     /** PC → Tablet: Zeit vom Tippen bis zum Bild messen (JSON {count}); Tablet → PC: {ms:[…]} (siehe Latency) */
     const val T_PRESSES = 0x1C
+    /** Tablet → PC: [1] the picture of the PC can be seen, [0] it cannot: the PC then stops capturing */
+    const val T_VISIBLE = 0x1D
 
     const val VF_KEY = 1
     const val VF_CONFIG = 2

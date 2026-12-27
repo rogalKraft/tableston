@@ -43,8 +43,11 @@ import kotlin.concurrent.thread
  *
  * [stage] – область с картинкой ПК; оболочка только меняет её размер.
  */
-class Shell(private val activity: Activity, private val root: FrameLayout, private val stage: View) {
+class Shell(private val activity: Activity, private val root: FrameLayout, private val stage: View, private val onMode: () -> Unit) {
     enum class Mode { PANEL, MONITOR, BOTH }
+
+    /** The picture of the PC has a place on the screen. */
+    val showsPicture get() = mode != Mode.PANEL
 
     private class App(val label: String, val icon: Drawable, val info: ResolveInfo)
 
@@ -136,6 +139,7 @@ class Shell(private val activity: Activity, private val root: FrameLayout, priva
         prefs.edit().putString("mode", m.name).apply()
         closeOverlays()
         layout()
+        onMode()
         Bridge.reportMode(mode.name)
     }
 
@@ -145,6 +149,7 @@ class Shell(private val activity: Activity, private val root: FrameLayout, priva
         prefs.edit().putBoolean("monitor", on).apply()
         closeOverlays()
         layout()
+        onMode()
         Bridge.reportMode(mode.name)
     }
 

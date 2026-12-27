@@ -96,6 +96,8 @@ fn current() -> Value {
         "status": state::status(),
         "connected": crate::session::active_serial().is_some(),
         "paused": state::paused(),
+        // for tools/load.ps1: what has arrived since the app was started
+        "shown": crate::video::tablet_totals().map(|t| json!({ "frames": t.shown, "decoded": t.decoded, "decode_ns": t.decode_ns, "round_trip_us": crate::video::LAST_RTT_US.load(std::sync::atomic::Ordering::Relaxed) })),
         "remote": crate::remote::away(),
         "test": crate::bench::state(),
         "screen": crate::display::find_virtual_display(&c.display_match).map(|d| if crate::display::mirrored(&d) { "clone" } else { "extend" }),

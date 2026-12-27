@@ -66,6 +66,10 @@ pub fn request() -> Result<()> {
     Ok(())
 }
 
+pub fn running() -> bool {
+    with(|s| s.running)
+}
+
 pub fn wanted() -> bool {
     WANTED.swap(false, Ordering::SeqCst)
 }

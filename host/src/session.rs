@@ -616,6 +616,16 @@ fn run_inner(cfg: &Config, adb: &Adb, serial: &str, launch: bool) -> Result<()> 
                 live.encoder_exited(&ctx, started)?
             }
             StreamEnd::Restart => live.restart(&ctx, &mut sock)?,
+            StreamEnd::Hidden => {
+                crate::log!("The tablet does not show the picture, capture stopped");
+                if video::no_picture(&mut sock, || LINK.visible())? {
+                    crate::log!("The picture is wanted again");
+                    let now = display::hmonitor_for(&ctx.vd.device_name);
+                    live.params.hmonitor = now.unwrap_or(live.params.hmonitor);
+                } else {
+                    live.restart(&ctx, &mut sock)?; // or the test
+                }
+            }
         }
     }
 }
@@ -642,7 +652,9 @@ fn without_monitor(cfg: &Config, adb: &Adb, serial: &str, name: &str, sock: &mut
         if video::send_settings(sock).is_err() {
             return Err(Disconnected.into());
         }
-        video::no_picture(sock)?;
+        if video::no_picture(sock, || crate::config::current().monitor)? {
+            return Err(Disconnected.into()); // the monitor is wanted again
+        }
     }
 }
 
@@ -1098,6 +1110,8 @@ pub(crate) struct Link {
     probing: std::sync::atomic::AtomicBool,
     /// Bilder nur bei Änderungen (statt gleichmäßigem Bildstrom)?
     sparse: std::sync::atomic::AtomicBool,
+    /// the tablet shows the picture (T_VISIBLE)
+    hidden: std::sync::atomic::AtomicBool,
     /// Zählt Prüfungen und Verbindungen: ein Zeitgeber wirkt nur in seiner eigenen
     probe_gen: std::sync::atomic::AtomicU64,
     /// Letzte Meldung „diese Stufe geht nicht“: (Nummer der Einstellung, Grund)
@@ -1107,6 +1121,7 @@ pub(crate) struct Link {
 pub(crate) static LINK: Link = Link {
     probing: std::sync::atomic::AtomicBool::new(false),
     sparse: std::sync::atomic::AtomicBool::new(false),
+    hidden: std::sync::atomic::AtomicBool::new(false),
     probe_gen: std::sync::atomic::AtomicU64::new(0),
     decoder_fail: std::sync::Mutex::new(None),
 };
@@ -1118,6 +1133,14 @@ impl Link {
 
     pub fn set_probing(&self, on: bool) {
         self.probing.store(on, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    pub fn visible(&self) -> bool {
+        !self.hidden.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    pub fn set_visible(&self, on: bool) {
+        self.hidden.store(!on, std::sync::atomic::Ordering::SeqCst);
     }
 
     pub fn sparse(&self) -> bool {
@@ -1156,6 +1179,7 @@ impl Link {
     fn reset(&self) {
         self.set_probing(false);
         self.set_sparse(false);
+        self.set_visible(true);
         self.next_probe();
         if let Ok(mut g) = self.decoder_fail.lock() {
             *g = None;
@@ -1384,6 +1408,7 @@ impl InputReader {
                     crate::proto::T_CAM_LIST => crate::camera::on_tablet_cameras(&p),
                     crate::proto::T_VOLUME_KEY => crate::audio::volume_key(&p),
                     crate::proto::T_DECODER => on_decoder_report(&p),
+                    crate::proto::T_VISIBLE => LINK.set_visible(p.first() != Some(&0)),
                     crate::proto::T_KEY_REQUEST => on_key_request(),
                     crate::proto::T_PRESSES => crate::press::on_result(&p),
                     crate::proto::T_SELFTEST => match crate::proto::self_test_lines(&p) {

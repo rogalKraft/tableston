@@ -217,8 +217,15 @@ fn encode_args(cfg: &Config, p: &StreamParams) -> Vec<String> {
     // (kostet bei großen Änderungen wenige Millisekunden über USB)
     let max = cfg.quality_max;
     let b = p.bitrate.to_string();
-    let frames_buf = if max { 8 } else { 4 };
-    let buf = (p.bitrate / p.fps.max(1) as u64 * frames_buf).to_string(); // ~4 Bilder Puffer
+    // Only on changes: after the last one nothing comes that would make the picture sharper, so
+    // this one frame has to be good. Measured with small text: 42 dB with 4 frames, 51 with 6.
+    let frames_buf = match (max, p.dup_frames || p.probe, p.encoder) {
+        (_, false, Encoder::Software) => 12,
+        (true, ..) => 8,
+        (_, false, _) => 6,
+        _ => 4,
+    };
+    let buf = (p.bitrate / p.fps.max(1) as u64 * frames_buf).to_string();
     let gop = (p.fps * 2).to_string();
 
     let mut a: Vec<String> = Vec::new();
@@ -252,7 +259,12 @@ fn capture_source(cfg: &Config, p: &StreamParams) -> String {
         p.hmonitor,
         if p.probe { PROBE_FPS } else { p.fps },
         // erst ab FFmpeg > 9.0 vorhanden
-        if (p.dup_frames || p.probe) && ffmpeg_has_dup_frames() { ":dup_frames=1" } else { "" },
+        // said either way: left out, ffmpeg repeats the last picture for ever
+        match (ffmpeg_has_dup_frames(), p.dup_frames || p.probe) {
+            (true, true) => ":dup_frames=1",
+            (true, false) => ":dup_frames=0",
+            _ => "",
+        },
         p.width,
         p.height,
         // gfxcapture zeichnet jedes Bild mit einem Shader neu und glättet dabei. Bei 1:1
@@ -485,11 +497,21 @@ pub enum StreamEnd {
     /// Einstellung geändert (Bildqualität, Ton) – Encoder mit neuen Werten neu starten,
     /// Verbindung und Monitor bleiben bestehen
     Restart,
+    /// the tablet does not show the picture at the moment
+    Hidden,
+}
+
+/// Nobody looks at the picture: nothing to capture. The test needs it in any case.
+fn hidden(p: &StreamParams) -> bool {
+    !p.probe && !crate::session::LINK.visible() && !crate::bench::running()
 }
 
 /// Startet ffmpeg und schickt jedes fertige Bild an das Tablet. Kehrt mit
 /// Err zurück, wenn die Verbindung zum Tablet abreißt.
 pub fn stream(cfg: &Config, p: &StreamParams, sock: &mut TcpStream) -> Result<StreamEnd> {
+    if hidden(p) {
+        return Ok(StreamEnd::Hidden);
+    }
     let (mut child, rx) = start_ffmpeg(cfg, p)?;
 
     let mut splitter = AnnexBSplitter::new(p.codec);
@@ -520,6 +542,9 @@ pub fn stream(cfg: &Config, p: &StreamParams, sock: &mut TcpStream) -> Result<St
         } else {
             Duration::from_millis(100)
         });
+        if hidden(p) {
+            break Ok(StreamEnd::Hidden);
+        }
         let eof = match msg {
             Ok(chunk) => {
                 splitter.push(&chunk, &mut aus);
@@ -620,25 +645,28 @@ pub fn stream(cfg: &Config, p: &StreamParams, sock: &mut TcpStream) -> Result<St
     res
 }
 
-/// Without a monitor: only the messages beside the picture. Ok when settings have changed.
-pub fn no_picture(sock: &mut TcpStream) -> Result<()> {
+/// Only the messages beside the picture, until `until` (true) or settings have changed (false).
+pub fn no_picture(sock: &mut TcpStream, until: impl Fn() -> bool) -> Result<bool> {
     let mut last_ping = Instant::now();
     let mut cam_sent = String::new();
     loop {
+        if until() {
+            return Ok(true);
+        }
         if crate::state::take_reconnect() {
-            return Ok(());
+            return Ok(false);
         }
         if crate::state::paused() {
             return Err(crate::session::Paused.into());
         }
-        if crate::state::shutdown() || crate::state::take_end_session() || crate::config::current().monitor {
+        if crate::state::shutdown() || crate::state::take_end_session() {
             return Err(crate::session::Disconnected.into());
         }
         if let Some(e) = send_side_messages(sock, &mut cam_sent, &mut last_ping) {
             crate::log!("Connection without a picture ended: {e}");
             return Err(crate::session::Disconnected.into());
         }
-        std::thread::sleep(Duration::from_millis(100));
+        std::thread::sleep(Duration::from_millis(50));
     }
 }
 
@@ -784,7 +812,15 @@ mod tests {
         p.dup_frames = false;
         assert!(!ffmpeg_args(&cfg, &p)
             .iter()
-            .any(|s| s.contains("dup_frames")));
+            .any(|s| s.contains("dup_frames=1")));
+        // left out it would mean 1
+        assert!(ffmpeg_args(&cfg, &p).iter().any(|s| s.contains(":dup_frames=0")));
+        // the only frame after a change must be good by itself
+        let buffer = |p: &StreamParams| ffmpeg_args(&cfg, p).iter().skip_while(|a| *a != "-bufsize").nth(1).and_then(|b| b.parse::<u64>().ok()).unwrap();
+        assert_eq!(buffer(&p), p.bitrate / 60 * 6);
+        p.dup_frames = true;
+        assert_eq!(buffer(&p), p.bitrate / 60 * 4);
+        p.dup_frames = false;
         // Prüfung: 5 Bilder/s mit Kopien, unabhängig vom Modus
         p.probe = true;
         let a = ffmpeg_args(&cfg, &p);

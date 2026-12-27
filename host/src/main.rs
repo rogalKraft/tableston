@@ -1,5 +1,7 @@
 // Release-Build ohne Konsolenfenster (läuft im Hintergrund, Log: tableston.log)
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+// the state for the window (control.rs) is one long json!
+#![recursion_limit = "256"]
 
 mod adb;
 mod admin;

@@ -142,7 +142,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
             topMargin = dp(24)
         })
         setContentView(window)
-        shell = Shell(this, window, stage)
+        shell = Shell(this, window, stage) { tellVisible() }
         shell.takeConfig(intent)
         loading.showWaiting()
 
@@ -166,6 +166,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
                     withoutPicture = false
                     dnd.setActive(connected)
                     if (connected) {
+                        tellVisible()
                         unsupportedShown = false
                         loading.showConnecting(info)
                     } else if (!unsupportedShown) {
@@ -194,6 +195,14 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
             displayRotation = { rotationDeg },
         )
         input = InputForwarder { type, payload -> server?.send(type, payload) ?: false }
+    }
+
+    private var inFront = false
+
+    /** Nobody sees the picture: the PC need not capture and encode it. */
+    private fun tellVisible() {
+        val seen = inFront && shell.showsPicture
+        if (!keyOut.isShutdown) keyOut.execute { server?.send(Proto.T_VISIBLE, byteArrayOf(if (seen) 1 else 0)) }
     }
 
     // --- Touch und S Pen → PC ---------------------------------------------------
@@ -497,11 +506,15 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         super.onStart()
         wifiLock.acquire()
         camera?.setForeground(true)
+        inFront = true
+        tellVisible()
     }
 
     override fun onStop() {
         // im Hintergrund sperrt Android die Kamera – sauber beenden
         camera?.setForeground(false)
+        inFront = false
+        tellVisible()
         shell.voice.stop()
         shell.quiet()
         letGo()
