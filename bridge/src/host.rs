@@ -90,11 +90,25 @@ async fn serve(mut s: TcpStream, rx: watch::Receiver<Facts>) -> Result<()> {
     let (path, query) = target.split_once('?').unwrap_or((&target, ""));
     if let Some(what) = path.strip_prefix("/panel") {
         // the page of the panel itself, through Device.kt; widgets do not know this key
-        let key = head.lines().find_map(|l| l.split_once(':').filter(|(k, _)| k.eq_ignore_ascii_case("x-tableston-key"))).map_or("", |(_, v)| v.trim());
+        let key = header(&head, "x-tableston-key");
         let Some(own) = crate::link::panel_key().filter(|k| k == key) else {
             return answer(&mut s, "403 Forbidden", "{}").await;
         };
         let (method, what, query) = (head.split(' ').next().unwrap_or("").to_string(), what.to_string(), query.to_string());
+        if method == "POST" && PASSED.contains(&what.as_str()) {
+            let mut body = body_of(&mut s, &head, size).await?;
+            // a long text to type would not fit into the head of a request, so it travels as the body
+            let query = if header(&head, "x-tableston-query").is_empty() { query } else { String::from_utf8(std::mem::take(&mut body))? };
+            if query.contains(|c: char| c.is_whitespace() || c.is_control()) {
+                return answer(&mut s, "400 Bad Request", "{}").await;
+            }
+            let kind = if body.is_empty() { "" } else { "Content-Type: application/json\r\n" };
+            let r = panel_within(Duration::from_secs(45), "POST", &format!("/api{what}?{query}"), &format!("X-PhoneBox-Panel: 1\r\n{kind}"), &body).await;
+            return match r {
+                Ok((status, b)) => reply(&mut s, &format!("{status} Answer"), "application/json", &b).await,
+                Err(_) => answer(&mut s, "502 No Panel", "{}").await,
+            };
+        }
         if (method.as_str(), what.as_str()) == ("GET", "/controls/state") {
             let q = if query == "levels=true" { "?levels=true" } else { "" };
             let r = panel("GET", &format!("/api/controls/state{q}"), "X-PhoneBox-Panel: 1\r\n", b"").await;
@@ -173,6 +187,26 @@ async fn serve(mut s: TcpStream, rx: watch::Receiver<Facts>) -> Result<()> {
     let f = rx.borrow().clone();
     let body = json!({ "storage": load(&widget.id), "facts": shown(&widget, &f), "theme": crate::theme::current()["colors"] }).to_string();
     answer(&mut s, "200 OK", &body).await
+}
+
+/// What PhoneBox refuses to a panel that came in with a code, as a browser does and our app too:
+/// typing, the pointer, the battery, the voice of Home Assistant. The tablet is more than a browser:
+/// it holds the key of the bridge. What the settings of a block forbid stays forbidden.
+const PASSED: [&str; 5] = ["/dictate", "/dictate/clipboard", "/phone/battery", "/conversation/process", "/trackpad"];
+
+fn header<'a>(head: &'a str, name: &str) -> &'a str {
+    head.lines().find_map(|l| l.split_once(':').filter(|(k, _)| k.eq_ignore_ascii_case(name))).map_or("", |(_, v)| v.trim())
+}
+
+/// Takes the request off the socket and returns its body.
+async fn body_of(s: &mut TcpStream, head: &str, size: usize) -> Result<Vec<u8>> {
+    let len: usize = header(head, "content-length").parse().unwrap_or(0);
+    if len > 64 * 1024 {
+        bail!("request too long");
+    }
+    let mut all = vec![0; size + len];
+    tokio::time::timeout(Duration::from_secs(10), s.read_exact(&mut all)).await??;
+    Ok(all.split_off(size))
 }
 
 /// Looks at the request without taking it: the WebSocket library wants to read it itself.
@@ -397,13 +431,17 @@ fn store(id: &str, changes: Map<String, Value>) -> Result<()> {
 
 /// One request to PhoneBox: status and body. `head`: further header lines.
 pub async fn panel(method: &str, path: &str, head: &str, body: &[u8]) -> Result<(u16, Vec<u8>)> {
+    panel_within(Duration::from_secs(10), method, path, head, body).await
+}
+
+async fn panel_within(most: Duration, method: &str, path: &str, head: &str, body: &[u8]) -> Result<(u16, Vec<u8>)> {
     // another agent for trying things out
     let at = std::env::var("TABLESTON_PANEL").unwrap_or_else(|_| PANEL.into());
     let mut s = TcpStream::connect(&at).await?;
     s.write_all(format!("{method} {path} HTTP/1.0\r\nHost: {at}\r\n{head}Content-Length: {}\r\n\r\n", body.len()).as_bytes()).await?;
     s.write_all(body).await?;
     let mut all = Vec::new();
-    tokio::time::timeout(Duration::from_secs(10), s.take(8 << 20).read_to_end(&mut all)).await??;
+    tokio::time::timeout(most, s.take(8 << 20).read_to_end(&mut all)).await??;
     let end = all.windows(4).position(|w| w == b"\r\n\r\n").context("no answer")?;
     let status = String::from_utf8_lossy(&all[..end]).split(' ').nth(1).and_then(|s| s.parse().ok()).context("strange answer")?;
     Ok((status, all.split_off(end + 4)))
@@ -638,6 +676,19 @@ mod tests {
         for (a, b) in [("", ""), ("f", "Zg=="), ("fo", "Zm8="), ("foo", "Zm9v"), ("foobar", "Zm9vYmFy")] {
             assert_eq!(base64(a.as_bytes()), b);
         }
+    }
+
+    #[tokio::test]
+    async fn a_body_is_read_whole() {
+        let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut c = TcpStream::connect(l.local_addr().unwrap()).await.unwrap();
+        let (mut s, _) = l.accept().await.unwrap();
+        c.write_all(b"POST /panel/dictate HTTP/1.1\r\nX-Tableston-Query: 1\r\ncontent-length: 11\r\n\r\ntext=").await.unwrap();
+        let (h, size) = head(&s).await.unwrap();
+        assert_eq!((header(&h, "X-Tableston-Query"), header(&h, "nothing")), ("1", ""));
+        c.write_all(b"a%20b!").await.unwrap();
+        assert_eq!(body_of(&mut s, &h, size).await.unwrap(), b"text=a%20b!");
+        assert!(body_of(&mut s, "x\r\nContent-Length: 70000", 0).await.is_err());
     }
 
     #[test]

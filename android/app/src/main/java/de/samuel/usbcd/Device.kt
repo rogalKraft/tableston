@@ -188,6 +188,7 @@ class Device(private val context: Activity, private val script: (String) -> Unit
     }
 
     fun close() {
+        pointer.shutdown()
         quiet()
         speaker?.shutdown()
         speaker = null
@@ -214,27 +215,91 @@ class Device(private val context: Activity, private val script: (String) -> Unit
     /** Runs on a thread of the WebView, not on the UI thread. */
     fun fromPc(r: WebResourceRequest): WebResourceResponse? {
         val path = r.url.path ?: return null
-        if (path !in FROM_PC) return null
+        if (path !in FROM_PC && !(path in TYPED && r.method == "POST")) return null
         // pictures come without the header; their ids cannot be guessed
         val asked = r.requestHeaders.keys.any { it.equals("X-PhoneBox-Panel", true) }
         if (!asked && path != "/agent/api/apps/icon") return empty(403, "Forbidden")
+        val query = r.url.encodedQuery.orEmpty()
+        val what = path.removePrefix("/agent/api")
         return try {
-            val query = r.url.encodedQuery?.let { "?$it" }.orEmpty()
-            val c = URL("http://127.0.0.1:8768/panel${path.removePrefix("/agent/api")}$query").openConnection() as HttpURLConnection
-            c.requestMethod = if (r.method == "POST") "POST" else "GET"
-            c.connectTimeout = 5000
-            c.readTimeout = 15000
-            c.setRequestProperty("X-Tableston-Key", Bridge.panelKey())
-            val code = c.responseCode
-            if (path == STATE && code != 200) return null // the panel itself knows all of it but the equalizer
-            val body = (if (code < 400) c.inputStream else c.errorStream)?.use { it.readBytes() } ?: ByteArray(0)
-            val kind = c.contentType?.substringBefore(';') ?: "text/plain"
-            WebResourceResponse(kind, if (kind == "application/json") "utf-8" else null, code, c.responseMessage.ifEmpty { "Answer" }, mapOf("Cache-Control" to "no-store"), ByteArrayInputStream(body))
+            // what is typed can be long: as the body
+            val a = if (path in TYPED) ask("POST", what, query.toByteArray(), typed = true)
+            else ask(if (r.method == "POST") "POST" else "GET", if (query.isEmpty()) what else "$what?$query", null)
+            if (path == STATE && a.code != 200) return null // the panel itself knows all of it but the equalizer
+            WebResourceResponse(a.kind, if (a.kind == "application/json") "utf-8" else null, a.code, "Answer", mapOf("Cache-Control" to "no-store"), ByteArrayInputStream(a.body))
         } catch (_: Exception) {
             if (path == STATE) null else empty(502, "No PC")
         }
     }
 
+    private class Answer(val code: Int, val kind: String, val body: ByteArray)
+
+    /** Asks our bridge on the PC. Not on the UI thread. */
+    private fun ask(method: String, what: String, body: ByteArray?, typed: Boolean = false, wait: Int = 45_000): Answer {
+        val c = URL("http://127.0.0.1:8768/panel$what").openConnection() as HttpURLConnection
+        c.requestMethod = method
+        c.connectTimeout = 5000
+        c.readTimeout = wait
+        c.setRequestProperty("X-Tableston-Key", Bridge.panelKey())
+        if (typed) c.setRequestProperty("X-Tableston-Query", "1")
+        if (body != null) {
+            c.doOutput = true
+            c.setFixedLengthStreamingMode(body.size)
+            c.outputStream.use { it.write(body) }
+        }
+        val code = c.responseCode
+        val answer = (if (code < 400) c.inputStream else c.errorStream)?.use { it.readBytes() } ?: ByteArray(0)
+        return Answer(code, c.contentType?.substringBefore(';') ?: "text/plain", answer)
+    }
+
+    /** A question to Home Assistant; the answer comes to onHaVoiceResult of the page. */
+    @JavascriptInterface
+    fun postHaVoice(k: String?, request: Int, path: String?, json: String?, wait: Int): Boolean {
+        if (!ours(k) || path == null || json == null || !path.startsWith("/api/conversation/process?")) return false
+        thread(name = "ha-voice") {
+            val a = try {
+                ask("POST", path.removePrefix("/api"), json.toByteArray(), wait = wait.coerceIn(1000, 45_000))
+            } catch (_: Exception) {
+                Answer(502, "", ByteArray(0))
+            }
+            val o = JSONObject().put("requestId", request).put("status", a.code).put("body", String(a.body))
+            script("window.onHaVoiceResult&&onHaVoiceResult($o)")
+        }
+        return true
+    }
+
+    /** The touchpad: one after another, or a click would overtake the movement before it. */
+    private val pointer = java.util.concurrent.Executors.newSingleThreadExecutor()
+    /** Movement that still waits for its turn */
+    private var waiting: DoubleArray? = null
+
+    @JavascriptInterface
+    fun trackpad(k: String?, type: String?, dx: Double, dy: Double, delta: Double) {
+        if (!ours(k) || type == null) return
+        synchronized(pointer) {
+            if (type != "move") {
+                waiting = null // what comes after a click must not be added to what came before
+                pointer.execute { point(type, dx, dy, delta) }
+                return
+            }
+            // the network is slower than a finger: what waits is added up
+            waiting?.let {
+                it[0] += dx
+                it[1] += dy
+                return
+            }
+            val sum = doubleArrayOf(dx, dy)
+            waiting = sum
+            pointer.execute {
+                synchronized(pointer) { if (waiting === sum) waiting = null }
+                point(type, sum[0], sum[1], 0.0)
+            }
+        }
+    }
+    private fun point(type: String, dx: Double, dy: Double, delta: Double) {
+        val o = JSONObject().put("type", type).put("dx", dx).put("dy", dy).put("delta", delta)
+        runCatching { ask("POST", "/trackpad", o.toString().toByteArray(), wait = 3000) }
+    }
     private fun empty(code: Int, why: String) = WebResourceResponse("text/plain", null, code, why, emptyMap(), ByteArrayInputStream(ByteArray(0)))
 
     private fun find(k: String?, id: String?) = if (ours(k)) apps?.firstOrNull { it.id == id } else null
@@ -279,6 +344,8 @@ class Device(private val context: Activity, private val script: (String) -> Unit
         private const val ICONS = "/phoneicons/"
         private val FROM_PC = setOf("/agent/api/apps", "/agent/api/apps/icon", "/agent/api/apps/open", STATE, "/agent/api/controls/command/equalizer")
         private const val STATE = "/agent/api/controls/state"
+        /** PhoneBox lets the app do these, but not a page that came in with a code, as ours does (PASSED in host.rs) */
+        private val TYPED = setOf("/agent/api/dictate", "/agent/api/dictate/clipboard", "/agent/api/phone/battery")
         private const val SIZE = 144
 
         fun appId(pkg: String, activity: String): String =

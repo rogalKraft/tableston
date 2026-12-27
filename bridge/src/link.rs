@@ -304,7 +304,8 @@ async fn install(sh: &Shared, apk: &str) -> Result<()> {
             told.await;
         }
     };
-    timeout(Duration::from_secs(90), newer).await.context("the tablet did not come back with the new version")
+    // Android 11 and Play Protect want the user to agree on the tablet
+    timeout(Duration::from_secs(240), newer).await.context("the tablet did not come back with the new version")
 }
 
 /// SHA-256 of the certificate PhoneBox shows on its local HTTPS port; the tablet pins it.
