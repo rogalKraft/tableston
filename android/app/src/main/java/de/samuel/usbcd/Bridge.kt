@@ -29,15 +29,18 @@ import kotlin.concurrent.thread
  *
  * ПК всегда звонит сам: TLS на порт [PORT], сертификат планшета ПК запомнил по кабелю.
  * Каждое соединение начинается с ключа (32 байта), типа и номера; ответ – байт 1.
- *   C – управление: строки ping, start <token>, mode <режим>, theme <цвета>, lang <ru|en>, keyboard; отсюда уходят app <номер сборки> <устройство>, version <версия>, mode <режим>, pong, ok, pair, panel <номер>, host <номер>, run <команда>, key <Ctrl…> <клавиша> <символ>
+ *   C – управление: строки ping, start <token>, mode <режим>, theme <цвета>, lang <ru|en>, pc <имя>, keyboard; отсюда уходят app <номер сборки> <устройство>, version <версия>, mode <режим>, pong, ok, pair, panel <номер>, host <номер>, run <команда>, key <Ctrl…> <клавиша> <символ>
  *   V, A – картинка и звук: передаются локальному StreamServer
  *   P – ответ на panel <номер>: труба от WebView к PhoneBox на ПК
  *   R – ответ на voice <номер> и hear <номер> (без печати на ПК): длина (4 байта) и запись WAV; потом строка said или unsaid
+ *   T – ПК забирает планшет себе (кнопка в его окне)
  *   U – новая версия приложения: длина (4 байта) и APK; второй байт 1 – принято (см. Updater)
  * Ключ приходит только через ".Connect", который может открыть лишь adb-shell.
  */
 object Bridge {
     const val PORT = 27190
+    /** Ответ вместо 1: ключ знаком, но планшет сейчас у другого ПК */
+    private const val OTHER_PC = 2
     private const val MAX_APK = 100_000_000L
     private const val PANEL_PORT = 8767
     /** Служба для виджетов iCUE (bridge/src/host.rs) */
@@ -139,7 +142,52 @@ object Bridge {
         if (intent?.component?.className?.endsWith(".Connect") != true) return
         val key = intent.getStringExtra("bridge_key") ?: return
         intent.removeExtra("bridge_key")
-        if (Auth.parseHex(key) != null) prefs.edit().putString("key", key).apply()
+        if (Auth.parseHex(key) != null) choose(key)
+    }
+
+    // --- Несколько ПК -------------------------------------------------------------------
+
+    /** Выбран другой ПК: Shell берёт адрес его панели и сеанс в ней */
+    @Volatile var onPc: ((Pc) -> Unit)? = null
+
+    private val chosen get() = prefs.getString("key", null)
+
+    /** Все известные; от версий, знавших один ПК, остался только ключ */
+    fun pcs(): List<Pc> = Pc.read(prefs.getString("pcs", "").orEmpty()).ifEmpty { listOfNotNull(chosen?.let { Pc(it) }) }
+
+    fun isChosen(pc: Pc) = pc.key == chosen
+
+    @Synchronized
+    private fun change(key: String, how: (Pc) -> Pc) {
+        prefs.edit().putString("pcs", Pc.write(Pc.change(pcs(), key, how))).apply()
+    }
+
+    fun changeChosen(how: (Pc) -> Pc) {
+        chosen?.let { change(it, how) }
+    }
+
+    fun change(pc: Pc, how: (Pc) -> Pc) = change(pc.key, how)
+
+    /** Теперь планшет принадлежит этому ПК. Прежнему связь обрывается, новый позвонит сам за пару секунд. */
+    fun choose(key: String) {
+        val same = key == chosen
+        change(key) { it }
+        if (same) return
+        prefs.edit().putString("key", key).apply()
+        pcs().firstOrNull { it.key == key }?.let { onPc?.invoke(it) }
+        thread(name = "bridge-switch") {
+            runCatching { control?.socket?.close() }
+            for (s in streams.values) {
+                runCatching { s.second.close() }
+                runCatching { s.first.close() }
+            }
+        }
+    }
+
+    /** Выбранный ПК забыть нельзя: планшет остался бы ничей. */
+    @Synchronized
+    fun forget(pc: Pc) {
+        if (!isChosen(pc)) prefs.edit().putString("pcs", Pc.write(pcs().filter { it.key != pc.key })).apply()
     }
 
     @Synchronized
@@ -213,11 +261,18 @@ object Bridge {
         val id = inp.readInt()
         val own = prefs.getString("key", null)?.let { Auth.parseHex(it) }
         if (own == null || !MessageDigest.isEqual(own, key)) {
-            out.write(0)
+            val other = pcs().firstOrNull { p -> Auth.parseHex(p.key)?.let { MessageDigest.isEqual(it, key) } == true }
+            if (other != null && type == 'T') {
+                accept(out)
+                choose(other.key)
+                return
+            }
+            out.write(if (other != null) OTHER_PC else 0)
             out.flush()
             return
         }
         when (type) {
+            'T' -> accept(out) // уже его
             'C' -> {
                 accept(out)
                 runControl(s, inp, out)
@@ -291,6 +346,7 @@ object Bridge {
                 when {
                     line == "ping" -> c.send("pong")
                     line.startsWith("voice ") -> onVoice?.invoke(line.drop(6))
+                    line.startsWith("pc ") -> changeChosen { it.copy(name = line.drop(3).take(40)) }
                     line.startsWith("code ") -> onPanelCode?.invoke(line.drop(5))
                     line == "keyboard" -> onKeyboard?.invoke()
                     line.startsWith("theme ") -> Look.take(line.drop(6))

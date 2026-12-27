@@ -31,6 +31,18 @@ class DeviceTest {
     }
 
     @Test
+    fun severalPcs() {
+        val one = Pc.change(emptyList(), "aa") { it.copy(name = "Desk\tPC\n", url = "https://x/", pin = "11") }
+        val two = Pc.change(one, "bb") { it.copy(cookies = "a=1; b=2") }
+        assertEquals(two.map { it.copy(name = "") }, Pc.read(Pc.write(two)).map { it.copy(name = "") })
+        assertEquals("DeskPC", Pc.read(Pc.write(two))[0].name)
+        assertEquals(2, Pc.change(two, "aa") { it.copy(name = "New") }.size)
+        assertEquals(emptyList<Pc>(), Pc.read(""))
+        assertEquals(listOf(Pc("cc")), Pc.read("cc")) // fewer fields than now
+        assertNotEquals(two[0].id, two[1].id)
+    }
+
+    @Test
     fun idsFitIntoAnAddress() {
         val id = Device.appId("com.example", ".Main")
         assertTrue(id.matches(Regex("[0-9a-f]{24}")))

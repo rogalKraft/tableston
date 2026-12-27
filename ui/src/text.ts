@@ -3,7 +3,7 @@ const EN: Record<string, string> = {
   'Главная': 'Home', 'Планшет': 'Tablet', 'Звук': 'Sound', 'Диктовка': 'Dictation', 'Панель': 'Panel', 'Виджеты': 'Widgets', 'Программа': 'Program',
   'Разделы': 'Sections',
   // home
-  'подключён по кабелю': 'connected by cable', 'подключён по Wi-Fi': 'connected over Wi-Fi', 'не на связи': 'not connected', 'выключен': 'switched off',
+  'подключён по кабелю': 'connected by cable', 'подключён по Wi-Fi': 'connected over Wi-Fi', 'не на связи': 'not connected', 'сейчас у другого ПК': 'with another PC now', 'Забрать планшет сюда': 'Bring the tablet here', 'выключен': 'switched off',
   'Что показывает планшет': 'What the tablet shows', 'Монитор': 'Monitor', 'Вместе': 'Both', 'экран ПК': 'PC screen', 'панель': 'panel',
   'Экран': 'Screen', 'Отдельный': 'Separate', 'Копия ПК': 'Copy of the PC', 'Планшет – ещё один экран для окон': 'The tablet is one more screen for windows', 'Планшет повторяет экран ПК': 'The tablet repeats the PC screen',
   'Колонки ПК': 'PC speakers', 'Звук Windows идёт на планшет': 'Windows plays on the tablet', 'Звук Windows идёт в обычные колонки': 'Windows plays on the usual speakers',

@@ -62,7 +62,7 @@ function Pending({ host, act }: { host: Host; act: Act }) {
 export function Home({ state, host, act }: PageProps) {
   const { tablet } = state;
   if (!tablet?.paired) return <Steps host={host} tablet={tablet} act={act} />;
-  const link = host.paused ? 'выключен' : tablet.via === 'usb' ? 'подключён по кабелю' : tablet.via === 'wifi' ? 'подключён по Wi-Fi' : 'не на связи';
+  const link = host.paused ? 'выключен' : tablet.via === 'usb' ? 'подключён по кабелю' : tablet.via === 'wifi' ? 'подключён по Wi-Fi' : tablet.elsewhere ? 'сейчас у другого ПК' : 'не на связи';
   const off = !tablet.via || host.paused;
   return (
     <>
@@ -82,7 +82,8 @@ export function Home({ state, host, act }: PageProps) {
         <Drawing tablet={tablet} host={host} act={act} />
         <Choice<Mode> label={t('Что показывает планшет')} value={tablet.via ? tablet.mode : null} disabled={off} onChange={(v) => void act('mode', v)}
           options={[['MONITOR', t('Монитор')], ['BOTH', t('Вместе')], ['PANEL', t('Панель')]]} />
-        {!tablet.via && !host.paused && <p className="note">{t('Планшет не на связи. Проверьте, что он включён и в той же сети Wi-Fi, или подключите кабель.')}</p>}
+        {tablet.elsewhere && !host.paused && <button type="button" className="primary" onClick={() => void act('take')}>{t('Забрать планшет сюда')}</button>}
+        {!tablet.via && !tablet.elsewhere && !host.paused && <p className="note">{t('Планшет не на связи. Проверьте, что он включён и в той же сети Wi-Fi, или подключите кабель.')}</p>}
       </div>
       <Card>
         <Row label={t('Экран')} hint={t(host.screen === 'clone' ? 'Планшет повторяет экран ПК' : 'Планшет – ещё один экран для окон')}>

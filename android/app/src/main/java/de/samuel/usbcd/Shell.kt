@@ -103,6 +103,7 @@ class Shell(private val activity: Activity, private val root: FrameLayout, priva
         loadPanel()
         Look.onChange = { root.post { restyle() } }
         Bridge.onKeyboard = { root.post { showKeyboard(keyboard.view.visibility != View.VISIBLE) } }
+        Bridge.onPc = { pc -> root.post { changePc(pc) } }
         Bridge.reportMode(mode.name)
         Bridge.onMode = { name -> Mode.entries.firstOrNull { it.name == name }?.let { root.post { setMode(it) } } }
     }
@@ -309,6 +310,7 @@ class Shell(private val activity: Activity, private val root: FrameLayout, priva
         val pin = intent.getStringExtra("panel_pin") ?: return
         if (!url.startsWith("https://") || pin.length != 64) return
         prefs.edit().putString("url", url).putString("pin", pin.lowercase()).apply()
+        Bridge.changeChosen { it.copy(url = url, pin = pin.lowercase()) }
         loadPanel()
     }
 
@@ -363,6 +365,26 @@ class Shell(private val activity: Activity, private val root: FrameLayout, priva
     }
 
     private val retry = Runnable { loadPanel() }
+
+    /**
+     * Панель другого ПК живёт по тому же адресу планшета: у неё другой сертификат и свой сеанс.
+     * Сеанс прежнего ПК откладывается, чтобы не входить заново.
+     */
+    private fun changePc(pc: Pc) {
+        val cookies = CookieManager.getInstance()
+        val url = prefs.getString("url", null)
+        val old = Bridge.pcs().firstOrNull { it.pin.isNotEmpty() && it.pin == prefs.getString("pin", null) }
+        if (url != null && old != null) Bridge.change(old) { it.copy(cookies = cookies.getCookie(url).orEmpty()) }
+        cookies.removeAllCookies {
+            val to = pc.url.ifEmpty { url ?: return@removeAllCookies }
+            pc.cookies.split("; ").filter { it.contains('=') }.forEach { cookies.setCookie(to, "$it; Path=/; Secure; HttpOnly") }
+            cookies.flush()
+            prefs.edit().putString("url", to).putString("pin", pc.pin).apply()
+            panel.clearSslPreferences()
+            note(R.string.panel_offline)
+            loadPanel()
+        }
+    }
 
     // --- PhoneBox пускает новую панель только по одноразовому коду. Его выдаёт ПК по нашему
     // --- соединению, поэтому вводить ничего не нужно.
@@ -426,6 +448,7 @@ class Shell(private val activity: Activity, private val root: FrameLayout, priva
         root.removeCallbacks(retry)
         root.removeCallbacks(pair)
         Bridge.onPanelCode = null
+        Bridge.onPc = null
         Bridge.onMode = null
         Bridge.onKeyboard = null
         Look.onChange = null

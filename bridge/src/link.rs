@@ -48,6 +48,8 @@ struct Shared {
     relearn: AtomicBool,
     /// the tablet is on the cable, but its app does not answer: Tableston has to look at it
     trouble: AtomicBool,
+    /// the tablet knows us, but another PC is the chosen one
+    elsewhere: AtomicBool,
     /// what the tablet shows: PANEL, MONITOR or BOTH; empty while unknown
     mode: Mutex<String>,
     /// the app told its version (after a connection)
@@ -67,7 +69,7 @@ pub fn tablet() -> serde_json::Value {
     // a cable with a tablet that does not allow debugging yet shows up as "unauthorized"
     let cable: Vec<String> = lock(&sh.devices).iter().filter(|(s, _)| !s.contains("_adb-tls-") && !s.contains(':')).map(|(_, st)| st.clone()).collect();
     serde_json::json!({
-        "paired": !c.pin.is_empty(), "via": via, "cable": cable, "name": c.name, "model": c.model, "app": c.version_code, "version": *lock(&sh.version_name),
+        "paired": !c.pin.is_empty(), "elsewhere": via.is_none() && sh.elsewhere.load(SeqCst), "via": via, "cable": cable, "name": c.name, "model": c.model, "app": c.version_code, "version": *lock(&sh.version_name),
         "mode": Some(lock(&sh.mode).clone()).filter(|m| !m.is_empty() && via.is_some()),
     })
 }
@@ -87,6 +89,13 @@ pub fn send(line: String) {
     if let Some(l) = SHARED.get().and_then(|sh| lock(&sh.link).as_ref().map(|l| l.tx.clone())) {
         let _ = l.send(line);
     }
+}
+
+/// The user wants the tablet back from another PC.
+pub async fn take() -> Result<()> {
+    let sh = SHARED.get().context("the bridge is starting")?;
+    let addr = if cable(sh) { SocketAddr::from(([127, 0, 0, 1], USB_PORT)) } else { SocketAddr::new(lock(&sh.cfg).ip.parse()?, PORT) };
+    dial(sh, addr, b'T', 0).await.map(|_| ())
 }
 
 pub fn set_mode(mode: &str) -> Result<()> {
@@ -131,6 +140,7 @@ async fn serve() -> Result<()> {
         started: Notify::new(),
         relearn: AtomicBool::new(false),
         trouble: AtomicBool::new(false),
+        elsewhere: AtomicBool::new(false),
         mode: Mutex::default(),
         version: Notify::new(),
         version_name: Mutex::new(String::new()),
@@ -143,6 +153,7 @@ async fn serve() -> Result<()> {
     crate::cursor::init();
     tokio::spawn(crate::host::run());
     tokio::spawn(crate::settings::run());
+    tokio::spawn(crate::games::run());
     tokio::spawn(async {
         let _ = tokio::task::spawn_blocking(|| {
             crate::widget::renew();
@@ -501,7 +512,8 @@ async fn keep_link(sh: Arc<Shared>) {
 async fn usb(sh: &Arc<Shared>, provisioned: &mut Option<Instant>) -> Result<()> {
     adb_run(sh, &["forward", &format!("tcp:{USB_PORT}"), &format!("tcp:{PORT}")]).await?;
     let r = control(sh, Via::Usb, SocketAddr::from(([127, 0, 0, 1], USB_PORT))).await;
-    if r.is_err() && provisioned.is_none_or(|t| t.elapsed() > Duration::from_secs(30)) {
+    // chosen on the tablet: plugging in a cable must not undo that
+    if r.is_err() && !sh.elsewhere.load(SeqCst) && provisioned.is_none_or(|t| t.elapsed() > Duration::from_secs(30)) {
         // first time, app reinstalled or not running: hand over the key again
         if provisioned.is_some() {
             sh.trouble.store(true, SeqCst); // it did not help the last time
@@ -574,6 +586,7 @@ async fn control(sh: &Arc<Shared>, via: Via, addr: SocketAddr) -> Result<()> {
     sh.trouble.store(false, SeqCst);
     send(crate::theme::line());
     send(crate::language::line());
+    send(format!("pc {}", std::env::var("COMPUTERNAME").unwrap_or_default()));
     if via == Via::Usb {
         let sh = sh.clone();
         tokio::spawn(async move {
@@ -755,6 +768,10 @@ async fn dial(sh: &Shared, addr: SocketAddr, kind: u8, id: u32) -> Result<TlsStr
     s.flush().await?;
     let mut ok = [0u8; 1];
     timeout(Duration::from_secs(5), s.read_exact(&mut ok)).await.context("no answer")??;
+    sh.elsewhere.store(ok[0] == 2, SeqCst);
+    if ok[0] == 2 {
+        bail!("the tablet is with another PC");
+    }
     if ok[0] != 1 {
         bail!("tablet rejects the key");
     }

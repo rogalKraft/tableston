@@ -95,6 +95,33 @@ class Device(private val context: Activity, private val script: (String) -> Unit
         return true
     }
 
+    // --- Computers this tablet belongs to ---
+
+    private fun pc(k: String?, id: String?) = if (ours(k)) Bridge.pcs().firstOrNull { it.id == id } else null
+
+    @JavascriptInterface
+    fun pcs(k: String?): String {
+        if (!ours(k)) return "[]"
+        return JSONArray(Bridge.pcs().map {
+            JSONObject().put("id", it.id).put("name", it.name).put("active", Bridge.isChosen(it)).put("icon", it.icon).put("color", it.color)
+        }).toString()
+    }
+
+    @JavascriptInterface
+    fun selectPc(k: String?, id: String?) {
+        pc(k, id)?.let { Bridge.choose(it.key) }
+    }
+
+    @JavascriptInterface
+    fun forgetPc(k: String?, id: String?) {
+        pc(k, id)?.let { Bridge.forget(it) }
+    }
+
+    @JavascriptInterface
+    fun setPcLook(k: String?, id: String?, icon: String?, color: String?) {
+        pc(k, id)?.let { p -> Bridge.change(p) { it.copy(icon = icon.orEmpty().take(40), color = color.orEmpty().take(20)) } }
+    }
+
     // --- Speaking and listening ---
 
     private val ear = Ear(context) { kind, text, id -> script("window.onAndroidSpeech&&onAndroidSpeech('$kind',${JSONObject.quote(text)},$id)") }
@@ -182,7 +209,7 @@ class Device(private val context: Activity, private val script: (String) -> Unit
         if (ours(k)) open(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
     }
 
-    // --- What PhoneBox cannot do on Windows: our bridge on the PC answers instead (bridge/src/apps.rs) ---
+    // --- What PhoneBox cannot do on Windows: our bridge on the PC answers instead (host.rs: apps.rs, equalizer.rs) ---
 
     /** Runs on a thread of the WebView, not on the UI thread. */
     fun fromPc(r: WebResourceRequest): WebResourceResponse? {
@@ -199,11 +226,12 @@ class Device(private val context: Activity, private val script: (String) -> Unit
             c.readTimeout = 15000
             c.setRequestProperty("X-Tableston-Key", Bridge.panelKey())
             val code = c.responseCode
+            if (path == STATE && code != 200) return null // the panel itself knows all of it but the equalizer
             val body = (if (code < 400) c.inputStream else c.errorStream)?.use { it.readBytes() } ?: ByteArray(0)
             val kind = c.contentType?.substringBefore(';') ?: "text/plain"
             WebResourceResponse(kind, if (kind == "application/json") "utf-8" else null, code, c.responseMessage.ifEmpty { "Answer" }, mapOf("Cache-Control" to "no-store"), ByteArrayInputStream(body))
         } catch (_: Exception) {
-            empty(502, "No PC")
+            if (path == STATE) null else empty(502, "No PC")
         }
     }
 
@@ -249,7 +277,8 @@ class Device(private val context: Activity, private val script: (String) -> Unit
 
     companion object {
         private const val ICONS = "/phoneicons/"
-        private val FROM_PC = setOf("/agent/api/apps", "/agent/api/apps/icon", "/agent/api/apps/open")
+        private val FROM_PC = setOf("/agent/api/apps", "/agent/api/apps/icon", "/agent/api/apps/open", STATE, "/agent/api/controls/command/equalizer")
+        private const val STATE = "/agent/api/controls/state"
         private const val SIZE = 144
 
         fun appId(pkg: String, activity: String): String =

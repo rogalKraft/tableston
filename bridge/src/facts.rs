@@ -45,15 +45,36 @@ fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain([0]).collect()
 }
 
-fn foreground() -> u32 {
+pub fn foreground() -> u32 {
     let mut pid = 0;
     // SAFETY: `pid` outlives the call
     unsafe { GetWindowThreadProcessId(GetForegroundWindow(), &mut pid) };
     pid
 }
 
-/// The file description of the program, like the Task Manager shows it; else its file name.
-fn description(pid: u32) -> Option<String> {
+/// Is RivaTuner Statistics Server there?
+pub fn measures() -> bool {
+    // SAFETY: only opened and closed
+    unsafe {
+        let h = OpenFileMappingW(FILE_MAP_READ, 0, wide("RTSSSharedMemoryV2").as_ptr());
+        !h.is_null() && CloseHandle(h) != 0
+    }
+}
+
+/// How far local time is ahead of UTC, never negative (a day more then).
+pub fn offset_ms() -> u64 {
+    use windows_sys::Win32::System::Time::{GetTimeZoneInformation, TIME_ZONE_INFORMATION};
+    // SAFETY: a plain structure for the answer; 2 = daylight saving time
+    let minutes = unsafe {
+        let mut z: TIME_ZONE_INFORMATION = std::mem::zeroed();
+        let summer = GetTimeZoneInformation(&mut z) == 2;
+        z.Bias + if summer { z.DaylightBias } else { z.StandardBias }
+    };
+    ((24 * 60 - i64::from(minutes)) * 60_000) as u64
+}
+
+/// The file of a running program.
+pub fn program(pid: u32) -> Option<String> {
     let mut path = [0u16; 1024];
     let mut len = path.len() as u32;
     // SAFETY: buffer and length belong together; the handle is closed right away
@@ -69,7 +90,12 @@ fn description(pid: u32) -> Option<String> {
     if ok == 0 {
         return None;
     }
-    let file = String::from_utf16_lossy(&path[..len as usize]);
+    Some(String::from_utf16_lossy(&path[..len as usize]))
+}
+
+/// The file description of the program, like the Task Manager shows it; else its file name.
+fn description(pid: u32) -> Option<String> {
+    let file = program(pid)?;
     let name = std::path::Path::new(&file).file_stem()?.to_string_lossy().into_owned();
     Some(version_text(&file).filter(|d| !d.trim().is_empty()).unwrap_or(name))
 }
@@ -99,7 +125,7 @@ fn version_text(file: &str) -> Option<String> {
 }
 
 /// FPS of a process from the shared memory of RivaTuner Statistics Server ("RTSSSharedMemoryV2").
-fn fps(pid: u32) -> Option<u32> {
+pub fn fps(pid: u32) -> Option<u32> {
     let name = wide("RTSSSharedMemoryV2");
     // SAFETY: reads stay inside the mapped region, whose size VirtualQuery reports
     unsafe {

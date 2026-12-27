@@ -95,6 +95,22 @@ async fn serve(mut s: TcpStream, rx: watch::Receiver<Facts>) -> Result<()> {
             return answer(&mut s, "403 Forbidden", "{}").await;
         };
         let (method, what, query) = (head.split(' ').next().unwrap_or("").to_string(), what.to_string(), query.to_string());
+        if (method.as_str(), what.as_str()) == ("GET", "/controls/state") {
+            let q = if query == "levels=true" { "?levels=true" } else { "" };
+            let r = panel("GET", &format!("/api/controls/state{q}"), "X-PhoneBox-Panel: 1\r\n", b"").await;
+            return match r.and_then(|(status, b)| if status == 200 { crate::equalizer::into(&b) } else { bail!("panel: {status}") }) {
+                Ok(b) => reply(&mut s, "200 OK", "application/json", &b).await,
+                Err(_) => answer(&mut s, "502 No Panel", "{}").await,
+            };
+        }
+        if (method.as_str(), what.as_str()) == ("POST", "/controls/command/equalizer") {
+            let r = tokio::task::spawn_blocking(move || crate::equalizer::command(&query)).await?;
+            let body = match r {
+                Ok(()) => json!({ "ok": true }),
+                Err(e) => json!({ "ok": false, "error": format!("{e:#}") }),
+            };
+            return answer(&mut s, "200 OK", &body.to_string()).await;
+        }
         return match tokio::task::spawn_blocking(move || crate::apps::answer(&method, &what, &query, &own)).await? {
             Ok((status, kind, body)) => reply(&mut s, status, kind, &body).await,
             Err(e) => answer(&mut s, "400 Bad Request", &json!({ "error": format!("{e:#}") }).to_string()).await,

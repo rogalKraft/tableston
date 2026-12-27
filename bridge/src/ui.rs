@@ -208,6 +208,9 @@ async fn act(r: &Value) -> Result<Value> {
     if r["do"] == "dictation" {
         return crate::dictation::act(r["key"].as_str().unwrap_or(""), &r["value"]).await.map(|()| Value::Null);
     }
+    if r["do"] == "take" {
+        return crate::link::take().await.map(|()| Value::Null);
+    }
     if r["do"] == "discord" {
         return crate::discord::act(r["key"].as_str().unwrap_or(""), &r["value"]).await.map(|()| Value::Null);
     }

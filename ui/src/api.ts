@@ -67,6 +67,8 @@ export interface Host {
 export interface Tablet {
   paired: boolean;
   via: 'usb' | 'wifi' | null;
+  /** it is with another PC of the user */
+  elsewhere: boolean;
   cable: string[];
   name: string;
   model: string;
