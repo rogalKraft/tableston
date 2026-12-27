@@ -118,11 +118,25 @@ async fn panel() -> Result<()> {
     .await?
 }
 
+const TABLET: [(&str, &str); 2] = [("tp:PHONE", "ПЛАНШЕТ"), ("tp:This phone", "Этот планшет")];
+
 fn speak(cfg: &mut Value, lang: &str) {
     if let Some(d) = cfg["display"].as_object_mut() {
         d.insert("language".into(), lang.into());
     }
-    let name = |v: &mut Value| {
+    // PhoneBox speaks of a phone; its own way to correct a text, what the user has corrected stays
+    for (key, text) in TABLET {
+        if !cfg["translations"].is_object() {
+            cfg["translations"] = serde_json::json!({});
+        }
+        if !cfg["translations"]["ru"].is_object() {
+            cfg["translations"]["ru"] = serde_json::json!({});
+        }
+        let ru = &mut cfg["translations"]["ru"];
+        if ru[key].is_null() {
+            ru[key] = serde_json::json!({ "text": text, "source": &key[3..], "shipped": null });
+        }
+    }    let name = |v: &mut Value| {
         if let Some((ru, en)) = NAMES.iter().find(|(ru, en)| *v == *ru || *v == *en) {
             *v = if lang == "ru" { *ru } else { *en }.into();
         }
@@ -164,6 +178,7 @@ mod tests {
         assert_eq!((c["display"]["language"].as_str(), c["display"]["theme"].as_str()), (Some("en"), Some("umber")));
         assert_eq!((c["shortcuts"][0]["label"].as_str(), c["shortcuts"][1]["label"].as_str()), (Some("Dictation"), Some("Моя кнопка")));
         assert_eq!(c["shortcuts"][2], json!({ "id": "y" }));
+        assert_eq!(c["translations"]["ru"]["tp:PHONE"]["text"], "ПЛАНШЕТ");
         assert_eq!((c["pages"][0]["title"].as_str(), c["pages"][1]["title"].as_str()), (Some("Home"), Some("Моё")));
         let html = c["pages"][0]["widgets"][0]["options"]["html"].as_str().unwrap().to_string();
         assert!(html.contains("const LANG = 'en';") && html.contains("const THEME = {\"t\":\"#fff\"};") && !html.contains("old()"));

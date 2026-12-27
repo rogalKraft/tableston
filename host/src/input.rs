@@ -46,6 +46,9 @@ const PALM_GUARD: Duration = Duration::from_millis(500);
 /// A finger or pen that rests sends nothing. Windows wants to hear of it again and again, or
 /// it cancels the contact.
 const REPEAT: Duration = Duration::from_millis(50);
+/// The tablet reports a resting finger ten times a second (InputForwarder.kt). Silent for this
+/// long: its end got lost, so let go instead of holding it down for ever.
+const SILENCE: Duration = Duration::from_millis(1500);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Pen {
@@ -659,6 +662,8 @@ pub struct Injector {
     touches: Vec<Contact>,
     /// last message about a finger or the pen
     told: Instant,
+    /// last news of the tablet about them
+    heard: Instant,
     /// gedrückte Maustasten und Tasten (beim Trennen loslassen)
     buttons: u8,
     keys: Vec<u16>,
@@ -682,6 +687,10 @@ impl Injector {
             crate::log!("Touch/pen: input from the tablet is active");
             crate::log!("Touch/pen: Windows sees {}", windows_view());
         }
+        Self::with(vd, tablet, pen_dev, touch_dev)
+    }
+
+    fn with(vd: VirtualDisplay, tablet: (u32, u32), pen_dev: HSYNTHETICPOINTERDEVICE, touch_dev: HSYNTHETICPOINTERDEVICE) -> Self {
         Injector {
             vd,
             tablet,
@@ -695,6 +704,7 @@ impl Injector {
             pen_seen: None,
             touches: Vec::new(),
             told: Instant::now(),
+            heard: Instant::now(),
             buttons: 0,
             keys: Vec::new(),
             errors: 0,
@@ -756,6 +766,9 @@ impl Injector {
                 Event::Mouse(m) => fit(&mut m.x, &mut m.y),
                 Event::Key { .. } => {}
             }
+        }
+        if matches!(ev, Event::Pen(_) | Event::Touch(_)) {
+            self.heard = Instant::now();
         }
         match ev {
             Event::Pen(p) => self.pen(p),
@@ -849,6 +862,11 @@ impl Injector {
 
     /// Tells Windows again what rests on the tablet; false = nothing does.
     fn repeat(&mut self) -> bool {
+        if self.resting() && self.heard.elapsed() > SILENCE {
+            crate::log!("Touch/pen: no news of what rests on the tablet, let go");
+            self.pen_away();
+            self.cancel_touches();
+        }
         if self.resting() && self.told.elapsed() >= REPEAT {
             if !self.touches.is_empty() {
                 let frame = self.touches.iter().map(|c| (*c, FINGER_RESTS)).collect();
@@ -987,6 +1005,17 @@ impl Injector {
         }
     }
 
+    fn pen_away(&mut self) {
+        if self.pen.in_range || self.pen.contact {
+            let gone = Pen {
+                in_range: false,
+                contact: false,
+                ..self.pen
+            };
+            self.pen(gone);
+        }
+    }
+
     fn cancel_touches(&mut self) {
         let frame = self.touches.iter().map(|c| (*c, FINGER_GONE)).collect();
         self.fingers(frame);
@@ -997,14 +1026,7 @@ impl Injector {
 impl Drop for Injector {
     fn drop(&mut self) {
         // Verbindung weg: nichts „gedrückt“ hängen lassen
-        if self.pen.in_range || self.pen.contact {
-            let gone = Pen {
-                in_range: false,
-                contact: false,
-                ..self.pen
-            };
-            self.pen(gone);
-        }
+        self.pen_away();
         self.cancel_touches();
         let mut up: Vec<INPUT> = button_steps(self.buttons, 0).into_iter().map(|(f, d)| mouse_input(f, 0, 0, d)).collect();
         up.extend(self.keys.iter().map(|k| key_input(*k, false)));
@@ -1207,6 +1229,17 @@ mod tests {
         // palm while drawing, and lifting an unknown finger: nothing
         assert_eq!(touch_frames(&[], &[finger(0, true, (5, 5))], true), (vec![], vec![]));
         assert_eq!(touch_frames(&[], &[finger(0, false, (5, 5))], false), (vec![], vec![]));
+    }
+
+    #[test]
+    fn silence_ends_a_touch() {
+        // no devices: nothing reaches Windows
+        let vd = VirtualDisplay { device_name: String::new(), description: String::new(), attached: false, mirrored: false };
+        let mut i = Injector::with(vd, (100, 100), std::ptr::null_mut(), std::ptr::null_mut());
+        i.touches = vec![Contact { id: 0, at: (5, 5) }];
+        assert!(i.repeat(), "just heard of it");
+        i.heard = Instant::now() - SILENCE - REPEAT;
+        assert!(!i.repeat() && i.touches.is_empty());
     }
 
     #[test]

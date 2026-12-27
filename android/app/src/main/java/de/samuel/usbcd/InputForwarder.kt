@@ -15,13 +15,23 @@ import kotlin.math.tan
  */
 class InputForwarder(private val send: (Int, ByteArray) -> Boolean) {
     @Volatile var enabled = true
+        set(on) {
+            field = on
+            if (!on) release()
+        }
     private val queue = InputQueue(2048)
+
+    /** Last message about fingers or a pen that still touch: a resting one sends no events of its own. */
+    @Volatile private var restingTouch: ByteArray? = null
+    @Volatile private var restingPen: ByteArray? = null
 
     init {
         Thread({
             while (true) {
-                val b = queue.take()
-                send(Proto.T_INPUT, b)
+                val b = queue.take(ALIVE_MS)
+                if (b != null) send(Proto.T_INPUT, b)
+                // nothing new: tell the PC that they are still there, or it lets go (host/src/input.rs)
+                else for (still in listOfNotNull(restingTouch, restingPen)) send(Proto.T_INPUT, still)
             }
         }, "input-out").apply { isDaemon = true }.start()
     }
@@ -55,6 +65,8 @@ class InputForwarder(private val send: (Int, ByteArray) -> Boolean) {
     // --- Maus (am Tablet angeschlossen) ---
 
     private var lastButtons = 0
+    private var lastMouseX = 0f
+    private var lastMouseY = 0f
 
     private fun mouse(ev: MotionEvent, w: Int, h: Int) {
         val action = ev.actionMasked
@@ -70,6 +82,8 @@ class InputForwarder(private val send: (Int, ByteArray) -> Boolean) {
         val moving = action == MotionEvent.ACTION_MOVE || action == MotionEvent.ACTION_HOVER_MOVE
         val droppable = moving && buttons == lastButtons
         lastButtons = buttons
+        lastMouseX = ev.x / w
+        lastMouseY = ev.y / h
         post(mouseBytes(buttons, ev.x, ev.y,
             if (scroll) ev.getAxisValue(MotionEvent.AXIS_VSCROLL) else 0f,
             if (scroll) ev.getAxisValue(MotionEvent.AXIS_HSCROLL) else 0f, w, h), droppable)
@@ -100,7 +114,29 @@ class InputForwarder(private val send: (Int, ByteArray) -> Boolean) {
         keys.clear()
     }
 
+    /**
+     * The PC is not going to hear how this ends (picture gone, input switched off, app left):
+     * nothing may stay pressed there. UI thread only.
+     */
+    fun release() {
+        releaseKeys()
+        restingTouch?.let { restingTouch = null; post(canceled(it), false) }
+        if (lastPenFlags > 0) {
+            restingPen = null
+            penContact = false
+            lastPenFlags = 0
+            post(penBytes(0, lastPenX, lastPenY, 0f, 0f, 0f, 1, 1), false)
+        }
+        if (lastButtons != 0) {
+            lastButtons = 0
+            post(mouseBytes(0, lastMouseX, lastMouseY, 0f, 0f, 1, 1), false)
+        }
+    }
+
     // --- Stift ---
+
+    private var lastPenX = 0f
+    private var lastPenY = 0f
 
     /** Stift liegt gerade auf (für Tastendrücke, die ohne Bewegung kommen). */
     private var penContact = false
@@ -136,9 +172,13 @@ class InputForwarder(private val send: (Int, ByteArray) -> Boolean) {
             }
         }
         val pressure = if (contact) ev.getPressure(i) else 0f
-        post(penBytes(flags, ev.getX(i), ev.getY(i), pressure,
-            ev.getAxisValue(MotionEvent.AXIS_TILT, i), ev.getAxisValue(MotionEvent.AXIS_ORIENTATION, i), w, h),
-            droppable)
+        lastPenX = ev.getX(i) / w
+        lastPenY = ev.getY(i) / h
+        val b = penBytes(flags, ev.getX(i), ev.getY(i), pressure,
+            ev.getAxisValue(MotionEvent.AXIS_TILT, i), ev.getAxisValue(MotionEvent.AXIS_ORIENTATION, i), w, h)
+        restingPen = if (contact) b else null
+        restingTouch = null // the PC drops the palm when the pen comes
+        post(b, droppable)
     }
 
     /** Zuletzt gemeldeter Stiftzustand (Flags) */
@@ -165,6 +205,7 @@ class InputForwarder(private val send: (Int, ByteArray) -> Boolean) {
             b.putShort(norm(ev.getX(i), w).toShort())
             b.putShort(norm(ev.getY(i), h).toShort())
         }
+        restingTouch = b.array().takeIf { !canceled && ids.any { i -> i != lifted } }
         // reine Bewegung der Finger darf bei Überlast entfallen, Aufsetzen/Abheben nie
         post(b.array(), action == MotionEvent.ACTION_MOVE)
     }
@@ -178,6 +219,11 @@ class InputForwarder(private val send: (Int, ByteArray) -> Boolean) {
 
     companion object {
         private const val MAX_TOUCH = 10
+        /** The PC waits 1.5 s for a sign of life (SILENCE in host/src/input.rs) */
+        private const val ALIVE_MS = 100L
+
+        /** The same fingers at the same places, but gone without a tap */
+        fun canceled(touch: ByteArray): ByteArray = touch.clone().also { b -> for (i in 0 until b[1]) b[2 + i * 6 + 1] = 2 }
 
         /** Maus oder Touchpad, nicht der Bildschirm und kein Stift */
         fun isMouse(ev: MotionEvent): Boolean {

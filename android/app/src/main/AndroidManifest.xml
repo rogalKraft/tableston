@@ -20,6 +20,9 @@
          einmaliger Erlaubnis in den Tablet-Einstellungen) -->
     <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
 
+    <!-- Блок «Следующий будильник»: открыть «Часы» на новом будильнике -->
+    <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
+
     <!-- Список приложений для запуска из оболочки -->
     <queries>
         <intent>

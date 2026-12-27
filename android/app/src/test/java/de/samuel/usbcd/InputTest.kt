@@ -86,6 +86,22 @@ class InputTest {
     }
 
     @Test
+    fun queueWaitsOnlyForAWhile() {
+        val q = InputQueue(4)
+        assertEquals(null, q.take(5))
+        q.put(byteArrayOf(7), true)
+        assertArrayEquals(byteArrayOf(7), q.take(5))
+    }
+
+    /** As host/src/input.rs reads it: flag 2 for every finger, places unchanged */
+    @Test
+    fun fingersAreCanceledWhereTheyWere() {
+        val two = byteArrayOf(2, 2, 0, 1, 10, 11, 12, 13, 3, 1, 20, 21, 22, 23)
+        assertArrayEquals(byteArrayOf(2, 2, 0, 2, 10, 11, 12, 13, 3, 2, 20, 21, 22, 23), InputForwarder.canceled(two))
+        assertEquals(1.toByte(), two[3])
+    }
+
+    @Test
     fun queueOnlyImportantEvents() {
         val q = InputQueue(2)
         repeat(3) { q.put(byteArrayOf(it.toByte()), false) }

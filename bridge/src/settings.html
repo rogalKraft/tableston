@@ -16,6 +16,24 @@ const LANG = '/*LANG*/';
 try { localStorage.setItem('pb-lang', LANG); } catch { /* it then takes the language of the browser */ }
 if (window.top !== window) document.documentElement.classList.add('framed');
 (() => {
+  // Blocks that never work here: other computers of a phone, the music queue of its players, its own speech
+  // recognition (we have ours), charging control over adb, and three that need a program of their own or another
+  // system. They leave the list of blocks; one that already stands on a page stays there.
+  const never = new Set(['pcswitch', 'phone-queue', 'dictate', 'ha-voice', 'chargecare', 'apps', 'games', 'equalizer']);
+  const real = window.fetch;
+  window.fetch = async function (what, ...rest) {
+    const r = await real.call(this, what, ...rest);
+    if (what !== '/api/catalog' || !r.ok) return r;
+    try {
+      const all = await r.clone().json();
+      const used = await (await real.call(this, '/api/settings')).json();
+      const kinds = new Set((used.pages || []).flatMap((p) => (p.widgets || []).map((w) => w.type)));
+      all.widgets = all.widgets.filter((w) => !never.has(w.type) || kinds.has(w.type));
+      return new Response(JSON.stringify(all), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    } catch { return r; }
+  };
+})();
+(() => {
   // Texts only. Commands and paths in PRE and CODE have to stay right, and scripts stay untouched.
   const skip = new Set(['SCRIPT', 'STYLE', 'PRE', 'CODE', 'TEXTAREA']);
   // «телефон» и «планшет» склоняются одинаково; «телефонный» и подобные не трогаем

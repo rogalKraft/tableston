@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Builder, draft, emptyDesign, type Design } from './builder';
+import { DiscordSetup } from './discord';
 import type { PageProps } from './pages';
 import { Card, Choice, Row, Slider, Toggle } from './parts';
 import { SENSORS } from './sensors';
@@ -35,7 +36,7 @@ const HEADERS = { 'X-Tableston': '1' };
 /** What our own widgets are for; their names come from the PC program. */
 const OWN: Record<string, string> = {
   obs: 'Сцены, звук, эфир и запись с живой картинкой. Нужен OBS 28 или новее.',
-  discord: 'Голосовой канал, кто говорит, микрофон, чат и звуки. Сначала включите Discord в разделе «Панель».',
+  discord: 'Голосовой канал, кто говорит, микрофон, чат и звуки. Подключение займёт пару минут.',
 };
 
 /**
@@ -402,6 +403,7 @@ export function WidgetsPage({ state, act }: PageProps) {
                   <PanelMap pages={shared.filter((p) => p.enabled)} widgets={widgets} moving={w.page} onBlock={(p, b) => void move(w, p.id, b.id)} onRoom={(p) => void move(w, p.id, null)} />
                 </div>
               )}
+              {w.page === own.find((o) => o.name === 'discord')?.page && <DiscordSetup act={act} />}
               {w.wants && w.access && <Permissions wants={w.wants} access={w.access} onChange={(a) => void allow(w, a)} />}
               {w.built ? (
                 <Row label={t('Собран в конструкторе')} hint={saved === w.page ? t('Файл лежит в загрузках. Его можно поставить на другой ПК.') : undefined}>

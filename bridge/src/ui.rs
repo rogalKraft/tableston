@@ -4,6 +4,7 @@
 //!   GET  /tableston/api/state   everything the pages show
 //!   GET  /tableston/api/dictation   for its page only, it asks Hex
 //!   GET  /tableston/api/widgets
+//!   GET  /tableston/api/discord   for the card of our Discord widget (discord.rs)
 //!   GET  /tableston/api/panel-pages   what stands where (place.rs)
 //!   GET  /tableston/api/own-widgets   those that come with Tableston (own.rs)
 //!   GET  /tableston/api/builder   what a button of a widget can do
@@ -78,6 +79,7 @@ pub async fn serve(s: &mut TcpStream, head: &str, rest: &[u8]) -> Result<Answer>
     let r = match (method, call) {
         ("GET", "state") => Ok(state().await),
         ("GET", "dictation") => Ok(crate::dictation::state().await),
+        ("GET", "discord") => crate::discord::state().await,
         ("GET", "widgets") => blocking(crate::widget::all).await,
         ("GET", "panel-pages") => blocking(crate::widget::pages).await,
         ("GET", "own-widgets") => blocking(crate::widget::own).await,
@@ -205,6 +207,9 @@ async fn state() -> Value {
 async fn act(r: &Value) -> Result<Value> {
     if r["do"] == "dictation" {
         return crate::dictation::act(r["key"].as_str().unwrap_or(""), &r["value"]).await.map(|()| Value::Null);
+    }
+    if r["do"] == "discord" {
+        return crate::discord::act(r["key"].as_str().unwrap_or(""), &r["value"]).await.map(|()| Value::Null);
     }
     if let Some(what) = r["do"].as_str().and_then(|d| d.strip_prefix("widget-")) {
         let (what, key, value) = (what.to_string(), r["key"].as_str().unwrap_or("").to_string(), r["value"].clone());

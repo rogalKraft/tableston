@@ -19,6 +19,7 @@ import android.webkit.CookieManager
 import android.webkit.SslErrorHandler
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.BaseAdapter
@@ -46,6 +47,9 @@ class Shell(private val activity: Activity, private val root: FrameLayout, priva
     private var mode = Mode.entries.firstOrNull { it.name == prefs.getString("mode", null) } ?: Mode.BOTH
 
     private val panel = WebView(activity)
+    private val device = Device(activity) { i -> root.post { open(i) } }
+    /** The page has got the functions of the tablet; it then has no pairing screen of its own */
+    private var native = prefs.getBoolean("native", false)
     private val panelNote = label(18f, Look.text).apply { gravity = Gravity.CENTER }
     private val panelBox = FrameLayout(activity).apply { setBackgroundColor(Look.back) }
     private val menu = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
@@ -316,6 +320,7 @@ class Shell(private val activity: Activity, private val root: FrameLayout, priva
         panel.settings.allowFileAccess = false
         panel.settings.allowContentAccess = false
         CookieManager.getInstance().setAcceptCookie(true)
+        if (native) panel.addJavascriptInterface(device, "Android")
         panel.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest): Boolean =
                 r.isForMainFrame && !samePanel(r.url.toString())
@@ -326,7 +331,14 @@ class Shell(private val activity: Activity, private val root: FrameLayout, priva
                 if (sha != null && sha == prefs.getString("pin", null) && samePanel(e.url)) h.proceed() else h.cancel()
             }
 
-            override fun onPageStarted(v: WebView, url: String?, icon: android.graphics.Bitmap?) { panelFailed = false }
+            override fun shouldInterceptRequest(v: WebView, r: WebResourceRequest): WebResourceResponse? = device.icon(r)
+
+            override fun onPageStarted(v: WebView, url: String?, icon: android.graphics.Bitmap?) {
+                panelFailed = false
+                tellKey()
+            }
+
+            override fun onPageCommitVisible(v: WebView, url: String?) = tellKey()
 
             override fun onReceivedError(v: WebView, r: WebResourceRequest, e: WebResourceError) {
                 if (!r.isForMainFrame) return
@@ -338,6 +350,7 @@ class Shell(private val activity: Activity, private val root: FrameLayout, priva
 
             override fun onPageFinished(v: WebView, url: String?) {
                 if (!panelFailed) panelNote.visibility = View.GONE
+                tellKey()
                 pairChecks = 0
                 root.removeCallbacks(pair)
                 root.postDelayed(pair, 1500)
@@ -356,12 +369,30 @@ class Shell(private val activity: Activity, private val root: FrameLayout, priva
     private var pairChecks = 0
     private val pair: Runnable = object : Runnable {
         override fun run() {
-            panel.evaluateJavascript("!!document.getElementById('browserPair')") { asked ->
-                if (asked == "true") Bridge.askPanelCode()
+            panel.evaluateJavascript(SESSION) { said ->
+                when (said.trim('"')) {
+                    "code" -> Bridge.askPanelCode()
+                    // paired: from now on with the functions of the tablet
+                    "in" -> if (!native) reload(true)
+                    // the PC has forgotten us: the pairing screen only comes without them
+                    "out" -> if (native) reload(false)
+                }
             }
             // сразу после запуска ПК может быть ещё не на связи; позже вход могли отозвать
             root.postDelayed(this, if (++pairChecks < 10) 5000L else 60_000L)
         }
+    }
+
+    /** Only the page itself hears the key, not the frames in it (see Device). */
+    private fun tellKey() {
+        if (native) panel.evaluateJavascript("window.__phoneboxKey='${device.key}'", null)
+    }
+
+    private fun reload(with: Boolean) {
+        native = with
+        prefs.edit().putBoolean("native", with).apply()
+        if (with) panel.addJavascriptInterface(device, "Android") else panel.removeJavascriptInterface("Android")
+        loadPanel() // it is only there in a page loaded after that
     }
 
     private fun enterCode(code: String) {
@@ -415,5 +446,14 @@ class Shell(private val activity: Activity, private val root: FrameLayout, priva
 
     companion object {
         private const val TAG = "Tableston"
+
+        /**
+         * Does the panel let us in? The answer to the question of the last round: "in", "out",
+         * or "code" when its pairing screen is open.
+         */
+        private const val SESSION = "(()=>{if(document.getElementById('browserPair'))return 'code';" +
+            "const was=window.__tablestonIn||'';" +
+            "fetch('/agent/api/browser/session',{cache:'no-store',credentials:'same-origin',headers:{'X-PhoneBox-Panel':'1'}})" +
+            ".then(r=>{window.__tablestonIn=r.ok?'in':r.status===401?'out':''}).catch(()=>{window.__tablestonIn=''});return was})()"
     }
 }

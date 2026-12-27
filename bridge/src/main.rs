@@ -9,6 +9,7 @@ mod actions;
 mod builder;
 mod cursor;
 mod dictation;
+mod discord;
 mod facts;
 mod host;
 mod keys;

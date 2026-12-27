@@ -116,7 +116,13 @@ button.danger { background: #8c3a26; color: #fdece6; }
 .themes .room i::before { content: ""; width: 42px; height: 9px; border-radius: 5px; background: var(--a); }
 .themes :checked + .room { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
 .themes :focus-visible + .room { outline: 2px solid var(--text); outline-offset: 3px; }
-input[type="text"] { font: inherit; color: var(--text); width: 260px; max-width: 100%; padding: 8px 14px; background: var(--well); border: 1px solid var(--line); border-radius: 14px; }
+.discord { border-top: 1px solid var(--line); padding: 14px 0; }
+.discord .steps li { display: grid; gap: 8px; justify-items: start; color: var(--text); padding-top: 3px; }
+.discord code { padding: 8px 14px; border-radius: 14px; background: var(--well); user-select: all; }
+.keys { display: grid; grid-template-columns: auto minmax(0, 340px); gap: 10px 14px; align-items: center; }
+.keys input { width: 100%; }
+.keys button { grid-column: 2; justify-self: start; }
+input[type="text"], input[type="password"] { font: inherit; color: var(--text); width: 260px; max-width: 100%; padding: 8px 14px; background: var(--well); border: 1px solid var(--line); border-radius: 14px; }
 input[type="color"] { width: 52px; height: 34px; padding: 3px; background: var(--raised); border: 1px solid var(--line); border-radius: 12px; cursor: pointer; }
 
 /* --- home: the tablet itself ---------------------------------------------- */

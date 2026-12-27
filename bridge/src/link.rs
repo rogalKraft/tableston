@@ -134,7 +134,12 @@ async fn serve() -> Result<()> {
     tokio::spawn(crate::host::run());
     tokio::spawn(crate::settings::run());
     tokio::spawn(async {
-        let _ = tokio::task::spawn_blocking(crate::widget::renew).await;
+        let _ = tokio::task::spawn_blocking(|| {
+            crate::widget::renew();
+            if let Err(e) = crate::discord::settle() {
+                log(&format!("discord: {e:#}"));
+            }
+        }).await;
         crate::language::settle().await;
     });
     tokio::spawn(async {

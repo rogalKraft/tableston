@@ -117,7 +117,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         }
         root.addView(stillView, FrameLayout.LayoutParams(-1, -1))
         loading = LoadingScreen(this, mode, ui,
-            onShow = { showingVideo = false; hideStill(); updatePointer() },
+            onShow = { showingVideo = false; letGo(); hideStill(); updatePointer() },
             onHide = { showingVideo = true; updatePointer() })
         root.addView(loading.view, FrameLayout.LayoutParams(-1, -1))
         statsView = TextView(this).apply {
@@ -204,6 +204,12 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         val taken = input?.handle(e, stage.width, stage.height) == true
         if (taken && e.getToolType(0) != MotionEvent.TOOL_TYPE_FINGER && !InputForwarder.isMouse(e)) watchPen(e) else e.recycle()
         return taken
+    }
+
+    /** Конец жеста ПК уже не увидит: отпустить всё там, а остаток жеста ему не отдавать */
+    private fun letGo() {
+        input?.release()
+        gestureToPc = false
     }
 
     /** В картинке ПК уже есть его курсор: второй, от Android, только мешал бы */
@@ -494,6 +500,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         // im Hintergrund sperrt Android die Kamera – sauber beenden
         camera?.setForeground(false)
         shell.voice.stop()
+        letGo()
         if (wifiLock.isHeld) wifiLock.release()
         super.onStop()
     }

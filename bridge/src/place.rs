@@ -143,7 +143,7 @@ pub fn take(page: &mut Value, id: &str) -> Result<Value> {
 /// The pages for the map in the window.
 pub fn map(cfg: &Value) -> Result<Value> {
     let Some(pages) = cfg["pages"].as_array() else { bail!("config.json: pages") };
-    Ok(pages.iter().map(|p| {
+    Ok(pages.iter().filter(|p| p["id"] != crate::discord::HELPER).map(|p| {
         let blocks: Vec<Value> = blocks(p).iter().filter_map(|w| {
             let r = Rect::of(w)?;
             Some(json!({ "id": w["id"], "type": w["type"], "x": r.x, "y": r.y, "w": r.w, "h": r.h, "divides": r.halves(LYING.1).is_some() }))

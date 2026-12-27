@@ -34,9 +34,16 @@ class InputQueue(private val capacity: Int) {
     }
 
     /** Wartet auf das nächste Ereignis. */
-    fun take(): ByteArray {
+    fun take(): ByteArray = generateSequence { take(1000) }.first()
+
+    /** null: nothing came for that long. */
+    fun take(ms: Long): ByteArray? {
         lock.withLock {
-            while (items.isEmpty()) notEmpty.await()
+            var left = ms * 1_000_000
+            while (items.isEmpty()) {
+                if (left <= 0) return null
+                left = notEmpty.awaitNanos(left)
+            }
             return items.removeFirst().data
         }
     }

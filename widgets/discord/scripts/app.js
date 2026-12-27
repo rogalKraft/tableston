@@ -2,20 +2,20 @@
 'use strict';
 const TEXT = {
   ru: {
-    offTitle: 'Discord не подключён', off: 'Окно Tableston → «Панель» → «Подключения» → Discord. Там включите его и впишите ID и секрет своего приложения Discord.',
-    waitTitle: 'Discord не отвечает', wait: 'Запустите Discord на ПК и, если он спросит, разрешите подключение.', onlyTitle: 'Только в Tableston', only: 'Этому виджету нужна связь Tableston с Discord.', looking: 'Подключаюсь …',
+    offTitle: 'Discord не подключён', off: 'На ПК: окно Tableston → «Виджеты» → Discord → «Настроить». Там всё по шагам.',
+    waitTitle: 'Discord не отвечает', wait: 'Запустите Discord на ПК и, если он спросит, разрешите подключение. Подробнее: окно Tableston → «Виджеты» → Discord → «Настроить».', onlyTitle: 'Только в Tableston', only: 'Этому виджету нужна связь Tableston с Discord.', looking: 'Подключаюсь …',
     noCall: 'Вы не в голосовом канале', join: 'Выберите канал, чтобы войти', call: 'Звонок', voice: 'Каналы', chat: 'Чат', sounds: 'Звуки', share: 'Экран',
-    mic: 'Микрофон', micOff: 'Микрофон выключен', sound: 'Звук', soundOff: 'Звук выключен', leave: 'Выйти', noControl: 'Управление выключено: «Панель» → «Подключения» → Discord → разрешить управление своим виджетам.',
-    noKey: 'Включён режим рации, но клавиша не назначена: вас не слышно', chatOff: 'Чат выключен: «Панель» → «Подключения» → Discord → показывать чат.', noChannels: 'Каналов нет', noMessages: 'Сообщений пока нет', pick: 'Выбрать канал', myVoice: 'Чат моего канала', open: 'Открыть на ПК', back: 'Назад',
-    noSounds: 'Звуков нет', joinFirst: 'Войдите в голосовой канал', refused: 'Discord отказал', other: 'Другой сервер', file: 'вложение', shareOff: 'Показ экрана выключен: «Панель» → «Подключения» → Discord.', stop: 'Остановить показ', pickPc: 'Выбрать на ПК', sharing: 'Вы показываете', loading: 'Минуту …', now: 'Вы здесь',
+    mic: 'Микрофон', micOff: 'Микрофон выключен', sound: 'Звук', soundOff: 'Звук выключен', leave: 'Выйти', noControl: 'Управление выключено: окно Tableston → «Виджеты» → Discord → «Настроить».',
+    noKey: 'Включён режим рации, но клавиша не назначена: вас не слышно', chatOff: 'Чат выключен. Включить: окно Tableston → «Виджеты» → Discord → «Настроить».', noChannels: 'Каналов нет', noMessages: 'Сообщений пока нет', pick: 'Выбрать канал', myVoice: 'Чат моего канала', open: 'Открыть на ПК', back: 'Назад',
+    noSounds: 'Звуков нет', joinFirst: 'Войдите в голосовой канал', refused: 'Discord отказал', other: 'Другой сервер', file: 'вложение', shareOff: 'Показ экрана выключен. Включить: окно Tableston → «Виджеты» → Discord → «Настроить».', stop: 'Остановить показ', pickPc: 'Выбрать на ПК', sharing: 'Вы показываете', loading: 'Минуту …', now: 'Вы здесь',
   },
   en: {
-    offTitle: 'Discord is not set up', off: 'Tableston window → Panel → Connections → Discord. Turn it on there and enter the ID and secret of your Discord application.',
-    waitTitle: 'Discord does not answer', wait: 'Start Discord on the PC and allow the connection if it asks.', onlyTitle: 'Only in Tableston', only: 'This widget needs the connection of Tableston to Discord.', looking: 'Connecting …',
+    offTitle: 'Discord is not set up', off: 'On the PC: Tableston window → Widgets → Discord → Settings. Every step is there.',
+    waitTitle: 'Discord does not answer', wait: 'Start Discord on the PC and allow the connection if it asks. More: Tableston window → Widgets → Discord → Settings.', onlyTitle: 'Only in Tableston', only: 'This widget needs the connection of Tableston to Discord.', looking: 'Connecting …',
     noCall: 'You are not in a voice channel', join: 'Choose a channel to join', call: 'Call', voice: 'Channels', chat: 'Chat', sounds: 'Sounds', share: 'Screen',
-    mic: 'Microphone', micOff: 'Microphone is off', sound: 'Sound', soundOff: 'Sound is off', leave: 'Leave', noControl: 'Control is off: Panel → Connections → Discord → let custom widgets control Discord.',
-    noKey: 'Push to talk is on without a key: nobody hears you', chatOff: 'Chat is off: Panel → Connections → Discord → show chat.', noChannels: 'No channels', noMessages: 'No messages yet', pick: 'Choose a channel', myVoice: 'Chat of my channel', open: 'Open on the PC', back: 'Back',
-    noSounds: 'No sounds', joinFirst: 'Join a voice channel first', refused: 'Discord refused', other: 'Other server', file: 'attachment', shareOff: 'Screen sharing is off: Panel → Connections → Discord.', stop: 'Stop sharing', pickPc: 'Choose on the PC', sharing: 'You are sharing', loading: 'One moment …', now: 'You are here',
+    mic: 'Microphone', micOff: 'Microphone is off', sound: 'Sound', soundOff: 'Sound is off', leave: 'Leave', noControl: 'Control is off: Tableston window → Widgets → Discord → Settings.',
+    noKey: 'Push to talk is on without a key: nobody hears you', chatOff: 'Chat is off. Turn it on: Tableston window → Widgets → Discord → Settings.', noChannels: 'No channels', noMessages: 'No messages yet', pick: 'Choose a channel', myVoice: 'Chat of my channel', open: 'Open on the PC', back: 'Back',
+    noSounds: 'No sounds', joinFirst: 'Join a voice channel first', refused: 'Discord refused', other: 'Other server', file: 'attachment', shareOff: 'Screen sharing is off. Turn it on: Tableston window → Widgets → Discord → Settings.', stop: 'Stop sharing', pickPc: 'Choose on the PC', sharing: 'You are sharing', loading: 'One moment …', now: 'You are here',
   },
 };
 const COLOURS = { back: '#1d120d', card: '#312119', raised: '#46301f', text: '#f8ebdd', soft: '#c9ab93', accent: '#f0a060', ink: '#2a170b', clay: '#b5623a', good: '#a9c08c' };
@@ -110,7 +110,7 @@ function draw() {
   if (!data) return away(L.looking, '');
   if (!data.enabled) return away(L.offTitle, L.off);
   const s = data.snapshot || {};
-  if (!s.connected) return away(L.waitTitle, s.error || L.wait);
+  if (!s.connected) return away(L.waitTitle, L.wait); // the reason is on the PC, in our own words
   $('#away').hidden = true; $('#app').hidden = false;
   const members = s.channelId ? s.members || [] : [];
   part('head', [s.channelName, s.channelKind, s.channelId], () => {
@@ -185,7 +185,7 @@ function drawChat() {
   if (!data.chat) return side('off', () => empty(L.chatOff));
   const c = chat;
   if (!c) return side('wait', () => empty(L.loading));
-  if (!c.enabled || !c.ready) return side(c, () => empty(c.enabled ? c.error || L.wait : L.chatOff));
+  if (!c.enabled || !c.ready) return side(c, () => empty(c.enabled ? L.wait : L.chatOff));
   const again = () => { chat = null; draw(); void readSide().then(draw); };
   if (choosing) {
     return side([c.servers, c.channels, c.forGuild, guild], () => {
@@ -225,7 +225,7 @@ function drawSounds(s) {
 function drawShare(s) {
   if (!share) return side('wait', () => empty(L.loading));
   side([share, busy, s.channelId], () => {
-    if (!share.enabled || !share.ready) return empty(share.enabled ? share.error || L.wait : L.shareOff);
+    if (!share.enabled || !share.ready) return empty(share.enabled ? L.wait : L.shareOff);
     const button = (path, text, picture) => { const b = el('button', 'channel', icon(picture), el('span', null, text)); b.disabled = !!busy || !s.channelId; b.onclick = () => order(path).then(readSide).then(draw); return b; };
     if (share.active) return [el('p', 'empty', `${L.sharing} ${share.name || ''}`), button('/share/stop', L.stop, 'screen')];
     return [...(s.channelId ? [] : empty(L.joinFirst)), button('/share/pick', L.pickPc, 'open'), ...(share.apps || []).map((a) => button(`/share/app?pid=${a.pid}`, a.name, 'screen'))];

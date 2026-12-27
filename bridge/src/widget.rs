@@ -217,7 +217,7 @@ pub fn media(page: &str, property: &str, kind: &str, body: &[u8]) -> Result<Stri
     crate::host::keep_media(id, property, &kind.to_ascii_lowercase(), body)
 }
 
-fn config() -> PathBuf {
+pub fn config() -> PathBuf {
     crate::dir().join("panel").join("config.json")
 }
 
@@ -424,6 +424,9 @@ pub fn remove(page: &str) -> Result<()> {
             pages.remove(at.0);
         } else {
             crate::place::take(&mut pages[at.0], page)?;
+        }
+        if page == crate::discord::PAGE {
+            crate::discord::forget(cfg);
         }
         Ok(())
     })?;
@@ -1024,7 +1027,7 @@ fn state() -> Option<Value> {
     serde_json::from_slice(&all[at..]).ok()
 }
 
-fn page_id(id: &str) -> String {
+pub fn page_id(id: &str) -> String {
     format!("icue-{}", rx("[^a-z0-9]+").replace_all(id, "-").chars().take(40).collect::<String>())
 }
 

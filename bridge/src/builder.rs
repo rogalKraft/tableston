@@ -264,7 +264,7 @@ pub fn export(page: &str) -> Result<PathBuf> {
 pub fn choices() -> Result<Value> {
     let cfg = crate::widget::panel_config()?;
     let list = |what: &str, title: &str| -> Vec<Value> {
-        cfg[what].as_array().into_iter().flatten().filter(|k| k["id"].is_string()).map(|k| json!({ "id": k["id"], "title": k[title], "icon": k["icon"] })).collect()
+        cfg[what].as_array().into_iter().flatten().filter(|k| k["id"].is_string() && k["id"] != crate::discord::HELPER).map(|k| json!({ "id": k["id"], "title": k[title], "icon": k["icon"] })).collect()
     };
     Ok(json!({ "keys": list("shortcuts", "label"), "pages": list("pages", "title") }))
 }
