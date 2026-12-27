@@ -150,6 +150,11 @@ pub struct Hello {
 }
 
 impl Hello {
+    /// Less than 600 dp on the short side, Android's own line between phones and tablets.
+    pub fn is_phone(&self) -> bool {
+        self.density_dpi > 0 && self.width.min(self.height) * 160 / self.density_dpi < 600
+    }
+
     /// Werte vom Tablet nur in sinnvollen Grenzen übernehmen.
     pub fn validate(&mut self) -> Result<(), String> {
         if !crate::vdd::mode_ok(self.width, self.height, self.refresh.round() as u32)

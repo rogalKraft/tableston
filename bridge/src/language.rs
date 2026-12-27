@@ -34,6 +34,7 @@ const NAMES: &[(&str, &str)] = &[
     ("Дублировать", "Duplicate"),
     ("Звук: колонки", "Sound: speakers"),
     ("Звук: планшет", "Sound: tablet"),
+    ("Звук: телефон", "Sound: phone"),
     ("Вставить снова", "Paste again"),
     ("Экраны", "Displays"),
     ("Пауза", "Pause"),
@@ -106,12 +107,13 @@ async fn panel() -> Result<()> {
         let text = std::fs::read_to_string(&config)?;
         let before: Value = serde_json::from_str(text.trim_start_matches('\u{feff}'))?;
         let mut after = before.clone();
-        speak(&mut after, now());
+        let phone = crate::link::is_phone();
+        speak(&mut after, now(), phone);
         if after == before {
             return Ok(());
         }
         crate::widget::edit(&config, |cfg| {
-            speak(cfg, now());
+            speak(cfg, now(), phone);
             Ok(())
         })
     })
@@ -120,12 +122,19 @@ async fn panel() -> Result<()> {
 
 const TABLET: [(&str, &str); 2] = [("tp:PHONE", "ПЛАНШЕТ"), ("tp:This phone", "Этот планшет")];
 
-fn speak(cfg: &mut Value, lang: &str) {
+fn speak(cfg: &mut Value, lang: &str, phone: bool) {
     if let Some(d) = cfg["display"].as_object_mut() {
         d.insert("language".into(), lang.into());
     }
     // PhoneBox speaks of a phone; its own way to correct a text, what the user has corrected stays
     for (key, text) in TABLET {
+        if phone {
+            // then it is right as it is
+            if let Some(ru) = cfg["translations"]["ru"].as_object_mut().filter(|ru| ru.get(key).is_some_and(|t| t["text"] == text)) {
+                ru.remove(key);
+            }
+            continue;
+        }
         if !cfg["translations"].is_object() {
             cfg["translations"] = serde_json::json!({});
         }
@@ -136,8 +145,14 @@ fn speak(cfg: &mut Value, lang: &str) {
         if ru[key].is_null() {
             ru[key] = serde_json::json!({ "text": text, "source": &key[3..], "shipped": null });
         }
-    }    let name = |v: &mut Value| {
+    }
+    let name = |v: &mut Value| {
         if let Some((ru, en)) = NAMES.iter().find(|(ru, en)| *v == *ru || *v == *en) {
+            let (ru, en) = match (*en, phone) {
+                ("Sound: tablet" | "Sound: phone", true) => (&"Звук: телефон", &"Sound: phone"),
+                ("Sound: tablet" | "Sound: phone", false) => (&"Звук: планшет", &"Sound: tablet"),
+                _ => (ru, en),
+            };
             *v = if lang == "ru" { *ru } else { *en }.into();
         }
     };
@@ -168,13 +183,13 @@ mod tests {
     fn there_and_back_without_touching_the_users_names() {
         let mut c = json!({
             "display": { "language": "auto", "theme": "umber" },
-            "shortcuts": [{ "id": "mon-dictate", "label": "Диктовка" }, { "id": "x", "label": "Моя кнопка" }, { "id": "y" }],
+            "shortcuts": [{ "id": "mon-dictate", "label": "Диктовка" }, { "id": "x", "label": "Моя кнопка" }, { "id": "y" }, { "id": "mon-tablet", "label": "Звук: планшет" }],
             "pages": [
                 { "id": "home", "title": "Home", "widgets": [{ "id": "ai-block", "options": { "swipe": true, "html": "<script>\nconst THEME = {\"t\":\"#fff\"};\nold()</script>" } }, { "id": "clock" }] },
                 { "id": "p", "title": "Моё", "widgets": [] }
             ]
         });
-        speak(&mut c, "en");
+        speak(&mut c, "en", false);
         assert_eq!((c["display"]["language"].as_str(), c["display"]["theme"].as_str()), (Some("en"), Some("umber")));
         assert_eq!((c["shortcuts"][0]["label"].as_str(), c["shortcuts"][1]["label"].as_str()), (Some("Dictation"), Some("Моя кнопка")));
         assert_eq!(c["shortcuts"][2], json!({ "id": "y" }));
@@ -183,9 +198,11 @@ mod tests {
         let html = c["pages"][0]["widgets"][0]["options"]["html"].as_str().unwrap().to_string();
         assert!(html.contains("const LANG = 'en';") && html.contains("const THEME = {\"t\":\"#fff\"};") && !html.contains("old()"));
         let english = c.clone();
-        speak(&mut c, "ru");
+        speak(&mut c, "ru", true);
+        assert_eq!((c["shortcuts"][3]["label"].as_str(), c["translations"]["ru"].get("tp:PHONE")), (Some("Звук: телефон"), None));
+        speak(&mut c, "ru", false);
         assert_eq!((c["pages"][0]["title"].as_str(), c["shortcuts"][0]["label"].as_str()), (Some("Главная"), Some("Диктовка")));
-        speak(&mut c, "en");
+        speak(&mut c, "en", false);
         assert_eq!(c, english);
     }
 

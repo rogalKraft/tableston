@@ -69,9 +69,13 @@ pub fn tablet() -> serde_json::Value {
     // a cable with a tablet that does not allow debugging yet shows up as "unauthorized"
     let cable: Vec<String> = lock(&sh.devices).iter().filter(|(s, _)| !s.contains("_adb-tls-") && !s.contains(':')).map(|(_, st)| st.clone()).collect();
     serde_json::json!({
-        "paired": !c.pin.is_empty(), "elsewhere": via.is_none() && sh.elsewhere.load(SeqCst), "via": via, "cable": cable, "name": c.name, "model": c.model, "app": c.version_code, "version": *lock(&sh.version_name),
+        "paired": !c.pin.is_empty(), "elsewhere": via.is_none() && sh.elsewhere.load(SeqCst), "via": via, "cable": cable, "name": c.name, "model": c.model, "phone": c.phone, "app": c.version_code, "version": *lock(&sh.version_name),
         "mode": Some(lock(&sh.mode).clone()).filter(|m| !m.is_empty() && via.is_some()),
     })
+}
+
+pub fn is_phone() -> bool {
+    SHARED.get().is_some_and(|sh| lock(&sh.cfg).phone)
 }
 
 /// What the page of the panel shows to host.rs. Both sides make it from the shared key (Bridge.kt).
@@ -650,6 +654,19 @@ async fn control(sh: &Arc<Shared>, via: Via, addr: SocketAddr) -> Result<()> {
                     });
                 } else if let Some(v) = line.strip_prefix("version ").filter(|v| v.len() <= 20 && v.chars().all(|c| c.is_ascii_alphanumeric() || c == '.')) {
                     *lock(&sh.version_name) = v.into();
+                } else if let Some(k) = line.strip_prefix("kind ") {
+                    let changed = {
+                        let mut c = lock(&sh.cfg);
+                        let changed = c.phone != (k == "phone");
+                        if changed {
+                            c.phone = !c.phone;
+                            c.save()?;
+                        }
+                        changed
+                    };
+                    if changed {
+                        tokio::spawn(crate::language::settle());
+                    }
                 } else if let Some(m) = line.strip_prefix("mode ").filter(|m| matches!(*m, "PANEL" | "MONITOR" | "BOTH")) {
                     *lock(&sh.mode) = m.into();
                 } else if let Some(k) = line.strip_prefix("key ") {

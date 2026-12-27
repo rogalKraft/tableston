@@ -21,6 +21,7 @@ class Keyboard(private val activity: Activity, private val onClose: () -> Unit) 
 
     private val prefs = activity.getSharedPreferences("shell", Context.MODE_PRIVATE)
     private var russian = prefs.getBoolean("kb_ru", activity.resources.configuration.locales[0].language == "ru")
+    private val phone = Fit.isPhone(activity)
     private var shift = false
     private var caps = false
     /** Ctrl (c), Alt (a), Win (w): действуют на одну следующую клавишу */
@@ -44,15 +45,16 @@ class Keyboard(private val activity: Activity, private val onClose: () -> Unit) 
         view.removeAllViews()
         shown.clear()
         view.setBackgroundColor(Look.back)
-        view.setPadding(dp(16), dp(8), dp(16), dp(10))
+        if (phone) view.setPadding(dp(6), dp(4), dp(6), dp(4)) else view.setPadding(dp(16), dp(8), dp(16), dp(10))
+        val gap = dp(if (phone) 2 else 3)
         for (keys in KeyMap.rows(russian)) {
             val row = LinearLayout(activity)
             for (k in keys) {
                 val v = key(k)
                 shown += v to k
-                row.addView(v, LinearLayout.LayoutParams(0, -1, k.width).apply { setMargins(dp(3), dp(3), dp(3), dp(3)) })
+                row.addView(v, LinearLayout.LayoutParams(0, -1, k.width).apply { setMargins(gap, gap, gap, gap) })
             }
-            view.addView(row, LinearLayout.LayoutParams(-1, dp(ROW)))
+            view.addView(row, LinearLayout.LayoutParams(-1, 0, 1f))
         }
         refresh()
     }
@@ -77,7 +79,7 @@ class Keyboard(private val activity: Activity, private val onClose: () -> Unit) 
     @SuppressLint("ClickableViewAccessibility")
     private fun key(k: KeyMap.Key) = TextView(activity).apply {
         typeface = Fonts.get(activity, 500)
-        textSize = if (k.label == null) 20f else 15f
+        textSize = if (k.label == null) (if (phone) 16f else 20f) else if (phone) 11f else 15f
         gravity = Gravity.CENTER
         maxLines = 1
         // удержание повторяет клавишу, как на обычной клавиатуре
@@ -141,7 +143,7 @@ class Keyboard(private val activity: Activity, private val onClose: () -> Unit) 
 
     companion object {
         private const val ROW = 54
-        /** Высота вместе с отступами, dp */
+        /** Высота вместе с отступами, dp; на телефоне меньше, см. Fit.keyboard */
         const val HEIGHT = ROW * 5 + 18
     }
 }

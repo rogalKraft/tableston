@@ -43,18 +43,28 @@ class LoadingScreen(
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
         }
-        column.addView(ImageView(context).apply { setImageResource(R.drawable.ic_launcher_foreground) },
-            LinearLayout.LayoutParams(dp(180), dp(180)))
+        val logo = ImageView(context).apply { setImageResource(R.drawable.ic_launcher_foreground) }
+        column.addView(logo, LinearLayout.LayoutParams(dp(180), dp(180)))
         status = text(26f, Look.text)
         column.addView(status, LinearLayout.LayoutParams(-2, -2))
         detail = text(15f, Look.soft)
         column.addView(detail, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(12) })
         box.addView(column, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
         val (w, h) = DisplayInfo.landscapeSize(mode)
-        box.addView(text(12f, Look.soft).apply {
+        val about = text(12f, Look.soft).apply {
             text = "${context.getString(R.string.app_name)} · " +
                 context.getString(R.string.display_info, w, h, "%.0f".format(mode.refreshRate))
-        }, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = dp(24) })
+        }
+        box.addView(about, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = dp(24) })
+        // the picture of the PC, and with it this screen, can be small: a phone, or next to the panel
+        box.addOnLayoutChangeListener { _, _, t, _, b, _, ot, _, ob ->
+            if (b - t != ob - ot) box.post {
+                val high = ((b - t) / context.resources.displayMetrics.density).toInt()
+                val side = dp(Fit.logo(high))
+                logo.layoutParams = LinearLayout.LayoutParams(side, side)
+                about.visibility = if (high < 320) View.GONE else View.VISIBLE
+            }
+        }
         return box
     }
 

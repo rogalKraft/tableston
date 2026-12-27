@@ -52,6 +52,8 @@ pub struct Config {
     pub maker: String,
     pub model: String,
     pub name: String,
+    /// it is a phone; texts then say so
+    pub phone: bool,
     /// PhoneBox: local HTTPS port and SHA-256 of its certificate
     pub panel_port: u16,
     pub panel_pin: String,
@@ -72,6 +74,7 @@ impl Default for Config {
             version_code: 0,
             maker: String::new(),
             model: String::new(),
+            phone: false,
             name: String::new(),
             panel_port: 8766,
             panel_pin: String::new(),

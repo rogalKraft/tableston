@@ -14,7 +14,7 @@ function Drawing({ tablet, host, act }: { tablet: Tablet; host: Host; act: Act }
   const mode = host.settings.monitor ? tablet.mode ?? 'BOTH' : 'PANEL';
   const off = !tablet.via || host.paused;
   return (
-    <div className={`tablet ${mode} ${off ? 'off' : ''}`}>
+    <div className={`tablet ${mode} ${off ? 'off' : ''} ${tablet.phone ? 'phone' : ''}`}>
       <button type="button" className="pc" disabled={off} onClick={() => void act('mode', mode === 'MONITOR' ? 'BOTH' : 'MONITOR')}>
         <span>{t('экран ПК')}</span>
       </button>
@@ -38,12 +38,12 @@ function Steps({ host, tablet, act }: { host: Host; tablet: Tablet | null; act: 
     </li>
   );
   return (
-    <Card title={t('Подключите планшет')} note={t('В первый раз нужен кабель. Дальше хватит Wi-Fi.')}>
+    <Card title={t('Подключите планшет или телефон')} note={t('В первый раз нужен кабель. Дальше хватит Wi-Fi.')}>
       <ol className="steps">
-        {step(1, 'Включите отладку по USB', 'На планшете: Настройки → Сведения о планшете → Сведения о ПО, 7 раз нажать «Номер сборки». Затем Параметры разработчика → «Отладка по USB».')}
-        {step(2, 'Подключите кабель', 'Tableston увидит планшет сам.')}
-        {step(3, 'Разрешите отладку на планшете', 'Отметьте «Всегда разрешать с этого компьютера».')}
-        {step(4, 'Подтвердите планшет здесь', 'На него установится приложение Tableston.')}
+        {step(1, 'Включите отладку по USB', 'Настройки → Сведения о планшете (телефоне) → Сведения о ПО, 7 раз нажать «Номер сборки». Затем Параметры разработчика → «Отладка по USB».')}
+        {step(2, 'Подключите кабель', 'Tableston сам найдёт устройство.')}
+        {step(3, 'Разрешите отладку на его экране', 'Отметьте «Всегда разрешать с этого компьютера».')}
+        {step(4, 'Подтвердите подключение здесь', 'На него установится приложение Tableston.')}
       </ol>
       {asks ? <Pending host={host} act={act} /> : <p className="status" role="status">{host.status}</p>}
     </Card>

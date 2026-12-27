@@ -357,6 +357,9 @@ fn run_inner(cfg: &Config, adb: &Adb, serial: &str, launch: bool) -> Result<()> 
         hello.modes.len(),
         hello.app_version
     );
+    if crate::config::current().phone != hello.is_phone() {
+        crate::config::update(|c| c.phone = hello.is_phone());
+    }
     if !crate::config::current().monitor {
         return without_monitor(cfg, adb, serial, &name, &mut sock);
     }

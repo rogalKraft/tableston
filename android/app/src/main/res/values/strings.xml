@@ -33,7 +33,7 @@
     <string name="connected">Connected</string>
     <string name="starting">%1$s\nStarting the picture…</string>
     <string name="unsupported">The picture is not supported</string>
-    <string name="unsupported_detail">The tablet cannot show the picture of the PC, not even in a lower resolution.\nThe log on the PC has the details.</string>
+    <string name="unsupported_detail">This device cannot show the picture of the PC, not even in a lower resolution.\nThe log on the PC has the details.</string>
     <string name="port_busy">The connection is in use</string>
     <string name="port_busy_detail">Another app is using this connection.\nPlease close it.</string>
     <string name="stats_format">%1$.0f fps · %2$.1f Mbit/s\nDecoder %3$.1f ms · link %4$.1f ms\n%5$s</string>

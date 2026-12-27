@@ -138,6 +138,7 @@ input[type="color"] { width: 52px; height: 34px; padding: 3px; background: var(-
 .tablet .side { flex: 3 1 0; margin-left: 9px; background: linear-gradient(200deg, var(--card-solid), var(--accent) 260%); align-content: center; gap: 7px; }
 .tablet .side { color: var(--text); }
 .tablet .side i { width: 62%; height: 15%; min-height: 20px; border-radius: 7px; background: color-mix(in srgb, var(--text) 18%, transparent); }
+.tablet.phone { aspect-ratio: 20 / 9; }
 .tablet.MONITOR .side, .tablet.PANEL .pc { flex-grow: 0; margin-left: 0; opacity: 0; pointer-events: none; }
 .tablet.PANEL .side { margin-left: 0; }
 .tablet.off button { opacity: .28; }

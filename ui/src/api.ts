@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { language } from './text';
+import { language, setPhone } from './text';
 import { wear } from './theme';
 
 export type Mode = 'PANEL' | 'MONITOR' | 'BOTH';
@@ -86,6 +86,7 @@ export interface Tablet {
   cable: string[];
   name: string;
   model: string;
+  phone: boolean;
   app: number;
   /** empty with old apps */
   version: string;
@@ -124,6 +125,7 @@ export function useTableston() {
       // the page brings its language along
       if (s.language.now !== language) return location.reload();
       wear(s.theme.now);
+      setPhone(!!s.tablet?.paired && s.tablet.phone);
       known.current = s;
       setState(s);
       setLost(!s.host);

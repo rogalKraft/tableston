@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <b>Android-планшет как второй сенсорный экран ПК и настольная панель.</b><br>
+  <b>Android-планшет или телефон как второй сенсорный экран ПК и настольная панель.</b><br>
   Один установщик, одно окно, кабель нужен только в первый раз.
 </p>
 
@@ -60,7 +60,7 @@
 >
 > У программы пока нет платной подписи издателя, поэтому Windows может показать «Система Windows защитила ваш компьютер». Если файл скачан отсюда, нажмите «Подробнее» → «Выполнить в любом случае».
 
-**Понадобится:** ПК с Windows 11, планшет с Android 10 или новее, USB-кабель для первого подключения и интернет, чтобы установщик загрузил драйвер звука.
+**Понадобится:** ПК с Windows 11, планшет или телефон с Android 10 или новее, USB-кабель для первого подключения и интернет, чтобы установщик загрузил драйвер звука.
 
 1. **ПК.** Запустите `Tableston-Setup-<версия>.exe`. Больше ничего ставить не нужно. Перезагрузите ПК, если установщик попросит.
 2. **Планшет.** Включите «Отладку по USB»: «Настройки» → «Сведения о планшете» → семь раз нажать на номер сборки, затем «Параметры разработчика».
@@ -133,7 +133,7 @@ Tableston не появился бы без этих проектов:
 
 ## In English
 
-Tableston turns an Android tablet into a second touch screen and a desk panel for a Windows 11 PC, over USB or Wi-Fi.
+Tableston turns an Android tablet or phone into a second touch screen and a desk panel for a Windows 11 PC, over USB or Wi-Fi.
 
 - **Monitor:** a separate Windows display or a copy of the main one, with touch, pen and sound.
 - **Panel:** clock, weather, music, sensors, keys, iCUE widgets and widgets you build yourself next to the monitor or instead of it.

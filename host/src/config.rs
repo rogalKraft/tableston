@@ -82,6 +82,8 @@ pub struct Config {
     pub max_fps: u32,
     pub capture_cursor: bool,
 
+    /// the device used last was a phone; texts then say so
+    pub phone: bool,
     /// false: no virtual monitor at all, the tablet is only panel, speaker and webcam
     pub monitor: bool,
     /// Textstücke, an denen der virtuelle Monitor erkannt wird
@@ -209,6 +211,7 @@ impl Default for Config {
             tablet_brightness: 100,
             max_fps: 0,
             capture_cursor: true,
+            phone: false,
             monitor: true,
             display_match: vec![
                 "Virtual Display Driver".into(),
@@ -398,12 +401,15 @@ pub fn current() -> Config {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     if g.is_none() {
-        *g = Some(Config::load());
+        let c = Config::load();
+        crate::i18n::set_phone(c.phone);
+        *g = Some(c);
     }
     g.as_ref().cloned().unwrap_or_default()
 }
 
 pub fn set_current(c: Config) {
+    crate::i18n::set_phone(c.phone);
     *CURRENT
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(c);

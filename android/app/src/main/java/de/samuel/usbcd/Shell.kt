@@ -6,12 +6,15 @@ import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ResolveInfo
+import android.content.pm.ActivityInfo
 import android.graphics.Color
+import android.graphics.Rect
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.net.http.SslError
 import android.provider.Settings
 import android.util.Log
+import android.view.DisplayCutout
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -25,8 +28,10 @@ import android.webkit.WebViewClient
 import android.widget.BaseAdapter
 import android.widget.FrameLayout
 import android.widget.GridView
+import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import java.security.MessageDigest
 import kotlin.concurrent.thread
@@ -55,9 +60,15 @@ class Shell(private val activity: Activity, private val root: FrameLayout, priva
     private var native = prefs.getBoolean("native", false)
     private val panelNote = label(18f, Look.text).apply { gravity = Gravity.CENTER }
     private val panelBox = FrameLayout(activity).apply { setBackgroundColor(Look.back) }
+    private val phone = Fit.isPhone(activity)
     private val menu = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+    /** on a phone the menu can be higher than the screen */
+    private val menuBox = ScrollView(activity).apply { isVerticalScrollBarEnabled = false; addView(menu) }
+    /** the hole of the camera; the picture of the PC may lie under it, what one reads and presses not */
+    private var cutout: DisplayCutout? = null
     private val scrim = FrameLayout(activity).apply { setBackgroundColor(Color.argb(120, 0, 0, 0)); visibility = View.GONE }
     private val drawer = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
+    private val grid = GridView(activity)
     private var apps = emptyList<App>()
     val voice = Voice(activity)
     private val keyboard = Keyboard(activity) { showKeyboard(false) }
@@ -93,7 +104,7 @@ class Shell(private val activity: Activity, private val root: FrameLayout, priva
         menu.background = round(Look.card, 26)
         menu.setPadding(dp(12), dp(12), dp(12), dp(12))
         menu.isClickable = true
-        scrim.addView(menu, FrameLayout.LayoutParams(dp(250), -2, Gravity.CENTER_VERTICAL or Gravity.END).apply { rightMargin = dp(20) })
+        scrim.addView(menuBox, FrameLayout.LayoutParams(dp(250), -2, Gravity.CENTER_VERTICAL or Gravity.END).apply { setMargins(0, dp(8), dp(20), dp(8)) })
         root.addView(scrim, FrameLayout.LayoutParams(-1, -1))
 
         setupDrawer()
@@ -101,6 +112,13 @@ class Shell(private val activity: Activity, private val root: FrameLayout, priva
         root.addView(voice.view, FrameLayout.LayoutParams(-2, dp(56), Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = dp(36) })
         root.addOnLayoutChangeListener { _, l, t, r, b, ol, ot, or, ob ->
             if (r - l != or - ol || b - t != ob - ot) root.post { layout() }
+        }
+        root.setOnApplyWindowInsetsListener { _, insets ->
+            if (cutout != insets.displayCutout) {
+                cutout = insets.displayCutout
+                root.post { layout() }
+            }
+            insets
         }
         layout()
         loadPanel()
@@ -138,13 +156,20 @@ class Shell(private val activity: Activity, private val root: FrameLayout, priva
     }
 
     private fun layout() {
+        // a phone with nothing but the panel can stand upright; the picture of the PC is wide
+        activity.requestedOrientation = if (phone && mode == Mode.PANEL) ActivityInfo.SCREEN_ORIENTATION_FULL_USER else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         val w = root.width
         val h = root.height
         if (w == 0 || h == 0) return
-        val taken = if (keyboard.view.visibility == View.VISIBLE) dp(Keyboard.HEIGHT) else 0
+        val density = activity.resources.displayMetrics.density
+        val high = dp(Fit.keyboard((h / density).toInt()))
+        if (keyboard.view.layoutParams.height != high) keyboard.view.layoutParams = FrameLayout.LayoutParams(-1, high, Gravity.BOTTOM)
+        val taken = if (keyboard.view.visibility == View.VISIBLE) high else 0
+        // otherwise Android takes the swipe from the right edge for its own "back"
+        root.systemGestureExclusionRects = listOf(Rect(w - dp(24), 0, w, h))
         val free = h - taken
         // «Вместе»: картинка ПК слева с сохранением пропорций, панель – колонкой справа
-        val side = if (mode == Mode.BOTH) w * 3 / 10 else 0
+        val side = if (mode == Mode.BOTH) dp(Fit.side((w / density).toInt(), phone)) else 0
         val sh = minOf(h * (w - side) / w, free)
         val sw = if (sh == h) w else w * sh / h
         stage.layoutParams = FrameLayout.LayoutParams(sw, sh, Gravity.TOP or Gravity.START).apply {
@@ -152,6 +177,14 @@ class Shell(private val activity: Activity, private val root: FrameLayout, priva
             leftMargin = (w - side - sw) / 2
         }
         panelBox.layoutParams = FrameLayout.LayoutParams(if (mode == Mode.BOTH) side else -1, free, Gravity.TOP or Gravity.END)
+        cutout.let { c ->
+            val l = c?.safeInsetLeft ?: 0
+            val r = c?.safeInsetRight ?: 0
+            panelBox.setPadding(if (mode == Mode.PANEL) l else 0, if (mode == Mode.PANEL) c?.safeInsetTop ?: 0 else 0, r, 0)
+            val edge = dp(if (phone) 16 else 40)
+            drawer.setPadding(edge + l, dp(if (phone) 12 else 28) + (c?.safeInsetTop ?: 0), edge + r, 0)
+            grid.numColumns = Fit.columns(((w - 2 * edge - l - r) / density).toInt())
+        }
         val shown = mode != Mode.MONITOR
         panelBox.visibility = if (shown) View.VISIBLE else View.GONE
         if (shown) panel.onResume() else panel.onPause()
@@ -232,12 +265,13 @@ class Shell(private val activity: Activity, private val root: FrameLayout, priva
             if (pinned()) activity.stopLockTask() else activity.startLockTask()
         }
         scrim.visibility = View.VISIBLE
-        menu.translationX = dp(270).toFloat()
-        menu.animate().translationX(0f).setDuration(180).start()
+        menuBox.scrollTo(0, 0)
+        menuBox.translationX = dp(270).toFloat()
+        menuBox.animate().translationX(0f).setDuration(180).start()
     }
 
     private fun item(text: Int, active: Boolean, onClick: () -> Unit) {
-        menu.addView(button(text, active, onClick), LinearLayout.LayoutParams(-1, dp(54)))
+        menu.addView(button(text, active, onClick), LinearLayout.LayoutParams(-1, dp(if (phone) 48 else 54)))
     }
 
     private fun button(text: Int, active: Boolean, onClick: () -> Unit) = label(17f, if (active) Look.accent else Look.text).apply {
@@ -269,16 +303,17 @@ class Shell(private val activity: Activity, private val root: FrameLayout, priva
 
     private fun setupDrawer() {
         drawer.setBackgroundColor(Look.drawer)
-        drawer.setPadding(dp(40), dp(28), dp(40), 0)
         drawer.isClickable = true
         val head = LinearLayout(activity).apply { gravity = Gravity.CENTER_VERTICAL }
         head.addView(label(28f, Look.text).apply { setText(R.string.apps) }, LinearLayout.LayoutParams(0, -2, 1f))
-        head.addView(button(R.string.android_settings, false) { open(Intent(Settings.ACTION_SETTINGS)) }, LinearLayout.LayoutParams(-2, dp(48)))
-        head.addView(button(R.string.make_home, false) { open(Intent(Settings.ACTION_HOME_SETTINGS)) }, LinearLayout.LayoutParams(-2, dp(48)))
+        // upright, a phone has no room for all of them beside the title
+        val more = if (phone) LinearLayout(activity) else head
+        more.addView(button(R.string.android_settings, false) { open(Intent(Settings.ACTION_SETTINGS)) }, LinearLayout.LayoutParams(-2, dp(48)))
+        more.addView(button(R.string.make_home, false) { open(Intent(Settings.ACTION_HOME_SETTINGS)) }, LinearLayout.LayoutParams(-2, dp(48)))
         head.addView(button(R.string.close, true) { closeOverlays() }, LinearLayout.LayoutParams(-2, dp(48)))
         drawer.addView(head)
-        drawer.addView(GridView(activity).apply {
-            numColumns = 8
+        if (phone) drawer.addView(HorizontalScrollView(activity).apply { isHorizontalScrollBarEnabled = false; addView(more) })
+        drawer.addView(grid.apply {
             adapter = this@Shell.adapter
             isVerticalScrollBarEnabled = false
             setOnItemClickListener { _, _, i, _ ->

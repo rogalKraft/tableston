@@ -29,7 +29,7 @@ import kotlin.concurrent.thread
  *
  * ПК всегда звонит сам: TLS на порт [PORT], сертификат планшета ПК запомнил по кабелю.
  * Каждое соединение начинается с ключа (32 байта), типа и номера; ответ – байт 1.
- *   C – управление: строки ping, start <token>, mode <режим>, theme <цвета>, lang <ru|en>, pc <имя>, keyboard; отсюда уходят app <номер сборки> <устройство>, version <версия>, mode <режим>, pong, ok, pair, panel <номер>, host <номер>, run <команда>, key <Ctrl…> <клавиша> <символ>
+ *   C – управление: строки ping, start <token>, mode <режим>, theme <цвета>, lang <ru|en>, pc <имя>, keyboard; отсюда уходят app <номер сборки> <устройство>, kind <phone|tablet>, version <версия>, mode <режим>, pong, ok, pair, panel <номер>, host <номер>, run <команда>, key <Ctrl…> <клавиша> <символ>
  *   V, A – картинка и звук: передаются локальному StreamServer
  *   P – ответ на panel <номер>: труба от WebView к PhoneBox на ПК
  *   R – ответ на voice <номер> и hear <номер> (без печати на ПК): длина (4 байта) и запись WAV; потом строка said или unsaid
@@ -337,6 +337,7 @@ object Bridge {
         runCatching { old?.socket?.close() }
         c.send(whoAmI())
         c.send("version ${app.packageManager.getPackageInfo(app.packageName, 0).versionName}")
+        c.send("kind ${if (Fit.isPhone(app)) "phone" else "tablet"}")
         if (mode.isNotEmpty()) c.send("mode $mode")
         s.soTimeout = 8000 // ПК шлёт ping каждые 2 с
         try {

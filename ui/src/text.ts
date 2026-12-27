@@ -16,10 +16,10 @@ const EN: Record<string, string> = {
   'Звук сейчас идёт через удалённый рабочий стол.': 'Sound goes through the remote desktop right now.',
   'Возвращать экран планшету после удалённого стола': 'Give the screen back to the tablet after a remote desktop', 'Когда вы отключитесь, планшет снова станет монитором. ПК останется разблокированным.': 'When you disconnect, the tablet becomes a monitor again. The PC stays unlocked.',
   // first connection
-  'Подключите планшет': 'Connect the tablet', 'В первый раз нужен кабель. Дальше хватит Wi-Fi.': 'The first time needs a cable. After that Wi-Fi is enough.',
-  'Включите отладку по USB': 'Turn on USB debugging', 'На планшете: Настройки → Сведения о планшете → Сведения о ПО, 7 раз нажать «Номер сборки». Затем Параметры разработчика → «Отладка по USB».': 'On the tablet: Settings → About tablet → Software information, tap “Build number” 7 times. Then Developer options → “USB debugging”.',
-  'Подключите кабель': 'Plug in the cable', 'Tableston увидит планшет сам.': 'Tableston finds the tablet by itself.', 'Разрешите отладку на планшете': 'Allow debugging on the tablet', 'Отметьте «Всегда разрешать с этого компьютера».': 'Tick “Always allow from this computer”.',
-  'Подтвердите планшет здесь': 'Confirm the tablet here', 'На него установится приложение Tableston.': 'This installs the Tableston app on it.', 'Использовать как экран': 'Use as a screen', 'Не использовать': 'Do not use',
+  'Подключите планшет или телефон': 'Connect a tablet or a phone', 'В первый раз нужен кабель. Дальше хватит Wi-Fi.': 'The first time needs a cable. After that Wi-Fi is enough.',
+  'Включите отладку по USB': 'Turn on USB debugging', 'Настройки → Сведения о планшете (телефоне) → Сведения о ПО, 7 раз нажать «Номер сборки». Затем Параметры разработчика → «Отладка по USB».': 'Settings → About tablet (phone) → Software information, tap “Build number” 7 times. Then Developer options → “USB debugging”.',
+  'Подключите кабель': 'Plug in the cable', 'Tableston сам найдёт устройство.': 'Tableston finds the device by itself.', 'Разрешите отладку на его экране': 'Allow debugging on its screen', 'Отметьте «Всегда разрешать с этого компьютера».': 'Tick “Always allow from this computer”.',
+  'Подтвердите подключение здесь': 'Confirm the connection here', 'На него установится приложение Tableston.': 'This installs the Tableston app on it.', 'Использовать как экран': 'Use as a screen', 'Не использовать': 'Do not use',
   'Новый планшет': 'New tablet', 'Планшет не на связи. Проверьте, что он включён и в той же сети Wi-Fi, или подключите кабель.': 'The tablet is out of reach. Check that it is on and in the same Wi-Fi network, or plug in the cable.',
   // tablet
   'Картинка': 'Picture', 'Качество': 'Quality', 'Экономное': 'Low', 'Обычное': 'Normal', 'Высокое': 'High', 'Максимум': 'Maximum', 'Максимум – для мощных ПК.': 'Maximum is for powerful PCs.',
@@ -120,4 +120,12 @@ const EN: Record<string, string> = {
 // the bridge writes the chosen language into the page (bridge/src/language.rs)
 export const language = document.documentElement.lang === 'en' ? 'en' : 'ru';
 const russian = language === 'ru';
-export const t = (s: string) => (russian ? s : (EN[s] ?? s));
+const PHONE: Record<string, string> = { tablet: 'phone', Tablet: 'Phone', планшет: 'телефон', Планшет: 'Телефон' };
+let phone = false;
+/** The texts are written for a tablet; both words are declined alike. */
+export const setPhone = (on: boolean) => { phone = on; };
+export const t = (s: string) => {
+  const text = russian ? s : (EN[s] ?? s);
+  // the webcam keeps its name in Windows
+  return phone ? text.replace(/(?<!Tableston )(tablet|Tablet|планшет|Планшет)/g, (w) => PHONE[w]!) : text;
+};
