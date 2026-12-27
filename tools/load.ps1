@@ -3,11 +3,12 @@
 #
 #   powershell -ExecutionPolicy Bypass -File load.ps1            all situations, with a report
 #   powershell -ExecutionPolicy Bypass -File load.ps1 -Now 30    only as it is now, 30 seconds
+#   powershell -ExecutionPolicy Bypass -File load.ps1 -Game      while a game runs, see load-game.cmd
 #
 # It switches the tablet between panel and monitor, shows a moving picture on it, loads the
 # processor and closes Tableston for a moment. Afterwards everything is as before. Sends nothing.
 # ASCII only: PowerShell 5.1 reads files without a mark as ANSI.
-param([int]$Now = 0, [int]$Seconds = 15, [string]$Out = "$env:USERPROFILE\Desktop\tableston-load.txt", [switch]$KeepOpen)
+param([int]$Now = 0, [switch]$Game, [int]$Wait = 20, [switch]$Silent, [int]$Seconds = 15, [string]$Out = "$env:USERPROFILE\Desktop\tableston-load.txt", [switch]$KeepOpen)
 $ErrorActionPreference = 'Stop'
 $cores = [Environment]::ProcessorCount
 $dir = Join-Path $env:ProgramFiles 'Tableston'
@@ -62,6 +63,22 @@ function Get-Gpu {
     Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine -Property Name, UtilizationPercentage -ErrorAction SilentlyContinue | Where-Object { $_.UtilizationPercentage -gt 0 }
 }
 
+# Frames per second of the game, if RivaTuner (MSI Afterburner) runs; it shares them in memory
+function Get-Fps {
+    try { $map = [IO.MemoryMappedFiles.MemoryMappedFile]::OpenExisting('RTSSSharedMemoryV2', 'Read') } catch { return $null }
+    try {
+        $v = $map.CreateViewAccessor(0, 0, 'Read'); $best = $null; $now = [Environment]::TickCount
+        $size = $v.ReadUInt32(8); $from = $v.ReadUInt32(12); $count = $v.ReadUInt32(16)
+        for ($i = 0; $i -lt $count; $i++) {
+            $o = $from + $i * $size
+            if ($v.ReadUInt32($o) -eq 0) { continue }
+            $a = $v.ReadUInt32($o + 268); $b = $v.ReadUInt32($o + 272); $n = $v.ReadUInt32($o + 276)
+            if ($b -gt $a -and [math]::Abs($now - [int64]$b) -lt 3000) { $f = 1000.0 * $n / ($b - $a); if ($f -gt $best) { $best = $f } }
+        }
+        $best
+    } finally { $map.Dispose() }
+}
+
 $summary = New-Object Collections.Generic.List[object]
 function Measure-Load([string]$label, [int]$for) {
     $ours = Get-Ours
@@ -71,6 +88,8 @@ function Measure-Load([string]$label, [int]$for) {
     $cpu = New-Object Diagnostics.PerformanceCounter 'Processor Information', '% Processor Time', '_Total'
     [void]$cpu.NextValue()
     $seen0 = (Ask-Tableston).host.shown
+    $busy0 = @{}; foreach ($p in Get-Process) { try { $busy0[$p.Id] = $p.TotalProcessorTime.TotalMilliseconds } catch {} }
+    $frames = @()
     $t0 = Get-Times ($ids + $system); $clock = [Diagnostics.Stopwatch]::StartNew()
     $total = @(); $gpu = @{}; $rounds = 0
     while ($clock.Elapsed.TotalSeconds -lt $for) {
@@ -80,9 +99,12 @@ function Measure-Load([string]$label, [int]$for) {
         $rounds++
         Start-Sleep -Milliseconds 700
         $total += $cpu.NextValue()
+        $f = Get-Fps; if ($f) { $frames += $f }
     }
     $ms = $clock.Elapsed.TotalMilliseconds
     $t1 = Get-Times ($ids + $system)
+    $busy = foreach ($p in Get-Process) { try { if ($busy0.ContainsKey($p.Id)) { [pscustomobject]@{ N = $p.ProcessName; C = ($p.TotalProcessorTime.TotalMilliseconds - $busy0[$p.Id]) / $ms * 100 } } } catch {} }
+    $busy = @($busy | Group-Object N | ForEach-Object { [pscustomobject]@{ N = $_.Name; C = ($_.Group | Measure-Object C -Sum).Sum } } | Sort-Object C -Descending | Select-Object -First 6 | ForEach-Object { '{0} {1:0}' -f $_.N, $_.C }) -join ', '
     $seen1 = (Ask-Tableston).host.shown
     $rows = foreach ($id in $ids + $system) {
         if (-not $t0.ContainsKey($id) -or -not $t1.ContainsKey($id)) { continue }
@@ -110,9 +132,11 @@ function Measure-Load([string]$label, [int]$for) {
         $rtt = [math]::Round($seen1.round_trip_us / 1000, 1)
     }
     $all = [math]::Round(($total | Measure-Object -Average).Average, 1)
-    $summary.Add([pscustomobject]@{ Situation = $label; 'PC %' = $all; 'Tableston, % of a core' = $sum; 'Encode %' = [math]::Round($encode, 1); '3D %' = [math]::Round($three, 1); 'MB' = $mb; 'Frames/s' = $fps; 'Decode ms' = $dec; 'Round trip ms' = $rtt })
+    $game = if ($frames) { [math]::Round(($frames | Measure-Object -Average).Average) } else { '-' }
+    $summary.Add([pscustomobject]@{ Situation = $label; 'Game fps' = $game; 'PC %' = $all; 'Tableston, % of a core' = $sum; 'Encode %' = [math]::Round($encode, 1); '3D %' = [math]::Round($three, 1); 'MB' = $mb; 'Frames/s' = $fps; 'Decode ms' = $dec; 'Round trip ms' = $rtt })
     Say "`r`n=== $label"
     Say ("PC in all: $all %   Tableston: $sum % of one core = $([math]::Round($sum / $cores, 1)) % of the PC, $mb MB")
+    Say "Busiest programs, % of a core: $busy"
     Say (($rows | Where-Object { $_.'Core%' -gt 0 -or $_.MB -gt 20 } | Sort-Object @{e = 'Ours'; Descending = $true }, @{e = 'Core%'; Descending = $true } | Format-Table Process, 'Core%', MB, 'GPU%' -AutoSize | Out-String -Width 200).Trim() -replace '(?<!\r)\n', "`r`n")
 }
 
@@ -193,6 +217,36 @@ if ($Now -gt 0) { Measure-Load 'as it is now' $Now; return }
 if (-not $state.host.connected) { throw 'Connect the tablet first: this measures the picture on it.' }
 
 $mode = $state.tablet.mode
+function Restore {
+    # the service of the same name runs all the time, so the process says nothing; the shell starts
+    # it without administrator rights, whatever this window has
+    if (-not [Win]::Running()) { Start-Process explorer.exe "`"$dir\Tableston.exe`"" } else { try { Do-Tableston 'pause' $false; Do-Tableston 'mode' $mode } catch {} }
+}
+if ($Game) {
+    $n = 0
+    function Step([string]$label) {
+        $script:n++
+        if (-not $Silent) { 1..$script:n | ForEach-Object { [Console]::Beep(880, 120); Start-Sleep -Milliseconds 80 } }
+        Write-Host "$script:n. $label"
+        Start-Sleep 3
+        Measure-Load $label $Seconds
+    }
+    Write-Host "Go back to the game now. In $Wait seconds five measurements start, $Seconds seconds each;" -ForegroundColor Yellow
+    Write-Host 'one to five beeps tell which. Stay in the same place of the game and note the FPS if RivaTuner does not run.' -ForegroundColor Yellow
+    Start-Sleep $Wait
+    try {
+        Step 'game, as it is'
+        Do-Tableston 'mode' 'PANEL'; Start-Sleep 4; Step 'game, panel only'
+        Do-Tableston 'pause' $true; Start-Sleep 7; Step 'game, tablet off (no second screen)'
+        [void][Win]::Quit(); Start-Sleep 9; Step 'game, Tableston closed'
+        Restore; Start-Sleep 25; Do-Tableston 'mode' $mode; Start-Sleep 4; Step 'game, as it is again'
+    } finally { Restore }
+    Say "`r`n=== In short"
+    Say (($summary | Format-Table -AutoSize | Out-String -Width 220).Trim() -replace '(?<!\r)\n', "`r`n")
+    $report -join "`r`n" | Out-File $Out -Encoding utf8
+    Write-Host "`nSaved: $Out" -ForegroundColor Green
+    return
+}
 $helpers = @()
 try {
     Write-Host 'About five minutes. Please leave PC and tablet alone meanwhile.' -ForegroundColor Yellow
@@ -219,9 +273,7 @@ try {
     }
 } finally {
     Stop-All $helpers
-    # the service of the same name runs all the time, so the process says nothing; the shell starts
-    # it without administrator rights, whatever this window has
-    if (-not [Win]::Running()) { Start-Process explorer.exe "`"$dir\Tableston.exe`"" } else { try { Do-Tableston 'mode' $mode } catch {} }
+    Restore
 }
 Say "`r`n=== In short"
 Say (($summary | Format-Table -AutoSize | Out-String -Width 200).Trim() -replace '(?<!\r)\n', "`r`n")
