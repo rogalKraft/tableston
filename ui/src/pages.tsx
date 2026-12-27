@@ -11,14 +11,14 @@ const set = (act: Act, key: string) => (value: unknown) => void act('set', value
 
 /** The tablet as it looks right now. Its parts can be clicked, like the buttons below it. */
 function Drawing({ tablet, host, act }: { tablet: Tablet; host: Host; act: Act }) {
-  const mode = tablet.mode ?? 'BOTH';
+  const mode = host.settings.monitor ? tablet.mode ?? 'BOTH' : 'PANEL';
   const off = !tablet.via || host.paused;
   return (
     <div className={`tablet ${mode} ${off ? 'off' : ''}`}>
       <button type="button" className="pc" disabled={off} onClick={() => void act('mode', mode === 'MONITOR' ? 'BOTH' : 'MONITOR')}>
         <span>{t('экран ПК')}</span>
       </button>
-      <button type="button" className="side" disabled={off} onClick={() => void act('mode', mode === 'PANEL' ? 'BOTH' : 'PANEL')}>
+      <button type="button" className="side" disabled={off || !host.settings.monitor} onClick={() => void act('mode', mode === 'PANEL' ? 'BOTH' : 'PANEL')}>
         <i /><i /><i /><span>{t('панель')}</span>
       </button>
     </div>
@@ -71,7 +71,7 @@ export function Home({ state, host, act }: PageProps) {
         <p className={off ? '' : 'good'} role="status">{t(link)}</p>
       </header>
       {host.pending.length > 0 && <Card><Pending host={host} act={act} /></Card>}
-      {host.remote && (
+      {host.remote && host.settings.monitor && (
         <Card title={t('Экран занят удалённым рабочим столом')} note={t('Пока вы работаете по удалённому рабочему столу, планшет не может быть монитором. Панель работает.')}>
           <Row label={t('Передать экран планшету')} hint={t('Удалённый стол отключится, программы останутся открытыми. ПК останется разблокированным.')}>
             <button type="button" className="primary" disabled={off} onClick={() => void act('console')}>{t('Передать')}</button>
@@ -80,15 +80,21 @@ export function Home({ state, host, act }: PageProps) {
       )}
       <div className="stage">
         <Drawing tablet={tablet} host={host} act={act} />
-        <Choice<Mode> label={t('Что показывает планшет')} value={tablet.via ? tablet.mode : null} disabled={off} onChange={(v) => void act('mode', v)}
-          options={[['MONITOR', t('Монитор')], ['BOTH', t('Вместе')], ['PANEL', t('Панель')]]} />
+        {host.settings.monitor && <Choice<Mode> label={t('Что показывает планшет')} value={tablet.via ? tablet.mode : null} disabled={off} onChange={(v) => void act('mode', v)}
+          options={[['MONITOR', t('Монитор')], ['BOTH', t('Вместе')], ['PANEL', t('Панель')]]} />}
         {tablet.elsewhere && !host.paused && <button type="button" className="primary" onClick={() => void act('take')}>{t('Забрать планшет сюда')}</button>}
         {!tablet.via && !tablet.elsewhere && !host.paused && <p className="note">{t('Планшет не на связи. Проверьте, что он включён и в той же сети Wi-Fi, или подключите кабель.')}</p>}
       </div>
       <Card>
-        <Row label={t('Экран')} hint={t(host.screen === 'clone' ? 'Планшет повторяет экран ПК' : 'Планшет – ещё один экран для окон')}>
-          <Choice label={t('Экран')} value={host.screen} disabled={off || !host.screen} onChange={(v) => void act('screen', v)} options={[['extend', t('Отдельный')], ['clone', t('Копия ПК')]]} />
-        </Row>
+        {host.settings.monitor ? (
+          <Row label={t('Экран')} hint={t(host.screen === 'clone' ? 'Планшет повторяет экран ПК' : 'Планшет – ещё один экран для окон')}>
+            <Choice label={t('Экран')} value={host.screen} disabled={off || !host.screen} onChange={(v) => void act('screen', v)} options={[['extend', t('Отдельный')], ['clone', t('Копия ПК')]]} />
+          </Row>
+        ) : (
+          <Row label={t('Экран')} hint={t('Монитор выключен, на планшете только панель')}>
+            <button type="button" onClick={() => void act('set', true, 'monitor')}>{t('Включить монитор')}</button>
+          </Row>
+        )}
         <SoundRow host={host} act={act} />
         <Row label={t('Диктовка')} hint={t(state.dictation.installed ? 'Говорите, текст появится там, где стоит курсор' : 'Говорите вместо того, чтобы печатать')}>
           {state.dictation.installed ? <button type="button" disabled={off} onClick={() => void act('dictate')}>{t('Начать или закончить')}</button>
@@ -117,42 +123,37 @@ function SoundRow({ host, act }: { host: Host; act: Act }) {
 
 export function TabletPage({ host, act }: PageProps) {
   const s = host.settings;
+  const touch = s.input && s.monitor;
   return (
     <>
       <h1>{t('Планшет')}</h1>
+      <Card title={t('Монитор')}>
+        <Toggle label={t('Планшет как монитор')} hint={t(s.monitor ? 'Выключите, если второй экран не нужен. Панель, звук, веб-камера и диктовка останутся.' : 'Windows не видит экрана планшета. Панель, звук, веб-камера и диктовка работают.')} on={s.monitor} onChange={set(act, 'monitor')} />
+      </Card>
       <Card title={t('Картинка')}>
         <Row label={t('Качество')} hint={t('Максимум – для мощных ПК.')}>
-          <Choice label={t('Качество')} value={s.quality} onChange={set(act, 'quality')} options={[['low', t('Экономное')], ['auto', t('Обычное')], ['high', t('Высокое')], ['max', t('Максимум')]]} />
+          <Choice label={t('Качество')} value={s.quality} disabled={!s.monitor} onChange={set(act, 'quality')} options={[['low', t('Экономное')], ['auto', t('Обычное')], ['high', t('Высокое')], ['max', t('Максимум')]]} />
         </Row>
         <Row label={t('Кодек')} hint={t('HEVC чётче, H.264 проще для слабых устройств. Не уверены – оставьте «Сам» или запустите проверку в разделе «Программа».')}>
-          <Choice label={t('Кодек')} value={s.codec} onChange={set(act, 'codec')} options={[['auto', t('Сам')], ['hevc', 'HEVC'], ['avc', 'H.264']]} />
+          <Choice label={t('Кодек')} value={s.codec} disabled={!s.monitor} onChange={set(act, 'codec')} options={[['auto', t('Сам')], ['hevc', 'HEVC'], ['avc', 'H.264']]} />
         </Row>
         <Slider label={t('Яркость')} value={s.brightness} min={5} max={100} step={5} unit=" %" onChange={set(act, 'brightness')} />
-        <Toggle label={t('Неподвижная картинка без потерь')} hint={t('Точные цвета и чёткий текст, когда на экране ничего не движется.')} on={s.lossless_stills} onChange={set(act, 'lossless_stills')} />
-        <Toggle label={t('Показатели поверх картинки')} hint={t('Кадры в секунду и задержка.')} on={s.stats} onChange={set(act, 'stats')} />
+        <Toggle label={t('Неподвижная картинка без потерь')} hint={t('Точные цвета и чёткий текст, когда на экране ничего не движется.')} on={s.lossless_stills} disabled={!s.monitor} onChange={set(act, 'lossless_stills')} />
+        <Toggle label={t('Показатели поверх картинки')} hint={t('Кадры в секунду и задержка.')} on={s.stats} disabled={!s.monitor} onChange={set(act, 'stats')} />
         <Toggle label={t('Гасить вместе с экраном ПК')} on={s.follow_pc_power} onChange={set(act, 'follow_pc_power')} />
-        <Toggle label={t('«Не беспокоить», пока планшет – монитор')} on={s.dnd} onChange={set(act, 'dnd')} />
+        <Toggle label={t('«Не беспокоить», пока планшет – монитор')} on={s.dnd} disabled={!s.monitor} onChange={set(act, 'dnd')} />
       </Card>
       <Card title={t('Касания и перо')}>
-        <Toggle label={t('Управлять ПК с планшета')} on={s.input} onChange={set(act, 'input')} />
-        <Toggle label={t('Управлять окнами администратора')} hint={t('Установщики, диспетчер задач и подобные окна. При включении Windows спросит разрешение. Защита слабее: другие программы на ПК могут попытаться этим воспользоваться.')} on={s.admin_input} disabled={!s.input} onChange={set(act, 'admin_input')} />
+        <Toggle label={t('Управлять ПК с планшета')} on={s.input} disabled={!s.monitor} onChange={set(act, 'input')} />
+        <Toggle label={t('Управлять окнами администратора')} hint={t('Установщики, диспетчер задач и подобные окна. При включении Windows спросит разрешение. Защита слабее: другие программы на ПК могут попытаться этим воспользоваться.')} on={s.admin_input} disabled={!touch} onChange={set(act, 'admin_input')} />
         <Row label={t('Нажим пера')}>
-          <Choice label={t('Нажим пера')} value={s.pen_pressure} disabled={!s.input} onChange={set(act, 'pen_pressure')} options={[['soft', t('Мягкий')], ['linear', t('Обычный')], ['hard', t('Жёсткий')]]} />
+          <Choice label={t('Нажим пера')} value={s.pen_pressure} disabled={!touch} onChange={set(act, 'pen_pressure')} options={[['soft', t('Мягкий')], ['linear', t('Обычный')], ['hard', t('Жёсткий')]]} />
         </Row>
         <Row label={t('Боковая кнопка пера')}>
-          <Choice label={t('Боковая кнопка пера')} value={s.pen_button} disabled={!s.input} onChange={set(act, 'pen_button')} options={[['right_click', t('Правый щелчок')], ['eraser', t('Ластик')]]} />
+          <Choice label={t('Боковая кнопка пера')} value={s.pen_button} disabled={!touch} onChange={set(act, 'pen_button')} options={[['right_click', t('Правый щелчок')], ['eraser', t('Ластик')]]} />
         </Row>
       </Card>
-      <Card title={t('Веб-камера')}>
-        <Toggle label={t('Камера планшета как веб-камера')} hint={t('Работает, только пока ей пользуется программа.')} on={s.webcam} onChange={set(act, 'webcam')} />
-        {s.webcam && host.cameras.length > 1 && (
-          <Row label={t('Камера')}>
-            <select aria-label={t('Камера')} value={s.camera ?? ''} onChange={(e) => set(act, 'camera')(e.target.value)}>
-              {host.cameras.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
-            </select>
-          </Row>
-        )}
-      </Card>
+      <Webcam host={host} act={act} />
       {host.devices.length > 0 && (
         <Card title={t('Устройства')} note={t('Снятые с галочки планшеты Tableston не трогает.')}>
           {host.devices.filter((d) => !d.serial.includes('_adb-tls-')).map((d) => (
@@ -162,6 +163,45 @@ export function TabletPage({ host, act }: PageProps) {
       )}
       <button type="button" onClick={() => void act('windows', 'display')}>{t('Настройки экранов Windows')}</button>
     </>
+  );
+}
+
+function Webcam({ host, act }: { host: Host; act: Act }) {
+  const s = host.settings;
+  const camera = host.cameras.find((c) => c.id === s.camera);
+  const most = camera?.fps[[480, 720, 1080].indexOf(s.webcam_height)] ?? 0;
+  return (
+    <Card title={t('Веб-камера')}>
+      <Toggle label={t('Камера планшета как веб-камера')} hint={t('Работает, только пока ей пользуется программа.')} on={s.webcam} onChange={set(act, 'webcam')} />
+      {s.webcam && (
+        <>
+          {host.cameras.length > 1 && (
+            <Row label={t('Камера')}>
+              <select aria-label={t('Камера')} value={s.camera ?? ''} onChange={(e) => set(act, 'camera')(e.target.value)}>
+                {host.cameras.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
+              </select>
+            </Row>
+          )}
+          <Row label={t('Размер картинки')} hint={t('После смены размера или кадров включите камеру в своей программе заново.')}>
+            <Choice label={t('Размер картинки')} value={String(s.webcam_height)} onChange={(v) => set(act, 'webcam_height')(Number(v))} options={[['480', '480p'], ['720', '720p'], ['1080', '1080p']]} />
+          </Row>
+          <Row label={t('Кадров в секунду')} hint={most > 0 && s.webcam_fps > most ? `${t('В этом размере камера даёт не больше')} ${most}.` : undefined}>
+            <Choice label={t('Кадров в секунду')} value={String(s.webcam_fps)} onChange={(v) => set(act, 'webcam_fps')(Number(v))} options={[['15', '15'], ['24', '24'], ['30', '30'], ['60', '60']]} />
+          </Row>
+          <Row label={t('Качество')} hint={t('Чем выше, тем меньше размытых деталей и больше нагрузка на Wi-Fi.')}>
+            <Choice label={t('Качество')} value={s.webcam_quality} onChange={set(act, 'webcam_quality')} options={[['low', t('Экономное')], ['auto', t('Обычное')], ['high', t('Высокое')], ['max', t('Максимум')]]} />
+          </Row>
+          <Toggle label={t('Держать частоту кадров в темноте')} hint={t('Движения плавнее, но картинка темнее. Выключено: камера сама снижает частоту, чтобы было светлее.')} on={s.webcam_steady} onChange={set(act, 'webcam_steady')} />
+          <Slider label={t('Приближение')} value={Math.min(s.webcam_zoom, camera?.zoom ?? 400)} min={100} max={Math.min(Math.max(camera?.zoom ?? 400, 110), 400)} step={10} show={(v) => `${(v / 100).toFixed(1)}×`} disabled={camera?.zoom === 100} onChange={set(act, 'webcam_zoom')} />
+          <Slider label={t('Темнее или светлее')} value={s.webcam_light} min={-20} max={20} step={5} show={(v) => (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v / 10).toFixed(1)} disabled={camera && !camera.light} onChange={set(act, 'webcam_light')} />
+          <Toggle label={t('Отразить зеркально')} hint={t('Многие программы сами показывают вас зеркально, а собеседник видит как есть.')} on={s.webcam_mirror} onChange={set(act, 'webcam_mirror')} />
+          <Toggle label={t('Заполнять весь кадр')} hint={t('Края обрезаются вместо чёрных полос, если планшет стоит вертикально.')} on={s.webcam_fill} onChange={set(act, 'webcam_fill')} />
+          <Row label={t('Проверить картинку')} hint={t('Откроется «Камера» Windows. Если камер несколько, переключите её на Tableston Tablet Webcam.')}>
+            <button type="button" onClick={() => void act('windows', 'camera')}>{t('Открыть')}</button>
+          </Row>
+        </>
+      )}
+    </Card>
   );
 }
 

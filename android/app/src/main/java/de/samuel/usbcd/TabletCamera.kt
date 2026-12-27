@@ -4,6 +4,7 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
+import android.graphics.Rect
 import android.graphics.SurfaceTexture
 import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CameraCharacteristics
@@ -49,6 +50,11 @@ class TabletCamera(
     private var reqW = 1280
     private var reqH = 720
     private var reqFps = 30
+    /** bits per second; 0 = an older program on the PC does not say it */
+    private var reqBits = 0
+    /** what can change while the camera runs */
+    private data class Look(val steady: Boolean = false, val zoom: Int = 100, val light: Int = 0)
+    private var look = Look()
     private var keyCounter = -1L
     private var asked = false
     /** im Menü am PC gewählte Kamera (null = Frontkamera) */
@@ -68,6 +74,7 @@ class TabletCamera(
     @Volatile private var running = false
     private var opening = false
     private var sensorOrientation = 0
+    private var about: CameraCharacteristics? = null
     private var openId: String? = null
     private var openFront = true
     private var size = Size(1280, 720)
@@ -96,9 +103,18 @@ class TabletCamera(
         }
         enabled = j.optBoolean("enabled", false)
         wantOn = enabled && j.optBoolean("on", false)
+        val before = listOf(reqW, reqH, reqFps, reqBits)
         reqW = j.optInt("width", 1280).coerceIn(160, 1920)
         reqH = j.optInt("height", 720).coerceIn(120, 1080)
-        reqFps = j.optInt("fps", 30).coerceIn(10, 30)
+        reqFps = j.optInt("fps", 30).coerceIn(10, 60)
+        reqBits = j.optInt("bitrate", 0).coerceIn(0, 40_000_000)
+        // the encoder gets these only at its start
+        if ((running || opening) && before != listOf(reqW, reqH, reqFps, reqBits)) stopCapture()
+        val now = Look(j.optBoolean("steady", false), j.optInt("zoom", 100), j.optInt("light", 0))
+        if (now != look) {
+            look = now
+            if (session != null) runCatching { repeat() }.onFailure { Log.w(TAG, "camera settings", it) }
+        }
         val key = j.optLong("key", 0)
         val keyChanged = keyCounter >= 0 && key != keyCounter
         keyCounter = key
@@ -206,8 +222,7 @@ class TabletCamera(
             val sizes = map?.getOutputSizes(MediaCodec::class.java)
                 ?: map?.getOutputSizes(SurfaceTexture::class.java) ?: emptyArray()
             size = chooseSize(sizes, reqW, reqH)
-            val range = chooseRange(ch.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES), reqFps)
-            val afModes = ch.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES) ?: IntArray(0)
+            about = ch
 
             val enc = createEncoder(size, reqFps)
             val surface = enc.createInputSurface()
@@ -230,16 +245,8 @@ class TabletCamera(
                             if (!running) { s.close(); return }
                             session = s
                             try {
-                                val req = cam.createCaptureRequest(CameraDevice.TEMPLATE_RECORD).apply {
-                                    addTarget(surface)
-                                    set(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO)
-                                    if (range != null) set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, range)
-                                    if (CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO in afModes) {
-                                        set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO)
-                                    }
-                                }
-                                s.setRepeatingRequest(req.build(), null, h)
-                                Log.i(TAG, "Kamera $id (${chosen.facing}) an: ${size.width}x${size.height}, $range, Sensor $sensorOrientation°")
+                                repeat()
+                                Log.i(TAG, "Kamera $id (${chosen.facing}) an: ${size.width}x${size.height}, $reqFps, $look, Sensor $sensorOrientation°")
                                 reportOn()
                             } catch (e: Exception) {
                                 Log.w(TAG, "Aufnahme starten", e)
@@ -277,11 +284,41 @@ class TabletCamera(
         }
     }
 
+    /** Tells the running camera what to do; also when only zoom or brightness have changed. */
+    private fun repeat() {
+        val cam = device ?: return
+        val s = session ?: return
+        val ch = about ?: return
+        val req = cam.createCaptureRequest(CameraDevice.TEMPLATE_RECORD).apply {
+            addTarget(inputSurface ?: return)
+            set(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO)
+            chooseRange(ch.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES), reqFps, look.steady)?.let {
+                set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, it)
+            }
+            val af = ch.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES) ?: IntArray(0)
+            if (CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO in af) {
+                set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO)
+            }
+            val steps = ch.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE)
+            val step = ch.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_STEP)
+            if (steps != null && step != null) {
+                set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, CameraList.exposure(look.light, step.toFloat(), steps.lower, steps.upper))
+            }
+            val sensor = ch.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)
+            if (sensor != null && look.zoom > 100) {
+                val top = ((ch.get(CameraCharacteristics.SCALER_AVAILABLE_MAX_DIGITAL_ZOOM) ?: 1f) * 100).toInt()
+                val (l, t, r, b) = CameraList.crop(sensor.width(), sensor.height(), minOf(look.zoom, top))
+                set(CaptureRequest.SCALER_CROP_REGION, Rect(l, t, r, b))
+            }
+        }
+        s.setRepeatingRequest(req.build(), null, h)
+    }
+
     private fun createEncoder(s: Size, fps: Int): MediaCodec {
         fun format(baseline: Boolean) = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, s.width, s.height).apply {
             setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
-            // ~3,5 Mbit/s bei 720p30: scharf genug für Videoanrufe, über USB vernachlässigbar
-            setInteger(MediaFormat.KEY_BIT_RATE, (s.width * s.height * fps / 8).coerceIn(1_500_000, 6_000_000))
+            // ohne Angabe ~3,5 Mbit/s bei 720p30: scharf genug für Videoanrufe
+            setInteger(MediaFormat.KEY_BIT_RATE, if (reqBits > 0) reqBits else (s.width * s.height * fps / 8).coerceIn(1_500_000, 6_000_000))
             setInteger(MediaFormat.KEY_FRAME_RATE, fps)
             setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
             if (Build.VERSION.SDK_INT >= 29) {
@@ -363,15 +400,26 @@ class TabletCamera(
                 .ifEmpty { sizes.toList() }
             val same = usable.filter { abs(it.width.toDouble() / it.height - want) < 0.02 }
             val pool = same.ifEmpty { usable }
+            // rather a little too large than enlarged
+            pool.filter { it.width >= w * 0.95 && it.height >= h * 0.95 }.minByOrNull { it.width.toLong() * it.height }?.let { return it }
             return pool.minByOrNull { abs(it.width.toLong() * it.height - area) } ?: Size(w, h)
         }
 
-        /** Bildrate: oben genau `fps`, unten möglichst 15 (helleres Bild bei wenig Licht). */
-        fun chooseRange(ranges: Array<Range<Int>>?, fps: Int): Range<Int>? {
+        /**
+         * Bildrate: oben genau `fps`, unten möglichst 15 (helleres Bild bei wenig Licht).
+         * `steady`: the lower end as high as possible, the rate stays in dim light.
+         */
+        fun chooseRange(ranges: Array<Range<Int>>?, fps: Int, steady: Boolean = false): Range<Int>? {
             if (ranges.isNullOrEmpty()) return null
-            val top = ranges.filter { it.upper == fps }
-            if (top.isNotEmpty()) return top.minByOrNull { abs(it.lower - 15) }
-            return ranges.filter { it.upper <= fps }.maxByOrNull { it.upper } ?: ranges.first()
+            val i = pickRange(ranges.map { it.lower to it.upper }, fps, steady)
+            return ranges[i]
+        }
+
+        /** Index of the range to take. */
+        fun pickRange(ranges: List<Pair<Int, Int>>, fps: Int, steady: Boolean): Int {
+            val top = ranges.map { it.second }.filter { it <= fps }.maxOrNull() ?: ranges.minOf { it.second }
+            val fits = ranges.indices.filter { ranges[it].second == top }
+            return if (steady) fits.maxBy { ranges[it].first } else fits.minBy { abs(ranges[it].first - 15) }
         }
     }
 }

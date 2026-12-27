@@ -405,6 +405,7 @@ pub fn send_settings(sock: &mut TcpStream) -> std::io::Result<()> {
         "input": c.tablet_input,
         "cursor": c.capture_cursor && crate::input::has_cursor(),
         "stats": c.show_stats,
+        "monitor": c.monitor,
         "dnd": c.tablet_dnd,
         // nur, wenn der Windows-Regler den Tablet-Ton auch wirklich beeinflusst
         "volume_keys": c.tablet_volume_keys && c.audio_enabled && c.volume_mode != crate::audio::VolumeMode::Off,
@@ -617,6 +618,28 @@ pub fn stream(cfg: &Config, p: &StreamParams, sock: &mut TcpStream) -> Result<St
     let _ = child.kill();
     let _ = child.wait();
     res
+}
+
+/// Without a monitor: only the messages beside the picture. Ok when settings have changed.
+pub fn no_picture(sock: &mut TcpStream) -> Result<()> {
+    let mut last_ping = Instant::now();
+    let mut cam_sent = String::new();
+    loop {
+        if crate::state::take_reconnect() {
+            return Ok(());
+        }
+        if crate::state::paused() {
+            return Err(crate::session::Paused.into());
+        }
+        if crate::state::shutdown() || crate::state::take_end_session() || crate::config::current().monitor {
+            return Err(crate::session::Disconnected.into());
+        }
+        if let Some(e) = send_side_messages(sock, &mut cam_sent, &mut last_ping) {
+            crate::log!("Connection without a picture ended: {e}");
+            return Err(crate::session::Disconnected.into());
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
 }
 
 /// ffmpeg starten: Meldungen ins Log, Bilddaten über einen eigenen Lese-Thread.

@@ -53,6 +53,8 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     @Volatile private var showingVideo = false
     /** Verbindung zum PC steht (Monitorbetrieb) */
     @Volatile private var streaming = false
+    /** Connected, but the PC wants no picture on the tablet: only panel, sound and webcam */
+    @Volatile private var withoutPicture = false
     /** Lautstärketasten an den PC geben (Schalter im Tableston-Menü, nur mit Ton) */
     @Volatile private var volumeKeys = false
     /** Sendet Lautstärketasten – nie im UI-Thread */
@@ -161,6 +163,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
             onState = { connected, info ->
                 runOnUiThread {
                     streaming = connected
+                    withoutPicture = false
                     dnd.setActive(connected)
                     if (connected) {
                         unsupportedShown = false
@@ -328,7 +331,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
             else -> return super.dispatchKeyEvent(ev)
         }
         // ohne Verbindung oder ausgeschaltet: normale Android-Lautstärke
-        if (!volumeKeys || !streaming) return super.dispatchKeyEvent(ev)
+        if (!volumeKeys || !(streaming || withoutPicture)) return super.dispatchKeyEvent(ev)
         // Gedrückthalten wiederholt lauter/leiser, Stumm nur einmal
         if (ev.action == KeyEvent.ACTION_DOWN && !(key == 3 && ev.repeatCount > 0)) {
             keyOut.execute { server?.send(Proto.T_VOLUME_KEY, byteArrayOf(key.toByte())) }
@@ -535,6 +538,10 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
             getSharedPreferences("usbcd", MODE_PRIVATE).edit().putFloat("brightness", b).apply()
             applyWindowSettings()
         }
+        // an older program on the PC does not say it and always has a monitor
+        val monitor = s.optBoolean("monitor", true)
+        withoutPicture = !monitor
+        shell.setMonitor(monitor)
         if (s.has("input")) input?.enabled = s.getBoolean("input")
         if (s.has("cursor")) pcCursor = s.getBoolean("cursor")
         updatePointer()

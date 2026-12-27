@@ -7,6 +7,8 @@ export type Mode = 'PANEL' | 'MONITOR' | 'BOTH';
 export type Quality = 'low' | 'auto' | 'high' | 'max';
 
 export interface Settings {
+  /** false: Windows gets no tablet monitor, the tablet is only the panel */
+  monitor: boolean;
   quality: Quality;
   codec: 'auto' | 'hevc' | 'avc';
   lossless_stills: boolean;
@@ -24,6 +26,17 @@ export interface Settings {
   volume_keys: boolean;
   webcam: boolean;
   camera: string | null;
+  webcam_height: 480 | 720 | 1080;
+  webcam_fps: 15 | 24 | 30 | 60;
+  webcam_quality: Quality;
+  /** keep the frame rate in dim light */
+  webcam_steady: boolean;
+  /** percent */
+  webcam_zoom: number;
+  /** tenths of an exposure step */
+  webcam_light: number;
+  webcam_mirror: boolean;
+  webcam_fill: boolean;
   autostart: boolean;
   dictation: boolean;
   update_check: boolean;
@@ -60,7 +73,8 @@ export interface Host {
   sound: 'tablet' | 'pc' | null;
   pending: { serial: string; name: string }[];
   devices: { serial: string; name: string; use: boolean }[];
-  cameras: { id: string; label: string }[];
+  /** `fps`: at 480, 720 and 1080 lines, 0 = unknown; `zoom`: the closest, percent */
+  cameras: { id: string; label: string; fps: [number, number, number]; zoom: number; light: boolean }[];
   settings: Settings;
 }
 

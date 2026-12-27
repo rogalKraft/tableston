@@ -47,16 +47,16 @@ export function Choice<T extends string>({ label, value, options, disabled, onCh
 }
 
 /** Sends the value when the slider is let go, not on every step. */
-export function Slider({ label, value, min, max, step, unit, onChange }: { label: string; value: number; min: number; max: number; step: number; unit: string; onChange: (v: number) => void }) {
+export function Slider({ label, hint, value, min, max, step, unit = '', show = (v) => `${v}${unit}`, disabled, onChange }: { label: string; hint?: string; value: number; min: number; max: number; step: number; unit?: string; show?: (v: number) => string; disabled?: boolean; onChange: (v: number) => void }) {
   const id = useId();
   const [now, setNow] = useState(value);
   useEffect(() => setNow(value), [value]);
   const send = () => { if (now !== value) onChange(now); };
   return (
-    <Row label={label} labelFor={id}>
-      <input id={id} type="range" min={min} max={max} step={step} value={now} onChange={(e) => setNow(Number(e.target.value))} onPointerUp={send} onKeyUp={send} onBlur={send}
+    <Row label={label} hint={hint} labelFor={id}>
+      <input id={id} type="range" min={min} max={max} step={step} value={now} disabled={disabled} aria-valuetext={show(now)} onChange={(e) => setNow(Number(e.target.value))} onPointerUp={send} onKeyUp={send} onBlur={send}
         style={{ ['--at' as string]: `${((now - min) / (max - min)) * 100}%` }} />
-      <output htmlFor={id}>{now}{unit}</output>
+      <output htmlFor={id}>{show(now)}</output>
     </Row>
   );
 }

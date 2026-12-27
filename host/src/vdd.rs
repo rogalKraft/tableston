@@ -49,7 +49,13 @@ pub fn offered_modes(w: u32, h: u32, hz: u32) -> Vec<(u32, u32, u32)> {
                 .find(|&n| n > 0 && n < g && (n * aw) % m == 0 && (n * ah) % m == 0)
         };
         if let Some(n) = pick(8).or_else(|| pick(2)) {
-            let m = (n * aw, n * ah, hz);
+            let mut m = (n * aw, n * ah, hz);
+            // sides with hardly a common divisor (2408x1080): the next exact size is far off.
+            // Then the one the app counts with, a few pixels wider or narrower
+            if (n * 100 / g).abs_diff(pct) > 4 {
+                let s = crate::ladder::scaled((w, h), pct as f32 / 100.0);
+                m = (s.0, s.1, hz);
+            }
             if m.1 >= 480 && !modes.contains(&m) {
                 modes.push(m);
             }
@@ -434,11 +440,9 @@ mod tests {
             (2800, 1752),
         ] {
             for (mw, mh, _) in offered_modes(w, h, 60) {
-                assert_eq!(
-                    mw as u64 * h as u64,
-                    mh as u64 * w as u64,
-                    "{w}x{h} → {mw}x{mh}"
-                );
+                // a few pixels off are allowed where the exact sizes lie far apart
+                let (a, b) = (mw as u64 * h as u64, mh as u64 * w as u64);
+                assert!(a.abs_diff(b) * 200 <= b, "{w}x{h} → {mw}x{mh}");
                 assert!(mw % 2 == 0 && mh % 2 == 0 && mh >= 480);
             }
         }
@@ -447,6 +451,12 @@ mod tests {
             offered_modes(1366, 768, 60),
             vec![(1366, 768, 60), (1920, 1080, 60)]
         );
+    }
+
+    #[test]
+    fn modes_of_odd_screens() {
+        // phones with 20:9; the first smaller one is what a decoder up to 1920 can take
+        assert_eq!(offered_modes(2408, 1080, 60), vec![(2408, 1080, 60), (1920, 864, 60), (1528, 688, 60), (1204, 540, 60)]);
     }
 
     #[test]

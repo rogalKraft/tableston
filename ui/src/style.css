@@ -75,6 +75,7 @@ button.primary:hover { background: color-mix(in srgb, var(--accent) 86%, var(--t
 .switch:checked::before { translate: 19px 0; background: var(--ink); }
 
 input[type="range"] { appearance: none; width: 220px; height: 27px; margin: 0; background: none; cursor: pointer; }
+input[type="range"]:disabled { opacity: .5; cursor: default; }
 input[type="range"]::-webkit-slider-runnable-track { height: 6px; border-radius: 3px; background: linear-gradient(90deg, var(--accent) var(--at), var(--well) var(--at)); }
 input[type="range"]::-webkit-slider-thumb { appearance: none; width: 19px; height: 19px; margin-top: -6.5px; border-radius: 50%; background: var(--text); }
 

@@ -24,7 +24,17 @@ object CameraList {
     const val BACK = "back"
 
     /** `mm`: Brennweite umgerechnet aufs Kleinbild (26 mm ≈ Hauptkamera), falls bekannt. */
-    data class Cam(val id: String, val facing: String, val mm: Int?)
+    data class Cam(
+        val id: String,
+        val facing: String,
+        val mm: Int?,
+        /** frames per second it can do, by the lines of a 16:9 picture */
+        val fps: Map<Int, Int> = emptyMap(),
+        /** the closest picture in percent; 100 = no zoom */
+        val zoom: Int = 100,
+        /** can be made brighter and darker */
+        val light: Boolean = false,
+    )
 
     /** `hidden`: Kameras, die ausgeblendet wurden (nur fürs Log). */
     data class Scan(val cams: List<Cam>, val hidden: Int)
@@ -113,15 +123,41 @@ object CameraList {
             sensor?.height,
         )
         val side = if (facing == CameraCharacteristics.LENS_FACING_FRONT) FRONT else BACK
-        return Cam(id, side, mm)
+        val top = ch.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)?.maxOfOrNull { it.upper } ?: 30
+        val fps = listOf(848 to 480, 1280 to 720, 1920 to 1080).associate { (w, h) ->
+            val s = TabletCamera.chooseSize(sizes, w, h)
+            val ns = runCatching { map?.getOutputMinFrameDuration(MediaCodec::class.java, s) }.getOrNull() ?: 0L
+            h to rate(ns, top)
+        }
+        val zoom = ((ch.get(CameraCharacteristics.SCALER_AVAILABLE_MAX_DIGITAL_ZOOM) ?: 1f) * 100).toInt().coerceIn(100, 1000)
+        val light = ch.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE)?.let { it.upper > it.lower } ?: false
+        return Cam(id, side, mm, fps, zoom, light)
     }
 
-    /** T_CAM_LIST an den PC: {"cameras":[{"id","facing","mm"}, …]} */
+    /** `ns`: shortest time between two pictures of a size, 0 = not known; `top`: what the exposure allows. */
+    fun rate(ns: Long, top: Int): Int = if (ns <= 0) top else minOf(top, (1_000_000_000.0 / ns).roundToInt())
+
+    /** The middle part of the sensor for a zoom in percent: left, top, right, bottom. */
+    fun crop(width: Int, height: Int, percent: Int): IntArray {
+        val w = width * 100 / percent.coerceAtLeast(100)
+        val h = height * 100 / percent.coerceAtLeast(100)
+        val x = (width - w) / 2
+        val y = (height - h) / 2
+        return intArrayOf(x, y, x + w, y + h)
+    }
+
+    /** Tenths of an exposure step in the steps of the camera, within what it allows. */
+    fun exposure(tenths: Int, step: Float, lower: Int, upper: Int): Int =
+        if (step <= 0f) 0 else (tenths / 10f / step).roundToInt().coerceIn(lower, upper)
+
+    /** T_CAM_LIST an den PC: {"cameras":[{"id","facing","mm","fps":{"720":30},"zoom","light"}, …]} */
     fun json(cams: List<Cam>): String {
         val arr = JSONArray()
         for (c in cams) {
             val o = JSONObject().put("id", c.id).put("facing", c.facing)
             if (c.mm != null) o.put("mm", c.mm)
+            o.put("fps", JSONObject().apply { c.fps.forEach { (h, n) -> put(h.toString(), n) } })
+            o.put("zoom", c.zoom).put("light", c.light)
             arr.put(o)
         }
         return JSONObject().put("cameras", arr).toString()

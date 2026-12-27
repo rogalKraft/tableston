@@ -72,6 +72,31 @@ class CameraListTest {
     }
 
     @Test
+    fun ratesOfACamera() {
+        assertEquals(30, CameraList.rate(33_333_333, 60))
+        assertEquals(60, CameraList.rate(16_666_666, 60))
+        assertEquals(30, CameraList.rate(16_666_666, 30))
+        assertEquals(30, CameraList.rate(0, 30)) // the camera does not say
+        val ranges = listOf(15 to 15, 24 to 24, 10 to 30, 15 to 30, 30 to 30)
+        assertEquals(3, TabletCamera.pickRange(ranges, 30, false))
+        assertEquals(4, TabletCamera.pickRange(ranges, 30, true))
+        assertEquals(1, TabletCamera.pickRange(ranges, 24, false))
+        assertEquals(4, TabletCamera.pickRange(ranges, 60, true)) // cannot do more
+        assertEquals(0, TabletCamera.pickRange(listOf(30 to 30, 60 to 60), 15, false))
+    }
+
+    @Test
+    fun zoomAndBrightness() {
+        assertEquals(listOf(0, 0, 4000, 3000), CameraList.crop(4000, 3000, 100).toList())
+        assertEquals(listOf(1000, 750, 3000, 2250), CameraList.crop(4000, 3000, 200).toList())
+        assertEquals(listOf(0, 0, 4000, 3000), CameraList.crop(4000, 3000, 0).toList())
+        assertEquals(10, CameraList.exposure(10, 0.1f, -20, 20))
+        assertEquals(-6, CameraList.exposure(-20, 1 / 3f, -12, 12))
+        assertEquals(4, CameraList.exposure(20, 0.1f, -4, 4))
+        assertEquals(0, CameraList.exposure(20, 0f, 0, 0))
+    }
+
+    @Test
     fun rotationDependsOnSide() {
         // Frontkamera wie bisher: Sensor + Display
         assertEquals(0, CameraList.rotation(270, 90, true))

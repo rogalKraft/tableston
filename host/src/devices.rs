@@ -285,6 +285,8 @@ fn forget_unplugged(devs: &mut HashMap<String, Dev>, list: &[adb::Device], monit
         if let Some(d) = devs.remove(&s) {
             if d.had_session {
                 log!("Tablet {s} unplugged");
+            }
+            if d.had_session && config::current().monitor {
                 notify::once(
                     "disconnected",
                     tr("Tablet getrennt", "Tablet disconnected"),
@@ -400,7 +402,7 @@ fn visit(
     }
 
     // Im Remotedesktop gibt es den Tablet-Monitor nicht: warten, statt es immer neu zu versuchen
-    if remote::away() {
+    if remote::away() && config::current().monitor {
         if !st.remote {
             st.remote = true;
             log!("The session is not at the PC (remote desktop), the tablet monitor has to wait");

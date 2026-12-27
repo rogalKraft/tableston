@@ -71,7 +71,8 @@ fn answer(r: &Value) -> Result<Value> {
         "folder" => tray::open(&config::data_dir().to_string_lossy()),
         "windows" => match v.as_str() {
             Some(p @ ("display" | "sound")) => tray::open(&format!("ms-settings:{p}")),
-            _ => bail!("display or sound"),
+            Some("camera") => tray::open("microsoft.windows.camera:"),
+            _ => bail!("display, sound or camera"),
         },
         other => bail!("unknown request {other:?}"),
     }
@@ -101,8 +102,9 @@ fn current() -> Value {
         "sound": crate::audio::output_is_tablet(&c).map(|t| if t { "tablet" } else { "pc" }),
         "pending": pending.iter().map(|(serial, name)| json!({ "serial": serial, "name": name })).collect::<Vec<_>>(),
         "devices": c.devices.iter().map(|(serial, KnownDevice { name, use_as_display, .. })| json!({ "serial": serial, "name": name, "use": use_as_display })).collect::<Vec<_>>(),
-        "cameras": cams.iter().zip(labels).map(|(c, label)| json!({ "id": c.id, "label": label })).collect::<Vec<_>>(),
+        "cameras": cams.iter().zip(labels).map(|(c, label)| json!({ "id": c.id, "label": label, "fps": c.fps, "zoom": c.zoom, "light": c.light })).collect::<Vec<_>>(),
         "settings": {
+            "monitor": c.monitor,
             "quality": quality,
             "codec": c.codec.as_str(),
             "lossless_stills": c.lossless_stills,
@@ -119,6 +121,14 @@ fn current() -> Value {
             "volume_keys": c.tablet_volume_keys,
             "webcam": c.webcam,
             "camera": camera,
+            "webcam_height": c.webcam_height,
+            "webcam_fps": c.webcam_fps,
+            "webcam_quality": c.webcam_quality.as_str(),
+            "webcam_steady": c.webcam_steady,
+            "webcam_zoom": c.webcam_zoom,
+            "webcam_light": c.webcam_light,
+            "webcam_mirror": c.webcam_mirror,
+            "webcam_fill": c.webcam_fill,
             "autostart": tray::autostart_known(),
             "dictation": c.dictation,
             "update_check": c.update_check,
@@ -130,6 +140,7 @@ fn set(key: &str, v: &Value) -> Result<()> {
     let on = || v.as_bool().context("true or false");
     let text = || v.as_str().context("text");
     match key {
+        "monitor" => crate::session::set_monitor(on()?),
         "quality" => {
             let (mbps, max) = crate::bench::quality(text()?).context("quality")?;
             config::update(|c| (c.bitrate_mbps, c.quality_max) = (mbps, max));
@@ -192,6 +203,36 @@ fn set(key: &str, v: &Value) -> Result<()> {
             state::request_reconnect();
         }
         "webcam" => tray::set_webcam(on()?),
+        "webcam_height" | "webcam_fps" => {
+            let all: &[u64] = if key == "webcam_fps" { &crate::camera::RATES } else { &crate::camera::HEIGHTS };
+            let n = v.as_u64().filter(|n| all.contains(n)).with_context(|| format!("one of {all:?}"))? as u32;
+            config::update(|c| if key == "webcam_fps" { c.webcam_fps = n } else { c.webcam_height = n });
+            crate::camera::changed();
+        }
+        "webcam_quality" => {
+            let q = text()?.parse().map_err(|()| anyhow::anyhow!("webcam_quality"))?;
+            config::update(|c| c.webcam_quality = q);
+            crate::camera::changed();
+        }
+        "webcam_zoom" => {
+            let n = v.as_u64().filter(|n| (100..=1000).contains(n)).context("100 to 1000")? as u32;
+            config::update(|c| c.webcam_zoom = n);
+            crate::camera::changed();
+        }
+        "webcam_light" => {
+            let n = v.as_i64().filter(|n| (-20..=20).contains(n)).context("-20 to 20")? as i32;
+            config::update(|c| c.webcam_light = n);
+            crate::camera::changed();
+        }
+        "webcam_steady" | "webcam_mirror" | "webcam_fill" => {
+            let on = on()?;
+            config::update(|c| match key {
+                "webcam_steady" => c.webcam_steady = on,
+                "webcam_mirror" => c.webcam_mirror = on,
+                _ => c.webcam_fill = on,
+            });
+            crate::camera::changed();
+        }
         "update_check" => {
             let on = on()?;
             config::update(|c| c.update_check = on);
@@ -232,7 +273,9 @@ mod tests {
         assert_eq!(ask(r#"wrong {"do":"state"}"#.into()), "");
         assert!(ask(format!(r#"{key} {{"do":"format"}}"#)).contains("unknown request"));
         assert!(ask(format!(r#"{key} {{"do":"set","key":"adb_path","value":"x.exe"}}"#)).contains("unknown setting"));
-        assert!(ask(format!(r#"{key} {{"do":"windows","value":"x"}}"#)).contains("display or sound"));
+        assert!(ask(format!(r#"{key} {{"do":"windows","value":"x"}}"#)).contains("display, sound or camera"));
         assert!(ask(format!(r#"{key} {{"do":"set","key":"brightness","value":900}}"#)).contains("5 to 100"));
+        assert!(ask(format!(r#"{key} {{"do":"set","key":"webcam_fps","value":29}}"#)).contains("one of"));
+        assert!(ask(format!(r#"{key} {{"do":"set","key":"webcam_light","value":-21}}"#)).contains("-20 to 20"));
     }
 }

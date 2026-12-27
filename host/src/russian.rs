@@ -40,6 +40,7 @@ const TEXTS: &[(&str, &str)] = &[
     ("Connecting tablet …", "Подключаю планшет …"),
     ("Connected", "Подключено"),
     ("Tablet connected", "Планшет подключён"),
+    ("without a monitor", "без монитора"),
     ("Tablet disconnected", "Планшет отключён"),
     ("The tablet monitor has been removed.", "Монитор планшета убран."),
     ("Sound on the tablet: Sound settings →", "Звук на планшете: настройки звука →"),

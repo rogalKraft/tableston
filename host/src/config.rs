@@ -82,6 +82,8 @@ pub struct Config {
     pub max_fps: u32,
     pub capture_cursor: bool,
 
+    /// false: no virtual monitor at all, the tablet is only panel, speaker and webcam
+    pub monitor: bool,
     /// Textstücke, an denen der virtuelle Monitor erkannt wird
     pub display_match: Vec<String>,
     /// Virtuellen Monitor abschalten, solange kein Tablet steckt
@@ -121,6 +123,21 @@ pub struct Config {
     /// kamera; die Tablet-Kamera läuft nur, während eine App sie benutzt). Welche Kamera:
     /// `webcam_camera` beim jeweiligen Gerät, sonst die Frontkamera.
     pub webcam: bool,
+    /// Lines of the webcam picture: 480, 720 or 1080 (always 16:9)
+    pub webcam_height: u32,
+    /// 15, 24, 30 or 60; the tablet gives what its camera can do
+    pub webcam_fps: u32,
+    /// data rate between tablet and PC
+    pub webcam_quality: crate::camera::Quality,
+    /// keep the frame rate in dim light, too (the picture gets darker)
+    pub webcam_steady: bool,
+    /// percent, 100 = the whole picture
+    pub webcam_zoom: u32,
+    /// tenths of an exposure step, -20 to 20
+    pub webcam_light: i32,
+    pub webcam_mirror: bool,
+    /// cut the edges off instead of showing bars
+    pub webcam_fill: bool,
     /// Diktieren (Hex) mit Tableston starten und beenden
     pub dictation: bool,
     /// „Nicht stören“ auf dem Tablet, solange es als Monitor läuft (braucht einmal die
@@ -192,6 +209,7 @@ impl Default for Config {
             tablet_brightness: 100,
             max_fps: 0,
             capture_cursor: true,
+            monitor: true,
             display_match: vec![
                 "Virtual Display Driver".into(),
                 "MttVDD".into(),
@@ -224,6 +242,14 @@ impl Default for Config {
             follow_pc_power: true,
             screen_after_remote: false,
             webcam: false,
+            webcam_height: 720,
+            webcam_fps: 30,
+            webcam_quality: Default::default(),
+            webcam_steady: false,
+            webcam_zoom: 100,
+            webcam_light: 0,
+            webcam_mirror: false,
+            webcam_fill: false,
             dictation: true,
             tablet_dnd: false,
             tablet_volume_keys: true,

@@ -30,8 +30,9 @@ export function TestCard({ state, host, act }: PageProps) {
   const { running, step, of, error, report } = host.test;
   const [copied, setCopied] = useState(false);
   const [applied, setApplied] = useState(false);
+  const ready = host.connected && host.settings.monitor;
   const start = (label: string) => (
-    <button type="button" disabled={!host.connected} onClick={() => { setCopied(false); setApplied(false); void act('test'); }}>{t(label)}</button>
+    <button type="button" disabled={!ready} onClick={() => { setCopied(false); setApplied(false); void act('test'); }}>{t(label)}</button>
   );
   const body = report ? text(report, state.tablet?.via ?? null) : '';
   const title = report ? `Test: ${report.pc.cpu}, ${report.tablet.model}` : '';
@@ -39,7 +40,7 @@ export function TestCard({ state, host, act }: PageProps) {
     <Card title={t('Проверка связки ПК и планшета')} note={t('Две-три минуты планшет показывает тестовую картинку, а Tableston пробует все кодеки, размеры и качество и предлагает лучшее. Результат остаётся на этом ПК, пока вы сами его не отправите.')}>
       {error && <p className="error" role="alert">{error}</p>}
       {running ? <p className="status" role="status"><b>{t('Идёт проверка')}{of > 0 && ` ${step}/${of}`}.</b> {t('Не трогайте планшет, картинка вернётся сама.')}</p>
-        : !report && <Row label={host.connected ? '' : t('Сначала подключите планшет.')}>{start('Начать проверку')}</Row>}
+        : !report && <Row label={ready ? '' : t(host.connected ? 'Проверяется картинка монитора. Включите его в разделе «Планшет».' : 'Сначала подключите планшет.')}>{start('Начать проверку')}</Row>}
       {report && !running && (
         <>
           {report.best && (

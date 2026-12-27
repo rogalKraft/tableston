@@ -44,7 +44,10 @@ class Shell(private val activity: Activity, private val root: FrameLayout, priva
     private class App(val label: String, val icon: Drawable, val info: ResolveInfo)
 
     private val prefs = activity.getSharedPreferences("shell", Context.MODE_PRIVATE)
-    private var mode = Mode.entries.firstOrNull { it.name == prefs.getString("mode", null) } ?: Mode.BOTH
+    private var chosen = Mode.entries.firstOrNull { it.name == prefs.getString("mode", null) } ?: Mode.BOTH
+    /** The PC sends a picture; without one there is only the panel. The choice of before is kept. */
+    private var monitor = prefs.getBoolean("monitor", true)
+    private val mode get() = if (monitor) chosen else Mode.PANEL
 
     private val panel = WebView(activity)
     private val device = Device(activity, { js -> root.post { panel.evaluateJavascript(js, null) } }) { i -> root.post { open(i) } }
@@ -111,11 +114,20 @@ class Shell(private val activity: Activity, private val root: FrameLayout, priva
     // --- Режимы -------------------------------------------------------------------
 
     fun setMode(m: Mode) {
-        mode = m
+        chosen = m
         prefs.edit().putString("mode", m.name).apply()
         closeOverlays()
         layout()
-        Bridge.reportMode(m.name)
+        Bridge.reportMode(mode.name)
+    }
+
+    fun setMonitor(on: Boolean) {
+        if (on == monitor) return
+        monitor = on
+        prefs.edit().putBoolean("monitor", on).apply()
+        closeOverlays()
+        layout()
+        Bridge.reportMode(mode.name)
     }
 
     /** Картинка ПК и панель уступают клавиатуре место: поле, в которое печатают, должно быть видно. */
@@ -204,12 +216,14 @@ class Shell(private val activity: Activity, private val root: FrameLayout, priva
 
     private fun openMenu() {
         menu.removeAllViews()
-        item(R.string.mode_panel, mode == Mode.PANEL) { setMode(Mode.PANEL) }
-        item(R.string.mode_monitor, mode == Mode.MONITOR) { setMode(Mode.MONITOR) }
-        item(R.string.mode_both, mode == Mode.BOTH) { setMode(Mode.BOTH) }
-        menu.addView(View(activity).apply { setBackgroundColor(Look.line) }, LinearLayout.LayoutParams(-1, dp(1)).apply {
-            topMargin = dp(8); bottomMargin = dp(8)
-        })
+        if (monitor) {
+            item(R.string.mode_panel, mode == Mode.PANEL) { setMode(Mode.PANEL) }
+            item(R.string.mode_monitor, mode == Mode.MONITOR) { setMode(Mode.MONITOR) }
+            item(R.string.mode_both, mode == Mode.BOTH) { setMode(Mode.BOTH) }
+            menu.addView(View(activity).apply { setBackgroundColor(Look.line) }, LinearLayout.LayoutParams(-1, dp(1)).apply {
+                topMargin = dp(8); bottomMargin = dp(8)
+            })
+        }
         item(R.string.dictate, false) { closeOverlays(); voice.start() }
         item(R.string.keyboard, keyboard.view.visibility == View.VISIBLE) { showKeyboard(keyboard.view.visibility != View.VISIBLE) }
         item(R.string.apps, false) { openDrawer() }

@@ -357,6 +357,9 @@ fn run_inner(cfg: &Config, adb: &Adb, serial: &str, launch: bool) -> Result<()> 
         hello.modes.len(),
         hello.app_version
     );
+    if !crate::config::current().monitor {
+        return without_monitor(cfg, adb, serial, &name, &mut sock);
+    }
     let (w, h) = (hello.width, hello.height);
     let hz = hello.refresh.round() as u32;
 
@@ -425,7 +428,7 @@ fn run_inner(cfg: &Config, adb: &Adb, serial: &str, launch: bool) -> Result<()> 
     // Position merken, wenn der Nutzer den Monitor verschiebt
     let _layout = LayoutWatcher::start(vd.clone());
     // Touch/Stift vom Tablet annehmen, Laufzeit messen
-    let _input = InputReader::start(&sock, vd.clone(), (hello.width, hello.height))?;
+    let _input = InputReader::start(&sock, Some(vd.clone()), (hello.width, hello.height))?;
     // Tablet-Display mit dem PC-Bildschirm aus- und einschalten
     let _power = PowerWatcher::start(adb, serial);
     let _active = ActiveDevice::set(adb, serial);
@@ -611,6 +614,59 @@ fn run_inner(cfg: &Config, adb: &Adb, serial: &str, launch: bool) -> Result<()> 
             }
             StreamEnd::Restart => live.restart(&ctx, &mut sock)?,
         }
+    }
+}
+
+/// The user wants no tablet monitor: the tablet is panel, speaker and webcam.
+fn without_monitor(cfg: &Config, adb: &Adb, serial: &str, name: &str, sock: &mut TcpStream) -> Result<()> {
+    remove_monitor(cfg);
+    let _input = InputReader::start(sock, None, (0, 0))?;
+    let _power = PowerWatcher::start(adb, serial);
+    let _active = ActiveDevice::set(adb, serial);
+    let mut audio: Option<AudioSession> = None;
+    crate::state::take_reconnect();
+    crate::state::take_end_session();
+    crate::state::set_status(&format!("{}: {name} · {}", tr("Verbunden", "Connected"), tr("ohne Monitor", "without a monitor")));
+    crate::log!("Connected without a monitor (switched off in the settings)");
+    loop {
+        let now = crate::config::current();
+        if now.audio_enabled != audio.is_some() {
+            audio = None;
+            if now.audio_enabled {
+                audio = Some(AudioSession::start(&now));
+            }
+        }
+        if video::send_settings(sock).is_err() {
+            return Err(Disconnected.into());
+        }
+        video::no_picture(sock)?;
+    }
+}
+
+fn remove_monitor(cfg: &Config) {
+    if display::find_virtual_display(&cfg.display_match).is_none() {
+        return;
+    }
+    crate::wallpaper::remember();
+    match crate::helper::vdd_off() {
+        Ok(()) => {
+            crate::log!("Virtual monitor switched off (no monitor wanted)");
+            crate::wallpaper::restore_later();
+        }
+        Err(e) => crate::log!("Switching the monitor off: {e:#}"),
+    }
+}
+
+/// The switch "tablet as a monitor" in the window.
+pub fn set_monitor(on: bool) {
+    crate::config::update(|c| c.monitor = on);
+    if on {
+        return; // the connection without a picture sees it by itself
+    }
+    if active_serial().is_some() {
+        crate::state::request_end_session(); // the next connection comes without a monitor
+    } else {
+        std::thread::spawn(|| remove_monitor(&crate::config::current()));
     }
 }
 
@@ -1268,13 +1324,16 @@ struct InputReader {
 
 impl InputReader {
     /// `tablet`: Größe des Tablet-Displays (Touch/Stift auf den Bildbereich umrechnen).
-    fn start(sock: &TcpStream, vd: display::VirtualDisplay, tablet: (u32, u32)) -> Result<Self> {
+    /// Without `vd` there is no picture and nothing to touch.
+    fn start(sock: &TcpStream, vd: Option<display::VirtualDisplay>, tablet: (u32, u32)) -> Result<Self> {
         let mut rd = sock.try_clone().context("video connection")?;
         let keep = sock.try_clone().context("video connection")?;
         crate::camera::session_started();
         std::thread::spawn(move || {
-            crate::admin::begin(&vd, tablet);
-            let mut receiver = crate::input::Receiver::new(vd, tablet);
+            let mut receiver = vd.map(|vd| {
+                crate::admin::begin(&vd, tablet);
+                crate::input::Receiver::new(vd, tablet)
+            });
             // Wächter wie in der App: Sobald das Tablet auf den ersten PING geantwortet hat,
             // meldet es sich mindestens jede Sekunde. Kommt IDLE lang gar nichts, hängt die
             // Gegenstelle – Verbindung beenden statt ewig zu warten.
@@ -1302,6 +1361,7 @@ impl InputReader {
                 }
                 match t {
                     crate::proto::T_INPUT => {
+                        let Some(receiver) = receiver.as_mut() else { continue };
                         let c = crate::config::current();
                         if !c.tablet_input {
                             receiver.let_go(); // ausgeschaltet: offene Berührungen beenden

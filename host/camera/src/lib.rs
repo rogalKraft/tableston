@@ -35,36 +35,91 @@ use windows_core::*;
 /// CLSID der Kameraquelle (Registrierung unter HKLM\Software\Classes\CLSID durch das Setup)
 pub const CLSID_TABLESTON_CAM: GUID = GUID::from_u128(0x9bdfa402_55dc_4cb7_bf0c_bf9a0f609886);
 pub const CLSID_TABLESTON_CAM_STR: &str = "{9BDFA402-55DC-4CB7-BF0C-BF9A0F609886}";
-pub const WIDTH: u32 = 1280;
-pub const HEIGHT: u32 = 720;
-pub const FPS: u32 = 30;
-pub const FRAME_LEN: usize = (WIDTH * HEIGHT * 3 / 2) as usize;
 pub const PIPE_NAME: &str = r"\\.\pipe\Tableston-Kamera";
+/// says size and frame rate to everybody who connects: "UCAM", width, height, frames per second
+pub const FORMAT_PIPE: &str = r"\\.\pipe\Tableston-Kamera-Format";
 /// Kopf jedes Bildes in der Pipe: "UCAM", Breite, Höhe, Länge (je u32 little-endian)
 pub const MAGIC: &[u8; 4] = b"UCAM";
 pub const HEADER_LEN: usize = 16;
 
-/// Prüft den Kopf eines Bildes aus der Pipe.
-pub fn header_ok(h: &[u8; HEADER_LEN]) -> bool {
+/// Size and frame rate of this camera. They are fixed when Windows opens it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Format {
+    pub width: u32,
+    pub height: u32,
+    pub fps: u32,
+}
+
+impl Default for Format {
+    fn default() -> Self {
+        Format { width: 1280, height: 720, fps: 30 }
+    }
+}
+
+fn numbers(h: &[u8; HEADER_LEN]) -> Option<[u32; 3]> {
     let u = |i: usize| u32::from_le_bytes([h[i], h[i + 1], h[i + 2], h[i + 3]]);
-    &h[..4] == MAGIC && u(4) == WIDTH && u(8) == HEIGHT && u(12) as usize == FRAME_LEN
+    (&h[..4] == MAGIC).then(|| [u(4), u(8), u(12)])
 }
 
-pub fn header() -> [u8; HEADER_LEN] {
-    let mut h = [0u8; HEADER_LEN];
-    h[..4].copy_from_slice(MAGIC);
-    h[4..8].copy_from_slice(&WIDTH.to_le_bytes());
-    h[8..12].copy_from_slice(&HEIGHT.to_le_bytes());
-    h[12..16].copy_from_slice(&(FRAME_LEN as u32).to_le_bytes());
-    h
+impl Format {
+    /// The answer of Tableston.exe; None if it makes no sense.
+    pub fn parse(h: &[u8; HEADER_LEN]) -> Option<Format> {
+        let [width, height, fps] = numbers(h)?;
+        let side = |n: u32| n % 2 == 0 && (160..=3840).contains(&n);
+        (side(width) && side(height) && (1..=120).contains(&fps)).then_some(Format { width, height, fps })
+    }
+
+    /// Asks Tableston.exe. Between two questions its pipe is gone for a moment.
+    fn ask() -> Format {
+        for _ in 0..20 {
+            if let Ok(h) = open_pipe(FORMAT_PIPE) {
+                let mut m = [0u8; HEADER_LEN];
+                let read = read_exact(h, &mut m);
+                unsafe {
+                    let _ = CloseHandle(h);
+                }
+                if let Some(f) = Some(()).filter(|_| read).and_then(|_| Format::parse(&m)) {
+                    return f;
+                }
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        log("Tableston nennt kein Bildformat, nehme 1280x720");
+        Format::default()
+    }
+
+    pub fn frame_len(self) -> usize {
+        (self.width * self.height * 3 / 2) as usize
+    }
+
+    /// Prüft den Kopf eines Bildes aus der Pipe.
+    pub fn header_ok(self, h: &[u8; HEADER_LEN]) -> bool {
+        numbers(h) == Some([self.width, self.height, self.frame_len() as u32])
+    }
+
+    /// Schwarzes NV12-Bild (Y = 16, U/V = 128).
+    pub fn black_frame(self) -> Vec<u8> {
+        let y = (self.width * self.height) as usize;
+        let mut v = vec![16u8; self.frame_len()];
+        v[y..].fill(128);
+        v
+    }
 }
 
-/// Schwarzes NV12-Bild (Y = 16, U/V = 128).
-pub fn black_frame() -> Vec<u8> {
-    let y = (WIDTH * HEIGHT) as usize;
-    let mut v = vec![16u8; FRAME_LEN];
-    v[y..].fill(128);
-    v
+fn open_pipe(name: &str) -> Result<HANDLE> {
+    let name: Vec<u16> = name.encode_utf16().chain(Some(0)).collect();
+    unsafe {
+        CreateFileW(
+            PCWSTR(name.as_ptr()),
+            FILE_GENERIC_READ.0,
+            FILE_SHARE_NONE,
+            None,
+            OPEN_EXISTING,
+            // Tableston darf sich nicht als Kameradienst ausgeben können
+            SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION,
+            None,
+        )
+    }
 }
 
 // --- Protokoll (nur Fehler; nach ProgramData\Tableston\kamera.log, falls beschreibbar) ---
@@ -109,13 +164,15 @@ struct FeedState {
 }
 
 struct Feed {
+    format: Format,
     state: Mutex<FeedState>,
     cv: Condvar,
 }
 
 impl Feed {
-    fn start() -> Arc<Feed> {
+    fn start(format: Format) -> Arc<Feed> {
         let feed = Arc::new(Feed {
+            format,
             state: Mutex::new(FeedState::default()),
             cv: Condvar::new(),
         });
@@ -143,22 +200,9 @@ impl Feed {
     }
 
     fn run(&self) {
-        let name: Vec<u16> = PIPE_NAME.encode_utf16().chain(Some(0)).collect();
         let mut logged = false;
         while !self.stopped() {
-            let h = unsafe {
-                CreateFileW(
-                    PCWSTR(name.as_ptr()),
-                    FILE_GENERIC_READ.0,
-                    FILE_SHARE_NONE,
-                    None,
-                    OPEN_EXISTING,
-                    // Tableston darf sich nicht als Kameradienst ausgeben können
-                    SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION,
-                    None,
-                )
-            };
-            let h = match h {
+            let h = match open_pipe(PIPE_NAME) {
                 Ok(h) => h,
                 Err(e) => {
                     if !logged {
@@ -173,10 +217,10 @@ impl Feed {
             log("mit Tableston verbunden");
             let mut head = [0u8; HEADER_LEN];
             loop {
-                if self.stopped() || !read_exact(h, &mut head) || !header_ok(&head) {
+                if self.stopped() || !read_exact(h, &mut head) || !self.format.header_ok(&head) {
                     break;
                 }
-                let mut frame = vec![0u8; FRAME_LEN];
+                let mut frame = vec![0u8; self.format.frame_len()];
                 if !read_exact(h, &mut frame) {
                     break;
                 }
@@ -215,6 +259,7 @@ fn read_exact(h: HANDLE, buf: &mut [u8]) -> bool {
 /// Hält Anfragen (RequestSample) fest und beantwortet sie mit dem nächsten Bild –
 /// im Takt der Tablet-Kamera, ohne Bild spätestens alle 100 ms (Standbild/Schwarz).
 struct Pump {
+    format: Format,
     queue: Agile<IMFMediaEventQueue>,
     requests: Mutex<VecDeque<Agile<Option<IUnknown>>>>,
     running: AtomicBool,
@@ -226,7 +271,7 @@ impl Pump {
         if self.running.swap(true, Ordering::SeqCst) {
             return;
         }
-        let feed = Feed::start();
+        let feed = Feed::start(self.format);
         if let Ok(mut g) = self.feed.lock() {
             *g = Some(feed.clone());
         }
@@ -258,7 +303,7 @@ impl Pump {
     }
 
     fn run(&self, feed: Arc<Feed>) {
-        let black = Arc::new(black_frame());
+        let black = Arc::new(self.format.black_frame());
         let mut seen = 0u64;
         let mut last_sent = Instant::now();
         let mut last_time: i64 = 0;
@@ -297,7 +342,7 @@ impl Pump {
             let dur = if last_time > 0 {
                 (now - last_time).clamp(1, 10_000_000)
             } else {
-                10_000_000 / FPS as i64
+                10_000_000 / self.format.fps as i64
             };
             last_time = now;
             last_sent = Instant::now();
@@ -310,13 +355,14 @@ impl Pump {
     }
 
     fn deliver(&self, frame: &[u8], time: i64, dur: i64, token: Option<IUnknown>) -> Result<()> {
+        let len = self.format.frame_len();
         unsafe {
-            let buf = MFCreateMemoryBuffer(FRAME_LEN as u32)?;
+            let buf = MFCreateMemoryBuffer(len as u32)?;
             let mut p: *mut u8 = std::ptr::null_mut();
             buf.Lock(&mut p, None, None)?;
-            std::ptr::copy_nonoverlapping(frame.as_ptr(), p, FRAME_LEN.min(frame.len()));
+            std::ptr::copy_nonoverlapping(frame.as_ptr(), p, len.min(frame.len()));
             buf.Unlock()?;
-            buf.SetCurrentLength(FRAME_LEN as u32)?;
+            buf.SetCurrentLength(len as u32)?;
             let s = MFCreateSample()?;
             s.AddBuffer(&buf)?;
             s.SetSampleTime(time)?;
@@ -349,20 +395,22 @@ fn shut() -> Error {
 }
 
 impl Stream {
-    fn new() -> Result<Stream> {
+    fn new(format: Format) -> Result<Stream> {
+        let Format { width, height, fps } = format;
+        let len = format.frame_len() as u32;
         unsafe {
             let mt = MFCreateMediaType()?;
             mt.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
             mt.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_NV12)?;
-            mt.SetUINT64(&MF_MT_FRAME_SIZE, ((WIDTH as u64) << 32) | HEIGHT as u64)?;
-            mt.SetUINT64(&MF_MT_FRAME_RATE, ((FPS as u64) << 32) | 1)?;
+            mt.SetUINT64(&MF_MT_FRAME_SIZE, ((width as u64) << 32) | height as u64)?;
+            mt.SetUINT64(&MF_MT_FRAME_RATE, ((fps as u64) << 32) | 1)?;
             mt.SetUINT64(&MF_MT_PIXEL_ASPECT_RATIO, (1u64 << 32) | 1)?;
             mt.SetUINT32(&MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive.0 as u32)?;
             mt.SetUINT32(&MF_MT_ALL_SAMPLES_INDEPENDENT, 1)?;
             mt.SetUINT32(&MF_MT_FIXED_SIZE_SAMPLES, 1)?;
-            mt.SetUINT32(&MF_MT_SAMPLE_SIZE, FRAME_LEN as u32)?;
-            mt.SetUINT32(&MF_MT_DEFAULT_STRIDE, WIDTH)?;
-            mt.SetUINT32(&MF_MT_AVG_BITRATE, (FRAME_LEN as u32) * 8 * FPS)?;
+            mt.SetUINT32(&MF_MT_SAMPLE_SIZE, len)?;
+            mt.SetUINT32(&MF_MT_DEFAULT_STRIDE, width)?;
+            mt.SetUINT32(&MF_MT_AVG_BITRATE, (len * 8).saturating_mul(fps))?;
 
             let desc = MFCreateStreamDescriptor(0, &[Some(mt.clone())])?;
             desc.GetMediaTypeHandler()?.SetCurrentMediaType(&mt)?;
@@ -382,6 +430,7 @@ impl Stream {
             Ok(Stream {
                 source: Mutex::new(None),
                 pump: Arc::new(Pump {
+                    format,
                     queue: Agile(queue.clone()),
                     requests: Mutex::new(VecDeque::new()),
                     running: AtomicBool::new(false),
@@ -536,7 +585,7 @@ struct Source {
 
 impl Source {
     fn create() -> Result<IMFMediaSourceEx> {
-        let stream = ComObject::new(Stream::new()?);
+        let stream = ComObject::new(Stream::new(Format::ask())?);
         let pd = unsafe { MFCreatePresentationDescriptor(Some(&[Some(stream.desc.clone())]))? };
         unsafe { pd.SelectStream(0)? };
         let mut attrs = None;
@@ -1002,21 +1051,82 @@ pub unsafe extern "system" fn TablestonCamStop(cam: *mut c_void) {
 mod tests {
     use super::*;
 
+    fn message(width: u32, height: u32, last: u32) -> [u8; HEADER_LEN] {
+        let mut h = [0u8; HEADER_LEN];
+        h[..4].copy_from_slice(MAGIC);
+        for (i, n) in [width, height, last].iter().enumerate() {
+            h[4 + i * 4..8 + i * 4].copy_from_slice(&n.to_le_bytes());
+        }
+        h
+    }
+
     #[test]
-    fn header_roundtrip() {
-        let h = header();
-        assert!(header_ok(&h));
-        let mut bad = h;
-        bad[4] ^= 0xFF; // Breite verfälschen (niedrigstes Byte von 1280 ist schon 0)
-        assert!(!header_ok(&bad));
+    fn headers() {
+        let f = Format::parse(&message(1920, 1080, 60)).unwrap();
+        assert_eq!(f, Format { width: 1920, height: 1080, fps: 60 });
+        assert!(f.header_ok(&message(1920, 1080, 1920 * 1080 * 3 / 2)));
+        assert!(!f.header_ok(&message(1280, 720, 1280 * 720 * 3 / 2)));
+        assert!(!f.header_ok(&[0; HEADER_LEN]));
+        for (w, h, fps) in [(1921, 1080, 30), (0, 0, 30), (1280, 720, 0), (100_000, 720, 30)] {
+            assert_eq!(Format::parse(&message(w, h, fps)), None);
+        }
     }
 
     #[test]
     fn black_is_nv12() {
-        let f = black_frame();
-        assert_eq!(f.len(), FRAME_LEN);
-        assert_eq!(f[0], 16);
-        assert_eq!(f[FRAME_LEN - 1], 128);
+        let f = Format::default();
+        let b = f.black_frame();
+        assert_eq!(b.len(), 1280 * 720 * 3 / 2);
+        assert_eq!((b[0], b[b.len() - 1]), (16, 128));
+    }
+
+    /// The real source in this process, read like a program would do it. Needs a free pipe:
+    /// Tableston.exe must not have its webcam on.
+    #[test]
+    #[ignore]
+    fn delivers_the_format_and_the_pictures() {
+        use std::io::Write;
+        use std::os::windows::io::FromRawHandle;
+        use windows::Win32::System::Pipes::*;
+        let f = Format { width: 1920, height: 1080, fps: 60 };
+        let serve = |name: &'static str, all: Vec<Vec<u8>>| {
+            std::thread::spawn(move || unsafe {
+                let n: Vec<u16> = name.encode_utf16().chain(Some(0)).collect();
+                let h = CreateNamedPipeW(PCWSTR(n.as_ptr()), PIPE_ACCESS_OUTBOUND, PIPE_TYPE_BYTE, 1, 1 << 22, 0, 0, None);
+                let _ = ConnectNamedPipe(h, None);
+                let mut p = std::fs::File::from_raw_handle(h.0);
+                for part in all {
+                    let _ = p.write_all(&part);
+                }
+                std::thread::sleep(Duration::from_secs(3));
+            })
+        };
+        serve(FORMAT_PIPE, vec![message(1920, 1080, 60).to_vec()]);
+        serve(PIPE_NAME, vec![message(1920, 1080, f.frame_len() as u32).to_vec(), vec![200; f.frame_len()]]);
+        std::thread::sleep(Duration::from_millis(300));
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            MFStartup(MF_VERSION, MFSTARTUP_LITE).unwrap();
+            let src: IMFMediaSource = Source::create().unwrap().cast().unwrap();
+            let r = MFCreateSourceReaderFromMediaSource(&src, None).unwrap();
+            let mt = r.GetCurrentMediaType(0).unwrap();
+            assert_eq!(mt.GetUINT64(&MF_MT_FRAME_SIZE).unwrap(), (1920 << 32) | 1080);
+            assert_eq!(mt.GetUINT64(&MF_MT_FRAME_RATE).unwrap(), (60 << 32) | 1);
+            let mut bright = false;
+            for _ in 0..30 {
+                let mut sample = None;
+                let mut flags = 0;
+                r.ReadSample(0, 0, None, Some(&mut flags), None, Some(&mut sample)).unwrap();
+                let Some(s) = sample else { continue };
+                let b = s.ConvertToContiguousBuffer().unwrap();
+                assert_eq!(b.GetCurrentLength().unwrap() as usize, f.frame_len());
+                let mut p = std::ptr::null_mut();
+                b.Lock(&mut p, None, None).unwrap();
+                bright |= *p == 200;
+                b.Unlock().unwrap();
+            }
+            assert!(bright);
+        }
     }
 
     #[test]

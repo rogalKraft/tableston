@@ -5,7 +5,10 @@
 //!   zur Standardkamera gemacht; man wählt sie in der jeweiligen App selbst aus.
 //! - Die Tablet-Kamera läuft nur, während eine App die Webcam wirklich benutzt: Dann
 //!   verbindet sich der Windows-Kameradienst mit der Pipe unten, Tableston bittet das Tablet
-//!   um Bilder (H.264), dekodiert sie mit FFmpeg zu NV12 1280×720 und reicht sie weiter.
+//!   um Bilder (H.264), dekodiert sie mit FFmpeg zu NV12 und reicht sie weiter.
+//! - Size and frame rate are settings. Windows learns them when the camera is created: the DLL
+//!   asks for them over a second pipe. Another size therefore means a new camera, and a program
+//!   that is using it has to turn it on again. Everything else changes while it runs.
 //! - Ohne Bild (Tablet nicht verbunden, ausgeschaltet, Zugriff verweigert …) zeigt die
 //!   Kamera ein Hinweisbild statt Schwarz.
 //! - Standard ist die Frontkamera (Selfie). Eine andere Kamera des Tablets (Rückkamera,
@@ -23,24 +26,84 @@ use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 // --- gemeinsam mit camera/src/lib.rs (tableston_cam.dll) ---------------------------------
-pub const WIDTH: u32 = 1280;
-pub const HEIGHT: u32 = 720;
-pub const FPS: u32 = 30;
-pub const FRAME_LEN: usize = (WIDTH * HEIGHT * 3 / 2) as usize;
 const PIPE_NAME: &str = r"\\.\pipe\Tableston-Kamera";
+/// says size and frame rate to everybody who connects: "UCAM", width, height, frames per second
+const FORMAT_PIPE: &str = r"\\.\pipe\Tableston-Kamera-Format";
 const MAGIC: &[u8; 4] = b"UCAM";
 /// Nur der Windows-Kameradienst (LocalService bzw. SYSTEM) darf lesen – andere Programme
 /// des Nutzers können das Kamerabild hier nicht abgreifen.
 const PIPE_SDDL: &str = "D:P(D;;GA;;;NU)(A;;GA;;;SY)(A;;GA;;;LS)(A;;GA;;;OW)";
 
-fn header() -> [u8; 16] {
-    let mut h = [0u8; 16];
-    h[..4].copy_from_slice(MAGIC);
-    h[4..8].copy_from_slice(&WIDTH.to_le_bytes());
-    h[8..12].copy_from_slice(&HEIGHT.to_le_bytes());
-    h[12..16].copy_from_slice(&(FRAME_LEN as u32).to_le_bytes());
-    h
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Format {
+    width: u32,
+    height: u32,
+    fps: u32,
 }
+
+/// What the window offers. The width follows from 16:9 (848 because encoders like multiples of 16).
+pub const HEIGHTS: [u64; 3] = [480, 720, 1080];
+pub const RATES: [u64; 4] = [15, 24, 30, 60];
+
+impl Format {
+    fn wanted() -> Format {
+        let c = crate::config::current();
+        let (width, height) = match c.webcam_height {
+            480 => (848, 480),
+            1080 => (1920, 1080),
+            _ => (1280, 720),
+        };
+        // the file can be edited by hand
+        let fps = if RATES.contains(&(c.webcam_fps as u64)) { c.webcam_fps } else { 30 };
+        Format { width, height, fps }
+    }
+
+    fn frame_len(self) -> usize {
+        (self.width * self.height * 3 / 2) as usize
+    }
+
+    fn message(self, last: u32) -> [u8; 16] {
+        let mut h = [0u8; 16];
+        h[..4].copy_from_slice(MAGIC);
+        h[4..8].copy_from_slice(&self.width.to_le_bytes());
+        h[8..12].copy_from_slice(&self.height.to_le_bytes());
+        h[12..16].copy_from_slice(&last.to_le_bytes());
+        h
+    }
+
+    /// in front of every picture
+    fn header(self) -> [u8; 16] {
+        self.message(self.frame_len() as u32)
+    }
+
+    /// Bits per second from the tablet: 3.5 Mbit/s at 720p30 is good enough for calls.
+    fn bitrate(self, q: Quality) -> u32 {
+        let normal = self.width as u64 * self.height as u64 * self.fps as u64 / 8;
+        let n = match q {
+            Quality::Low => normal / 2,
+            Quality::Normal => normal,
+            Quality::High => normal * 2,
+            Quality::Max => normal * 4,
+        };
+        n.clamp(700_000, 40_000_000) as u32
+    }
+}
+
+/// `webcam_quality` in tableston.toml
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Quality {
+    Low,
+    #[default]
+    Normal,
+    High,
+    Max,
+}
+crate::text_choice!(Quality {
+    Low = "low",
+    Normal = "auto",
+    High = "high",
+    Max = "max",
+});
 
 /// Was das Tablet über seine Kamera meldet.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -70,12 +133,20 @@ pub struct CamChoice {
     pub front: bool,
     /// Brennweite aufs Kleinbild umgerechnet (26 mm ≈ Hauptkamera), falls bekannt
     pub mm: Option<u32>,
+    /// frames per second it can do at 480, 720 and 1080 lines; 0 = not said (older app)
+    pub fps: [u32; 3],
+    /// the closest picture in percent; 100 = no zoom
+    pub zoom: u32,
+    /// can be made brighter and darker
+    pub light: bool,
 }
 
 /// Höchstens so viele Kameras im Menü
 pub const MAX_CAMERAS: usize = 16;
 
 struct St {
+    /// size and rate of the camera that Windows knows
+    format: Format,
     /// Menüschalter
     enabled: bool,
     /// virtuelle Kamera ist angelegt
@@ -105,6 +176,7 @@ fn shared() -> &'static Shared {
     static S: OnceLock<Shared> = OnceLock::new();
     S.get_or_init(|| Shared {
         st: Mutex::new(St {
+            format: Format::wanted(),
             enabled: false,
             created: false,
             consumer: false,
@@ -169,13 +241,27 @@ pub fn set_enabled(on: bool, announce: bool) {
     }
 }
 
+/// Settings of the webcam have changed. Rate, zoom and light go to the tablet with the next
+/// control message, the rest is done here.
+pub fn changed() {
+    let rotation = with(|s| match (&s.tablet, s.decoder.is_some() && s.format == Format::wanted()) {
+        (TabletCam::On { rotation, .. }, true) => Some(*rotation),
+        _ => None, // the manager makes a new camera
+    });
+    if let Some(r) = rotation {
+        start_decoder(r); // mirrored, filled
+    }
+}
+
 static ANNOUNCE: AtomicBool = AtomicBool::new(false);
 static RETRY: AtomicBool = AtomicBool::new(false);
 
 /// Steuernachricht für das Tablet (wird gesendet, wenn sie sich ändert).
 pub fn control_json() -> String {
-    let (enabled, on, camera) = with(|s| {
+    let c = crate::config::current();
+    let (format, enabled, on, camera) = with(|s| {
         (
+            s.format,
             s.enabled && s.created,
             s.enabled && s.created && s.consumer,
             s.selected.clone().unwrap_or_default(),
@@ -186,9 +272,13 @@ pub fn control_json() -> String {
         "on": on,
         // leer = Frontkamera; ältere Apps kennen das Feld nicht und nehmen immer die Frontkamera
         "camera": camera,
-        "width": WIDTH,
-        "height": HEIGHT,
-        "fps": FPS,
+        "width": format.width,
+        "height": format.height,
+        "fps": format.fps,
+        "bitrate": format.bitrate(c.webcam_quality),
+        "steady": c.webcam_steady,
+        "zoom": c.webcam_zoom,
+        "light": c.webcam_light,
         "key": KEY_REQUESTS.load(Ordering::Relaxed),
     })
     .to_string()
@@ -249,10 +339,14 @@ pub fn parse_cameras(payload: &[u8]) -> Option<Vec<CamChoice>> {
             .and_then(serde_json::Value::as_u64)
             .filter(|m| (5..=400).contains(m))
             .map(|m| m as u32);
+        let num = |v: &serde_json::Value| v.as_u64().unwrap_or(0).min(1000) as u32;
         out.push(CamChoice {
             id: id.to_string(),
             front,
             mm,
+            fps: ["480", "720", "1080"].map(|h| num(&c["fps"][h])),
+            zoom: num(&c["zoom"]).max(100),
+            light: c["light"] == true,
         });
     }
     Some(out)
@@ -437,8 +531,8 @@ pub fn on_tablet_data(payload: &[u8]) {
     let Some((&flags, data)) = payload.split_first() else {
         return;
     };
-    // ein Bild der Tablet-Kamera (720p) ist weit kleiner – Übergroßes verwerfen
-    if data.len() > 1 << 20 {
+    // ein Bild der Tablet-Kamera ist weit kleiner – Übergroßes verwerfen
+    if data.len() > 2 << 20 {
         return;
     }
     let key = flags & 1 != 0;
@@ -490,8 +584,16 @@ impl Drop for Decoder {
 
 static GENERATION: AtomicU32 = AtomicU32::new(0);
 
-/// Filter: Bild aufrecht drehen und auf 1280×720 einpassen (schwarze Ränder statt Verzerren).
-fn filter(rotation: u32) -> String {
+/// Filter: Bild aufrecht drehen und einpassen: schwarze Ränder statt Verzerren, mit `fill`
+/// werden stattdessen die Kanten abgeschnitten.
+fn filter(rotation: u32, f: Format, mirror: bool, fill: bool) -> String {
+    let (w, h) = (f.width, f.height);
+    let mirror = if mirror { "hflip," } else { "" };
+    let (how, rest) = if fill {
+        ("increase", format!("crop={w}:{h}"))
+    } else {
+        ("decrease", format!("pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:color=black"))
+    };
     let rot = match rotation {
         90 => "transpose=clock,",
         180 => "hflip,vflip,",
@@ -499,12 +601,11 @@ fn filter(rotation: u32) -> String {
         _ => "",
     };
     format!(
-        "{rot}scale=w={WIDTH}:h={HEIGHT}:force_original_aspect_ratio=decrease:force_divisible_by=2,\
-         pad={WIDTH}:{HEIGHT}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,format=nv12"
+        "{rot}{mirror}scale=w={w}:h={h}:force_original_aspect_ratio={how}:force_divisible_by=2,{rest},setsar=1,format=nv12"
     )
 }
 
-fn decoder_args(rotation: u32) -> Vec<String> {
+fn decoder_args(filter: String) -> Vec<String> {
     [
         "-hide_banner",
         "-loglevel",
@@ -528,7 +629,7 @@ fn decoder_args(rotation: u32) -> Vec<String> {
     ]
     .iter()
     .map(std::string::ToString::to_string)
-    .chain([filter(rotation)])
+    .chain([filter])
     .chain(
         [
             "-fps_mode",
@@ -549,9 +650,10 @@ fn start_decoder(rotation: u32) {
     if crate::state::windows_ending() {
         return;
     }
-    let exe = crate::config::current().ffmpeg_exe;
-    let child = crate::process::command(&exe)
-        .args(decoder_args(rotation))
+    let c = crate::config::current();
+    let format = with(|s| s.format);
+    let child = crate::process::command(&c.ffmpeg_exe)
+        .args(decoder_args(filter(rotation, format, c.webcam_mirror, c.webcam_fill)))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -577,12 +679,12 @@ fn start_decoder(rotation: u32) {
     }
     if let Some(mut out) = child.stdout.take() {
         std::thread::spawn(move || loop {
-            let mut buf = vec![0u8; FRAME_LEN];
+            let mut buf = vec![0u8; format.frame_len()];
             if out.read_exact(&mut buf).is_err() {
                 break;
             }
             with(|s| {
-                if GENERATION.load(Ordering::SeqCst) == gen {
+                if GENERATION.load(Ordering::SeqCst) == gen && s.format == format {
                     s.latest = Some((Arc::new(buf), Instant::now()));
                     s.seq += 1;
                 }
@@ -603,6 +705,9 @@ fn start_decoder(rotation: u32) {
     }
     crate::log!("Webcam: decoding the tablet's picture (rotation {rotation}°)");
     with(|s| {
+        if s.format != format {
+            return; // a new camera since then, it starts its own
+        }
         // gespeicherte SPS/PPS zuerst, dann ab dem nächsten Schlüsselbild
         if !s.codec_config.is_empty() {
             let _ = tx.try_send(s.codec_config.clone());
@@ -696,6 +801,7 @@ mod dll {
 fn manager() {
     let mut cam: Option<dll::Cam> = None;
     let mut pipe_started = false;
+    let mut format_started = false;
     let mut failed_for = false;
     loop {
         let enabled = {
@@ -707,7 +813,7 @@ fn manager() {
             let (g, _) = shared()
                 .cv
                 .wait_timeout_while(g, Duration::from_secs(1), |s| {
-                    let todo = s.enabled != have && !(s.enabled && failed_for);
+                    let todo = s.enabled != have && !(s.enabled && failed_for) || have && s.format != Format::wanted();
                     !todo && !RETRY.load(Ordering::SeqCst)
                 })
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -719,7 +825,26 @@ fn manager() {
         if !enabled || RETRY.swap(false, Ordering::SeqCst) {
             failed_for = false;
         }
+        let wanted = Format::wanted();
+        if with(|s| s.format) != wanted {
+            if cam.take().is_some() {
+                crate::log!("Webcam: {}x{} at {} from now on", wanted.width, wanted.height, wanted.fps);
+            }
+            with(|s| {
+                s.format = wanted;
+                s.created = false;
+                s.latest = None;
+                s.decoder = None;
+                s.placeholder = None;
+            });
+            poke_pipe();
+        }
         if enabled && cam.is_none() && !failed_for {
+            // before the camera: Windows may ask at once
+            if !format_started {
+                format_started = true;
+                std::thread::Builder::new().name("webcam-format".into()).spawn(format_server).ok();
+            }
             match dll::start(camera_name()) {
                 Ok(c) => {
                     crate::log!("Webcam \"{}\" created", camera_name());
@@ -812,12 +937,13 @@ fn current_frame(s: &mut St) -> Arc<Vec<u8>> {
     }
     let (status, detail) = placeholder_text(&s.tablet, !s.cameras.is_empty());
     let key = format!("{status}\n{detail}");
+    let format = s.format;
     if let Some((k, f)) = &s.placeholder {
         if *k == key {
             return f.clone();
         }
     }
-    let f = Arc::new(render_placeholder(status, detail));
+    let f = Arc::new(render_placeholder(status, detail, format));
     s.placeholder = Some((key, f.clone()));
     f
 }
@@ -892,68 +1018,103 @@ fn placeholder_text(t: &TabletCam, other_cameras: bool) -> (&'static str, &'stat
     }
 }
 
+/// A pipe that only the camera service can read; Err = the error of Windows.
 #[cfg(windows)]
-fn pipe_server() {
-    use std::ffi::c_void;
+fn open_pipe(name: &str, size: usize) -> Result<windows_sys::Win32::Foundation::HANDLE, u32> {
     use std::ptr::null_mut;
-    use windows_sys::Win32::Foundation::{
-        CloseHandle, GetLastError, LocalFree, ERROR_ACCESS_DENIED, ERROR_PIPE_CONNECTED,
-        INVALID_HANDLE_VALUE,
-    };
+    use windows_sys::Win32::Foundation::{GetLastError, LocalFree, INVALID_HANDLE_VALUE};
     use windows_sys::Win32::Security::Authorization::{
         ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
     };
     use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
-    use windows_sys::Win32::Storage::FileSystem::{
-        WriteFile, FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_OUTBOUND,
-    };
+    use windows_sys::Win32::Storage::FileSystem::{FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_OUTBOUND};
     use windows_sys::Win32::System::Pipes::{
-        ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PIPE_REJECT_REMOTE_CLIENTS,
-        PIPE_TYPE_BYTE, PIPE_WAIT,
+        CreateNamedPipeW, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT,
     };
-
     let sddl = crate::win::wide(PIPE_SDDL);
-    let mut sd: *mut c_void = null_mut();
-    if unsafe {
-        ConvertStringSecurityDescriptorToSecurityDescriptorW(
-            sddl.as_ptr(),
-            SDDL_REVISION_1,
-            &mut sd,
-            null_mut(),
-        )
-    } == 0
-    {
-        crate::log!("Webcam: bad security descriptor");
-        return;
+    let name = crate::win::wide(name);
+    unsafe {
+        let mut sd = null_mut();
+        if ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.as_ptr(), SDDL_REVISION_1, &mut sd, null_mut()) == 0 {
+            return Err(GetLastError());
+        }
+        let sa = SECURITY_ATTRIBUTES {
+            nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: sd,
+            bInheritHandle: 0,
+        };
+        let pipe = CreateNamedPipeW(
+            name.as_ptr(),
+            PIPE_ACCESS_OUTBOUND | FILE_FLAG_FIRST_PIPE_INSTANCE,
+            PIPE_TYPE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
+            1,
+            size as u32,
+            0,
+            0,
+            &sa,
+        );
+        let e = GetLastError();
+        LocalFree(sd as _);
+        if pipe == INVALID_HANDLE_VALUE { Err(e) } else { Ok(pipe) }
     }
-    let sa = SECURITY_ATTRIBUTES {
-        nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
-        lpSecurityDescriptor: sd,
-        bInheritHandle: 0,
+}
+
+/// Tells the DLL what to offer to the programs. Apart from the pipe of the pictures: being
+/// connected there means that a program is using the camera.
+#[cfg(windows)]
+fn format_server() {
+    use std::ptr::null_mut;
+    use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_PIPE_CONNECTED};
+    use windows_sys::Win32::Storage::FileSystem::{FlushFileBuffers, WriteFile};
+    use windows_sys::Win32::System::Pipes::{ConnectNamedPipe, DisconnectNamedPipe};
+    let mut told = false;
+    while !crate::state::shutdown() {
+        let pipe = match open_pipe(FORMAT_PIPE, 64) {
+            Ok(p) => p,
+            Err(e) => {
+                if !std::mem::replace(&mut told, true) {
+                    crate::log!("Webcam: pipe for the format cannot be created (error {e})");
+                }
+                std::thread::sleep(Duration::from_secs(2));
+                continue;
+            }
+        };
+        unsafe {
+            if ConnectNamedPipe(pipe, null_mut()) != 0 || GetLastError() == ERROR_PIPE_CONNECTED {
+                let f = Format::wanted();
+                let m = f.message(f.fps);
+                let mut n = 0u32;
+                WriteFile(pipe, m.as_ptr(), m.len() as u32, &mut n, null_mut());
+                FlushFileBuffers(pipe); // until it is read
+            }
+            DisconnectNamedPipe(pipe);
+            CloseHandle(pipe);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn format_server() {}
+
+#[cfg(windows)]
+fn pipe_server() {
+    use std::ptr::null_mut;
+    use windows_sys::Win32::Foundation::{
+        CloseHandle, GetLastError, ERROR_ACCESS_DENIED, ERROR_PIPE_CONNECTED,
     };
-    let name = crate::win::wide(PIPE_NAME);
-    let head = header();
+    use windows_sys::Win32::Storage::FileSystem::WriteFile;
+    use windows_sys::Win32::System::Pipes::{ConnectNamedPipe, DisconnectNamedPipe};
+
     let mut warned = false;
     while !crate::state::shutdown() {
-        let enabled = with(|s| s.enabled && s.created);
+        let (enabled, format) = with(|s| (s.enabled && s.created, s.format));
         if !enabled {
             std::thread::sleep(Duration::from_millis(300));
             continue;
         }
-        let pipe = unsafe {
-            CreateNamedPipeW(
-                name.as_ptr(),
-                PIPE_ACCESS_OUTBOUND | FILE_FLAG_FIRST_PIPE_INSTANCE,
-                PIPE_TYPE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
-                1,
-                (FRAME_LEN + 4096) as u32,
-                0,
-                0,
-                &sa,
-            )
-        };
-        if pipe == INVALID_HANDLE_VALUE {
-            let e = unsafe { GetLastError() };
+        let pipe = match open_pipe(PIPE_NAME, format.frame_len() + 4096) {
+            Ok(p) => p,
+            Err(e) => {
             if !warned {
                 warned = true;
                 crate::log!("Webcam: pipe in use or cannot be created (error {e})");
@@ -971,11 +1132,13 @@ fn pipe_server() {
             }
             std::thread::sleep(Duration::from_secs(2));
             continue;
-        }
+            }
+        };
+        let head = format.header();
         warned = false;
         let connected = unsafe { ConnectNamedPipe(pipe, null_mut()) } != 0
             || unsafe { GetLastError() } == ERROR_PIPE_CONNECTED;
-        if connected && with(|s| s.enabled && s.created) && !crate::state::shutdown() {
+        if connected && with(|s| s.enabled && s.created && s.format == format) && !crate::state::shutdown() {
             crate::log!("Webcam: a program uses the camera");
             // Tablet-Kamera läuft evtl. noch (App hat kurz neu verbunden) → gleich dekodieren
             let running = with(|s| {
@@ -998,10 +1161,10 @@ fn pipe_server() {
                     let (mut g, _) = shared()
                         .cv
                         .wait_timeout_while(g, Duration::from_millis(200), |s| {
-                            s.seq == sent && s.enabled
+                            s.seq == sent && s.enabled && s.format == format
                         })
                         .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    if !g.enabled || crate::state::shutdown() {
+                    if !g.enabled || g.format != format || crate::state::shutdown() {
                         break;
                     }
                     sent = g.seq;
@@ -1029,7 +1192,6 @@ fn pipe_server() {
             CloseHandle(pipe);
         }
     }
-    unsafe { LocalFree(sd as _) };
 }
 
 #[cfg(not(windows))]
@@ -1049,6 +1211,10 @@ static LOGO: &[u8] = include_bytes!("../assets/logo-128.bgra");
 static FONT_BOLD: &[u8] = include_bytes!("../assets/USBCDGrotesk-Bold.ttf");
 static FONT_MEDIUM: &[u8] = include_bytes!("../assets/USBCDGrotesk-Medium.ttf");
 static FONT_REGULAR: &[u8] = include_bytes!("../assets/USBCDGrotesk-Regular.ttf");
+
+/// It is drawn in this size and then scaled to the one of the webcam.
+const WIDTH: u32 = 1280;
+const HEIGHT: u32 = 720;
 
 /// Abstände (Pixel bei 1280×720)
 const GAP_LOGO: i32 = 34;
@@ -1105,12 +1271,41 @@ fn background(top: i32) -> Vec<u8> {
 }
 
 /// Hinweisbild als NV12.
-fn render_placeholder(status: &str, detail: &str) -> Vec<u8> {
+fn render_placeholder(status: &str, detail: &str, f: Format) -> Vec<u8> {
     let lines: Vec<&str> = detail.lines().filter(|l| !l.is_empty()).collect();
     let top = layout_top(lines.len());
     let mut bgra = background(top);
     draw_text(&mut bgra, top, status, &lines);
-    bgra_to_nv12(&bgra, WIDTH as usize, HEIGHT as usize)
+    let (w, h) = (f.width as usize, f.height as usize);
+    if (f.width, f.height) != (WIDTH, HEIGHT) {
+        bgra = scaled(&bgra, (WIDTH as usize, HEIGHT as usize), (w, h));
+    }
+    bgra_to_nv12(&bgra, w, h)
+}
+
+/// Smooth enlarging and reducing of a BGRA picture.
+fn scaled(src: &[u8], (sw, sh): (usize, usize), (w, h): (usize, usize)) -> Vec<u8> {
+    let mut out = vec![0u8; w * h * 4];
+    // where a pixel of the new picture lies in the old one: left neighbour and 1/256 beyond it
+    let at = |i: usize, new: usize, old: usize| {
+        let p = ((i * 2 + 1) * old * 128 / new).saturating_sub(128);
+        ((p >> 8).min(old - 1), (p & 255) as u32)
+    };
+    for y in 0..h {
+        let (y0, fy) = at(y, h, sh);
+        let y1 = (y0 + 1).min(sh - 1);
+        for x in 0..w {
+            let (x0, fx) = at(x, w, sw);
+            let x1 = (x0 + 1).min(sw - 1);
+            for c in 0..4 {
+                let p = |x: usize, y: usize| src[(y * sw + x) * 4 + c] as u32;
+                let top = p(x0, y0) * (256 - fx) + p(x1, y0) * fx;
+                let bottom = p(x0, y1) * (256 - fx) + p(x1, y1) * fx;
+                out[(y * w + x) * 4 + c] = ((top * (256 - fy) + bottom * fy) >> 16) as u8;
+            }
+        }
+    }
+    out
 }
 
 #[cfg(windows)]
@@ -1263,6 +1458,8 @@ pub fn bgra_to_nv12(bgra: &[u8], w: usize, h: usize) -> Vec<u8> {
 mod tests {
     use super::*;
 
+    const HD: Format = Format { width: 1280, height: 720, fps: 30 };
+
     #[test]
     fn nv12_colors() {
         // Weiß → Y 235, Grau neutral (U/V 128)
@@ -1279,7 +1476,11 @@ mod tests {
 
     #[test]
     fn placeholder_size() {
-        assert_eq!(render_placeholder("a", "b").len(), FRAME_LEN);
+        for f in [HD, Format { width: 848, height: 480, fps: 30 }, Format { width: 1920, height: 1080, fps: 60 }] {
+            assert_eq!(render_placeholder("a", "b", f).len(), f.frame_len());
+        }
+        let grey = vec![77u8; 8 * 4 * 4];
+        assert_eq!(scaled(&grey, (8, 4), (12, 6)), vec![77u8; 12 * 6 * 4]);
         assert_eq!(LOGO.len(), LOGO_SIZE * LOGO_SIZE * 4);
         // Inhalt passt mit zwei Hinweiszeilen ins Bild
         assert!(layout_top(2) > 40);
@@ -1287,12 +1488,22 @@ mod tests {
 
     #[test]
     fn filters() {
-        assert!(filter(0).starts_with("scale="));
-        assert!(filter(90).starts_with("transpose=clock,"));
-        assert!(filter(180).starts_with("hflip,vflip,"));
-        assert!(filter(270).starts_with("transpose=cclock,"));
-        let a = decoder_args(0);
-        assert_eq!(a.last().map(String::as_str), Some("pipe:1"));
+        let of = |r| filter(r, HD, false, false);
+        assert!(of(0).starts_with("scale=w=1280:h=720:force_original_aspect_ratio=decrease") && of(0).contains("pad=1280:720"));
+        assert!(of(90).starts_with("transpose=clock,"));
+        assert!(of(180).starts_with("hflip,vflip,"));
+        assert!(of(270).starts_with("transpose=cclock,"));
+        let f = filter(90, HD, true, true);
+        assert!(f.starts_with("transpose=clock,hflip,scale=") && f.contains("=increase:") && f.contains("crop=1280:720") && !f.contains("pad="));
+        assert_eq!(decoder_args(of(0)).last().map(String::as_str), Some("pipe:1"));
+    }
+
+    #[test]
+    fn data_rates() {
+        assert_eq!(HD.bitrate(Quality::Normal), 3_456_000);
+        assert_eq!(HD.bitrate(Quality::High), 6_912_000);
+        assert_eq!(Format { width: 1920, height: 1080, fps: 60 }.bitrate(Quality::Max), 40_000_000);
+        assert_eq!(Format { width: 848, height: 480, fps: 15 }.bitrate(Quality::Low), 700_000);
     }
 
     fn cam(id: &str, front: bool, mm: Option<u32>) -> CamChoice {
@@ -1300,7 +1511,16 @@ mod tests {
             id: id.into(),
             front,
             mm,
+            fps: [0; 3],
+            zoom: 100,
+            light: false,
         }
+    }
+
+    #[test]
+    fn camera_abilities() {
+        let c = parse_cameras(br#"{"cameras":[{"id":"0","facing":"back","fps":{"480":60,"720":60,"1080":30},"zoom":800,"light":true}]}"#).unwrap();
+        assert_eq!((c[0].fps, c[0].zoom, c[0].light), ([60, 60, 30], 800, true));
     }
 
     #[test]
@@ -1369,11 +1589,11 @@ mod tests {
 
     #[test]
     fn header_layout() {
-        let h = header();
+        let h = HD.header();
         assert_eq!(&h[..4], b"UCAM");
         assert_eq!(
             u32::from_le_bytes([h[12], h[13], h[14], h[15]]) as usize,
-            FRAME_LEN
+            1280 * 720 * 3 / 2
         );
     }
 }

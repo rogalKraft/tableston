@@ -53,7 +53,7 @@ pub fn state() -> Value {
 
 /// The button.
 pub fn request() -> Result<()> {
-    if crate::session::active_serial().is_none() {
+    if crate::session::active_serial().is_none() || !crate::config::current().monitor {
         bail!("{}", tr("Erst das Tablet als Monitor verbinden.", "Connect the tablet as a monitor first."));
     }
     with(|s| {
@@ -100,6 +100,19 @@ pub fn quality(name: &str) -> Option<(u32, bool)> {
         "max" => (0, true),
         _ => return None,
     })
+}
+
+/// The sizes Windows offers, and the largest one the tablet decodes: when that is below its own
+/// resolution, the usual picture is sent in it (session.rs) and Windows does not know it.
+fn sizes(steps: &[Step], offered: &[(u32, u32)]) -> Vec<(u32, u32)> {
+    let mut v = offered.to_vec();
+    if let Some(top) = steps.iter().filter(|s| s.hw).map(|s| (s.width, s.height)).max_by_key(|s| s.0 as u64 * s.1 as u64) {
+        if !v.contains(&top) {
+            v.push(top);
+        }
+    }
+    v.sort_by_key(|s| std::cmp::Reverse(s.0 as u64 * s.1 as u64));
+    v
 }
 
 /// Every size Windows offers for the tablet, in both codecs by the graphics chip and in H.264 by
@@ -166,7 +179,7 @@ fn as_good(better: &Value, base: &Value) -> bool {
 
 /// "Use it": the proposal becomes the setting.
 pub fn apply() -> Result<()> {
-    let b = with(|s| s.report.as_ref().filter(|_| !s.running).map(|r| r["best"].clone())).unwrap_or(Value::Null);
+    let (b, tablet) = with(|s| s.report.as_ref().filter(|_| !s.running).map(|r| (r["best"].clone(), r["tablet"].clone()))).unwrap_or_default();
     let (mbps, max) = b["quality"].as_str().and_then(quality).context("no proposal")?;
     let software = b["encoder"] == encoder_name(Encoder::Software);
     let hevc = b["codec"] == "hevc";
@@ -181,7 +194,12 @@ pub fn apply() -> Result<()> {
         }
         (c.bitrate_mbps, c.quality_max) = (mbps, max);
     });
-    let size = (b["width"].as_u64().unwrap_or(0) as u32, b["height"].as_u64().unwrap_or(0) as u32);
+    let of = |v: &Value| (v["width"].as_u64().unwrap_or(0) as u32, v["height"].as_u64().unwrap_or(0) as u32);
+    let full = of(&tablet);
+    let mut size = of(&b);
+    if full.0 > 0 && !crate::vdd::offered_modes(full.0, full.1, 60).iter().any(|m| (m.0, m.1) == size) {
+        size = full; // Windows keeps the resolution of the tablet, the picture is made smaller for it
+    }
     if let Some(d) = crate::display::find_virtual_display(&crate::config::current().display_match) {
         let now = crate::display::mode_of(&d.device_name);
         if size.0 > 0 && !crate::display::mirrored(&d) && now.is_some_and(|(w, h, _)| (w, h) != size) {
@@ -212,7 +230,8 @@ pub fn run(cfg: &Config, hello: &Hello, now: &StreamParams, vd: &crate::display:
     };
     // everything the tablet can do, whatever is set now
     let steps = crate::session::plan(&Config::default(), hello, Encoder::Nvenc);
-    let sizes: Vec<_> = crate::vdd::offered_modes(hello.width, hello.height, now.fps).iter().map(|m| (m.0, m.1)).collect();
+    let modes = crate::vdd::offered_modes(hello.width, hello.height, now.fps);
+    let sizes = sizes(&steps, &modes.iter().map(|m| (m.0, m.1)).collect::<Vec<_>>());
     let mut list = cases(&steps, &sizes, encoder);
     crate::log!("Test: {} runs", list.len());
     with(|s| s.of = list.len() + 3); // two more qualities and the touches
@@ -553,6 +572,17 @@ mod tests {
         // a tablet that decodes only H.264, and only up to 2048
         assert_eq!(list(&[step("avc", true, 2048)], Encoder::Nvenc), ["NVENC avc 2048", "x264 avc 2048", "NVENC avc 1280", "x264 avc 1280"]);
         assert!(list(&[], Encoder::Qsv).is_empty());
+    }
+
+    /// realme RMX3511: a screen of 2408x1080, a decoder up to 1920
+    #[test]
+    fn tests_the_size_that_is_in_use() {
+        let steps = [Step { height: 864, ..step("hevc", true, 1920) }, Step { height: 688, ..step("hevc", true, 1528) }];
+        let s = sizes(&steps, &[(2408, 1080), (1204, 540)]);
+        assert_eq!(s, [(2408, 1080), (1920, 864), (1204, 540)]);
+        assert_eq!(cases(&steps, &s, Encoder::Software).len(), 0);
+        assert_eq!(cases(&steps, &s, Encoder::Nvenc).iter().map(|c| c.width).collect::<Vec<_>>(), [1920, 1204]);
+        assert_eq!(sizes(&steps, &[(1920, 864)]), [(1920, 864)]);
     }
 
     fn run_of(encoder: &str, codec: &str, width: u32, shown: f64, max: f64, cpu: u32) -> Value {
