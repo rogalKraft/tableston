@@ -32,7 +32,7 @@ import kotlin.concurrent.thread
  *   C – управление: строки ping, start <token>, mode <режим>, theme <цвета>, lang <ru|en>, keyboard; отсюда уходят app <номер сборки> <устройство>, version <версия>, mode <режим>, pong, ok, pair, panel <номер>, host <номер>, run <команда>, key <Ctrl…> <клавиша> <символ>
  *   V, A – картинка и звук: передаются локальному StreamServer
  *   P – ответ на panel <номер>: труба от WebView к PhoneBox на ПК
- *   R – ответ на voice <номер>: длина (4 байта) и запись WAV; потом строка said или unsaid
+ *   R – ответ на voice <номер> и hear <номер> (без печати на ПК): длина (4 байта) и запись WAV; потом строка said или unsaid
  *   U – новая версия приложения: длина (4 байта) и APK; второй байт 1 – принято (см. Updater)
  * Ключ приходит только через ".Connect", который может открыть лишь adb-shell.
  */
@@ -113,14 +113,14 @@ object Bridge {
 
     class NoText(val reason: String) : Exception(reason)
 
-    /** Распознаёт запись на ПК и печатает там текст; ошибка – [NoText] с причиной. Не вызывать в UI-потоке. */
-    fun transcribe(wav: ByteArray): Result<String> {
+    /** Распознаёт запись на ПК и, если [typed], печатает там текст; ошибка – [NoText] с причиной. Не вызывать в UI-потоке. */
+    fun transcribe(wav: ByteArray, typed: Boolean = true): Result<String> {
         val id = nextId.getAndIncrement()
         val answer = java.util.concurrent.SynchronousQueue<String>()
         recordings[id] = wav
         answers[id] = answer
         try {
-            if (control?.send("voice $id") != true) return Result.failure(NoText("no-pc"))
+            if (control?.send("${if (typed) "voice" else "hear"} $id") != true) return Result.failure(NoText("no-pc"))
             val a = answer.poll(70, java.util.concurrent.TimeUnit.SECONDS) ?: return Result.failure(NoText(""))
             return if (a.startsWith("+")) Result.success(a.drop(1)) else Result.failure(NoText(a.drop(1)))
         } finally {
@@ -128,6 +128,12 @@ object Bridge {
             answers.remove(id)
         }
     }
+
+    /** Что страница панели показывает службе на ПК; так же считает link.rs */
+    fun panelKey(): String = panelKeyOf(prefs.getString("key", "").orEmpty())
+
+    fun panelKeyOf(key: String): String =
+        MessageDigest.getInstance("SHA-256").digest("tableston-panel:$key".toByteArray()).joinToString("") { "%02x".format(it) }
 
     fun takeKey(intent: Intent?) {
         if (intent?.component?.className?.endsWith(".Connect") != true) return

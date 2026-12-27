@@ -500,6 +500,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         // im Hintergrund sperrt Android die Kamera – sauber beenden
         camera?.setForeground(false)
         shell.voice.stop()
+        shell.quiet()
         letGo()
         if (wifiLock.isHeld) wifiLock.release()
         super.onStop()

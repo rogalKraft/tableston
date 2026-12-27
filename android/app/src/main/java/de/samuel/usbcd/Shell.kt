@@ -47,7 +47,7 @@ class Shell(private val activity: Activity, private val root: FrameLayout, priva
     private var mode = Mode.entries.firstOrNull { it.name == prefs.getString("mode", null) } ?: Mode.BOTH
 
     private val panel = WebView(activity)
-    private val device = Device(activity) { i -> root.post { open(i) } }
+    private val device = Device(activity, { js -> root.post { panel.evaluateJavascript(js, null) } }) { i -> root.post { open(i) } }
     /** The page has got the functions of the tablet; it then has no pairing screen of its own */
     private var native = prefs.getBoolean("native", false)
     private val panelNote = label(18f, Look.text).apply { gravity = Gravity.CENTER }
@@ -331,7 +331,7 @@ class Shell(private val activity: Activity, private val root: FrameLayout, priva
                 if (sha != null && sha == prefs.getString("pin", null) && samePanel(e.url)) h.proceed() else h.cancel()
             }
 
-            override fun shouldInterceptRequest(v: WebView, r: WebResourceRequest): WebResourceResponse? = device.icon(r)
+            override fun shouldInterceptRequest(v: WebView, r: WebResourceRequest): WebResourceResponse? = device.icon(r) ?: device.fromPc(r)
 
             override fun onPageStarted(v: WebView, url: String?, icon: android.graphics.Bitmap?) {
                 panelFailed = false
@@ -419,6 +419,9 @@ class Shell(private val activity: Activity, private val root: FrameLayout, priva
         panelNote.visibility = View.VISIBLE
     }
 
+    /** Приложение уходит с экрана */
+    fun quiet() = device.quiet()
+
     fun release() {
         root.removeCallbacks(retry)
         root.removeCallbacks(pair)
@@ -426,6 +429,7 @@ class Shell(private val activity: Activity, private val root: FrameLayout, priva
         Bridge.onMode = null
         Bridge.onKeyboard = null
         Look.onChange = null
+        device.close()
         panel.destroy()
     }
 

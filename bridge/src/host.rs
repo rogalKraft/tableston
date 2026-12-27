@@ -88,6 +88,18 @@ async fn serve(mut s: TcpStream, rx: watch::Receiver<Facts>) -> Result<()> {
     let (head, size) = tokio::time::timeout(Duration::from_secs(5), head(&s)).await.context("no request")??;
     let target = head.lines().next().and_then(|l| l.split(' ').nth(1)).unwrap_or("").to_string();
     let (path, query) = target.split_once('?').unwrap_or((&target, ""));
+    if let Some(what) = path.strip_prefix("/panel") {
+        // the page of the panel itself, through Device.kt; widgets do not know this key
+        let key = head.lines().find_map(|l| l.split_once(':').filter(|(k, _)| k.eq_ignore_ascii_case("x-tableston-key"))).map_or("", |(_, v)| v.trim());
+        let Some(own) = crate::link::panel_key().filter(|k| k == key) else {
+            return answer(&mut s, "403 Forbidden", "{}").await;
+        };
+        let (method, what, query) = (head.split(' ').next().unwrap_or("").to_string(), what.to_string(), query.to_string());
+        return match tokio::task::spawn_blocking(move || crate::apps::answer(&method, &what, &query, &own)).await? {
+            Ok((status, kind, body)) => reply(&mut s, status, kind, &body).await,
+            Err(e) => answer(&mut s, "400 Bad Request", &json!({ "error": format!("{e:#}") }).to_string()).await,
+        };
+    }
     let (key, rest) = query.split_once('&').unwrap_or((query, ""));
     let widget = key.strip_prefix("t=").and_then(find);
     let Some(widget) = widget else {

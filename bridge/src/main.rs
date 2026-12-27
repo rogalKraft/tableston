@@ -6,6 +6,7 @@
 //! - anything else: behaves like adb. Tableston is pointed here through `adb_path`. Calls for the
 //!   Wi-Fi tablet are answered by the bridge, all others go to the real adb.
 mod actions;
+mod apps;
 mod builder;
 mod cursor;
 mod dictation;

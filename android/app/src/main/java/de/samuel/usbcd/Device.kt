@@ -1,7 +1,7 @@
 package de.samuel.usbcd
 
+import android.app.Activity
 import android.app.AlarmManager
-import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.Bitmap
@@ -10,6 +10,8 @@ import android.net.Uri
 import android.os.BatteryManager
 import android.provider.AlarmClock
 import android.provider.Settings
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import android.text.format.DateFormat
 import android.webkit.JavascriptInterface
 import android.webkit.WebResourceRequest
@@ -18,6 +20,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
 import java.security.MessageDigest
 import java.security.SecureRandom
 import kotlin.concurrent.thread
@@ -30,7 +34,7 @@ import kotlin.concurrent.thread
  * Every frame of the page sees this object, also the frames of widgets by other people. So each
  * call has to carry [key], which only the page of the panel itself is told (Shell).
  */
-class Device(private val context: Context, private val open: (Intent) -> Unit) {
+class Device(private val context: Activity, private val script: (String) -> Unit, private val open: (Intent) -> Unit) {
     val key: String = ByteArray(16).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
 
     private class App(val id: String, val name: String, val version: String, val pkg: String, val activity: String)
@@ -91,6 +95,120 @@ class Device(private val context: Context, private val open: (Intent) -> Unit) {
         return true
     }
 
+    // --- Speaking and listening ---
+
+    private val ear = Ear(context) { kind, text, id -> script("window.onAndroidSpeech&&onAndroidSpeech('$kind',${JSONObject.quote(text)},$id)") }
+
+    @JavascriptInterface
+    fun canListen(k: String?): Boolean = ours(k)
+
+    /** The PC knows its language itself (Hex), and always works without a service in the internet. */
+    @JavascriptInterface
+    fun listen(k: String?, language: String?, offline: Boolean): Int = if (ours(k)) ear.listen() else 0
+
+    @JavascriptInterface
+    fun stopListening(k: String?, id: Int) {
+        if (ours(k)) ear.stop(id)
+    }
+
+    @JavascriptInterface
+    fun cancelListening(k: String?, id: Int) {
+        if (ours(k)) ear.cancel(id)
+    }
+
+    private var speaker: TextToSpeech? = null
+
+    @JavascriptInterface
+    fun speakHaVoice(k: String?, text: String?, language: String?): Boolean {
+        if (!ours(k) || text.isNullOrBlank()) return false
+        context.runOnUiThread { speak(text.take(TextToSpeech.getMaxSpeechInputLength()), language.orEmpty()) }
+        return true
+    }
+
+    @JavascriptInterface
+    fun stopHaVoice(k: String?) {
+        if (ours(k)) context.runOnUiThread { speaker?.stop(); said(false) }
+    }
+
+    private fun said(active: Boolean) = script("window.onHaVoiceSpeechChanged&&onHaVoiceSpeechChanged($active)")
+
+    private fun speak(text: String, language: String) {
+        speaker?.let { return say(it, text, language) }
+        // the first time it has to get ready
+        speaker = TextToSpeech(context) { status ->
+            val s = speaker
+            if (status == TextToSpeech.SUCCESS && s != null) context.runOnUiThread { say(s, text, language) } else said(false)
+        }
+    }
+
+    private fun say(s: TextToSpeech, text: String, language: String) {
+        val wanted = if (language.isEmpty()) context.resources.configuration.locales[0] else java.util.Locale.forLanguageTag(language)
+        s.setLanguage(wanted)
+        s.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+            override fun onStart(id: String?) = said(true)
+            override fun onDone(id: String?) = said(false)
+
+            @Deprecated("Deprecated in Java")
+            override fun onError(id: String?) = said(false)
+        })
+        if (s.speak(text, TextToSpeech.QUEUE_FLUSH, null, "ha") != TextToSpeech.SUCCESS) said(false)
+    }
+
+    /** The app leaves the screen: nobody may be listened to any more. */
+    fun quiet() {
+        ear.cancelAll()
+        speaker?.stop()
+    }
+
+    fun close() {
+        quiet()
+        speaker?.shutdown()
+        speaker = null
+    }
+
+    // --- Music of the tablet ---
+
+    private val players = Players(context)
+
+    @JavascriptInterface
+    fun phoneQueue(k: String?): String = if (ours(k)) players.queue() else "null"
+
+    @JavascriptInterface
+    fun phoneQueuePlay(k: String?, id: String?): Boolean = ours(k) && players.play(id)
+
+    /** Where the user allows it, see [PlayerAccess] */
+    @JavascriptInterface
+    fun openPhoneMedia(k: String?) {
+        if (ours(k)) open(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+    }
+
+    // --- What PhoneBox cannot do on Windows: our bridge on the PC answers instead (bridge/src/apps.rs) ---
+
+    /** Runs on a thread of the WebView, not on the UI thread. */
+    fun fromPc(r: WebResourceRequest): WebResourceResponse? {
+        val path = r.url.path ?: return null
+        if (path !in FROM_PC) return null
+        // pictures come without the header; their ids cannot be guessed
+        val asked = r.requestHeaders.keys.any { it.equals("X-PhoneBox-Panel", true) }
+        if (!asked && path != "/agent/api/apps/icon") return empty(403, "Forbidden")
+        return try {
+            val query = r.url.encodedQuery?.let { "?$it" }.orEmpty()
+            val c = URL("http://127.0.0.1:8768/panel${path.removePrefix("/agent/api")}$query").openConnection() as HttpURLConnection
+            c.requestMethod = if (r.method == "POST") "POST" else "GET"
+            c.connectTimeout = 5000
+            c.readTimeout = 15000
+            c.setRequestProperty("X-Tableston-Key", Bridge.panelKey())
+            val code = c.responseCode
+            val body = (if (code < 400) c.inputStream else c.errorStream)?.use { it.readBytes() } ?: ByteArray(0)
+            val kind = c.contentType?.substringBefore(';') ?: "text/plain"
+            WebResourceResponse(kind, if (kind == "application/json") "utf-8" else null, code, c.responseMessage.ifEmpty { "Answer" }, mapOf("Cache-Control" to "no-store"), ByteArrayInputStream(body))
+        } catch (_: Exception) {
+            empty(502, "No PC")
+        }
+    }
+
+    private fun empty(code: Int, why: String) = WebResourceResponse("text/plain", null, code, why, emptyMap(), ByteArrayInputStream(ByteArray(0)))
+
     private fun find(k: String?, id: String?) = if (ours(k)) apps?.firstOrNull { it.id == id } else null
 
     private fun read(): List<App> {
@@ -117,7 +235,7 @@ class Device(private val context: Context, private val open: (Intent) -> Unit) {
                 null // removed just now
             }
         }
-        if (png == null) return WebResourceResponse("text/plain", null, 404, "Not Found", emptyMap(), ByteArrayInputStream(ByteArray(0)))
+        if (png == null) return empty(404, "Not Found")
         return WebResourceResponse("image/png", null, 200, "OK", mapOf("Cache-Control" to "max-age=86400"), ByteArrayInputStream(png))
     }
 
@@ -131,6 +249,7 @@ class Device(private val context: Context, private val open: (Intent) -> Unit) {
 
     companion object {
         private const val ICONS = "/phoneicons/"
+        private val FROM_PC = setOf("/agent/api/apps", "/agent/api/apps/icon", "/agent/api/apps/open")
         private const val SIZE = 144
 
         fun appId(pkg: String, activity: String): String =

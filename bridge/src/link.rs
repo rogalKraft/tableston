@@ -72,6 +72,16 @@ pub fn tablet() -> serde_json::Value {
     })
 }
 
+/// What the page of the panel shows to host.rs. Both sides make it from the shared key (Bridge.kt).
+pub fn panel_key() -> Option<String> {
+    let key = lock(&SHARED.get()?.cfg).key.clone();
+    Some(panel_key_of(&key))
+}
+
+fn panel_key_of(key: &str) -> String {
+    hex(&Sha256::digest(format!("tableston-panel:{key}")))
+}
+
 /// Tells the tablet something, if it is there.
 pub fn send(line: String) {
     if let Some(l) = SHARED.get().and_then(|sh| lock(&sh.link).as_ref().map(|l| l.tx.clone())) {
@@ -608,10 +618,12 @@ async fn control(sh: &Arc<Shared>, via: Via, addr: SocketAddr) -> Result<()> {
                     let (maker, model, name) = (next(), next(), next());
                     describe(sh, code.parse().ok(), maker, model, name)?;
                     sh.version.notify_waiters();
-                } else if let Some(id) = line.strip_prefix("voice ").and_then(|s| s.parse::<u32>().ok()) {
+                } else if let Some((what, id)) = line.split_once(' ').and_then(|(w, s)| Some((w, s.parse::<u32>().ok()?))).filter(|(w, _)| matches!(*w, "voice" | "hear")) {
+                    // hear: a block of the panel wants the text for itself
+                    let typed = what == "voice";
                     let (sh, tx) = (sh.clone(), lock(&sh.link).as_ref().map(|l| l.tx.clone()));
                     tokio::spawn(async move {
-                        let answer = match dictation(&sh, addr, id).await {
+                        let answer = match dictation(&sh, addr, id, typed).await {
                             Ok(text) => format!("said {id} {text}"),
                             Err(e) => {
                                 log(&format!("dictation: {e:#}"));
@@ -685,8 +697,8 @@ async fn update(sh: &Shared, path: &str) -> Result<()> {
     Ok(())
 }
 
-/// Fetches a recording from the tablet, lets Hex read it and types the result.
-async fn dictation(sh: &Shared, addr: SocketAddr, id: u32) -> Result<String> {
+/// Fetches a recording from the tablet, lets Hex read it and types the result if wanted.
+async fn dictation(sh: &Shared, addr: SocketAddr, id: u32, typed: bool) -> Result<String> {
     let mut s = dial(sh, addr, b'R', id).await?;
     let wav = timeout(Duration::from_secs(20), async {
         let n = s.read_u32().await? as usize;
@@ -700,7 +712,7 @@ async fn dictation(sh: &Shared, addr: SocketAddr, id: u32) -> Result<String> {
     .await
     .context("recording did not arrive")??;
     let text = crate::voice::transcribe(&wav).await?;
-    if !text.is_empty() {
+    if typed && !text.is_empty() {
         let typed = format!("{text} ");
         tokio::task::spawn_blocking(move || crate::voice::type_text(&typed)).await??;
     }
@@ -804,5 +816,14 @@ impl rustls::client::danger::ServerCertVerifier for Pinned {
 
     fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
         self.provider.signature_verification_algorithms.supported_schemes()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// The same value as in DeviceTest.kt
+    #[test]
+    fn both_sides_make_the_same_key() {
+        assert_eq!(super::panel_key_of("00ff"), "3c29907131dcb5968a4e47856d7b8dffc11265e880beedd0518fcd2336f5a2af");
     }
 }

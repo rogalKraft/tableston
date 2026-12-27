@@ -13,6 +13,7 @@
     <string name="voice_cancel">Cancel</string>
     <string name="voice_thinking">Recognising…</string>
     <string name="voice_empty">Nothing was heard</string>
+    <string name="player_access">Tableston: music queue</string>
     <string name="voice_failed">The PC could not recognise it</string>
     <string name="voice_no_engine">Turn dictation on at the PC: Tableston → Dictation</string>
     <string name="voice_no_model">The PC has no speech model yet: Tableston → Dictation</string>

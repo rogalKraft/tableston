@@ -11,6 +11,7 @@
     <string name="voice_cancel">Отмена</string>
     <string name="voice_thinking">Распознаю…</string>
     <string name="voice_empty">Ничего не расслышал</string>
+    <string name="player_access">Tableston: очередь музыки</string>
     <string name="voice_failed">Не удалось распознать на ПК</string>
     <string name="voice_no_engine">Включите диктовку на ПК: Tableston → «Диктовка»</string>
     <string name="voice_no_model">На ПК ещё не загружена модель: Tableston → «Диктовка»</string>
