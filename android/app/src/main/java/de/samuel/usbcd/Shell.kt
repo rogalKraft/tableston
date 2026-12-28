@@ -60,7 +60,7 @@ class Shell(private val activity: Activity, private val root: FrameLayout, priva
     private val panel = WebView(activity)
     private val device = Device(activity, { js -> root.post { panel.evaluateJavascript(js, null) } }) { i -> root.post { open(i) } }
     /** The page has got the functions of the tablet; it then has no pairing screen of its own */
-    private var native = prefs.getBoolean("native", false)
+    private var native = prefs.getBoolean("native", true)
     private val panelNote = label(18f, Look.text).apply { gravity = Gravity.CENTER }
     private val panelBox = FrameLayout(activity).apply { setBackgroundColor(Look.back) }
     private val phone = Fit.isPhone(activity)
@@ -407,11 +407,12 @@ class Shell(private val activity: Activity, private val root: FrameLayout, priva
             }
 
             override fun onPageFinished(v: WebView, url: String?) {
-                if (!panelFailed) panelNote.visibility = View.GONE
                 tellKey()
+                if (panelFailed) return
+                // the note goes when the panel has let us in (see pair)
                 pairChecks = 0
                 root.removeCallbacks(pair)
-                root.postDelayed(pair, 1500)
+                root.post(pair)
             }
         }
         Bridge.onPanelCode = { code -> root.post { enterCode(code) } }
@@ -448,21 +449,37 @@ class Shell(private val activity: Activity, private val root: FrameLayout, priva
     }
 
     // --- PhoneBox пускает новую панель только по одноразовому коду. Его выдаёт ПК по нашему
-    // --- соединению, поэтому вводить ничего не нужно.
+    // --- соединению, и панель отдаёт его сама: экран PhoneBox с полем для кода не показывается.
     private var pairChecks = 0
+    private var refused = 0
     private val pair: Runnable = object : Runnable {
         override fun run() {
             panel.evaluateJavascript(SESSION) { said ->
-                when (said.trim('"')) {
-                    "code" -> Bridge.askPanelCode()
-                    // paired: from now on with the functions of the tablet
-                    "in" -> if (!native) reload(true)
-                    // the PC has forgotten us: the pairing screen only comes without them
-                    "out" -> if (native) reload(false)
+                val answer = said.trim('"').split('|')
+                var next = 400L
+                when (answer[0]) {
+                    "in" -> {
+                        pairChecks = 0
+                        refused = 0
+                        next = 60_000L // вход могли отозвать
+                        // paired: from now on with the functions of the tablet
+                        if (!native) reload(true) else if (!panelFailed) panelNote.visibility = View.GONE
+                    }
+                    "out" -> {
+                        answer.getOrNull(1)?.let { Bridge.report("panel pairing refused: $it") }
+                        note(if (++refused > 6) R.string.panel_refused else R.string.panel_linking)
+                        Bridge.askPanelCode()
+                        next = 2500L
+                    }
+                    // no answer yet; a page that never gives one is better than none
+                    else -> if (++pairChecks > 25) {
+                        next = 5000L
+                        if (!panelFailed) panelNote.visibility = View.GONE
+                    }
                 }
+                root.removeCallbacks(this)
+                root.postDelayed(this, next)
             }
-            // сразу после запуска ПК может быть ещё не на связи; позже вход могли отозвать
-            root.postDelayed(this, if (++pairChecks < 10) 5000L else 60_000L)
         }
     }
 
@@ -481,8 +498,9 @@ class Shell(private val activity: Activity, private val root: FrameLayout, priva
     private fun enterCode(code: String) {
         if (!code.matches(Regex("[A-Za-z0-9-]{4,16}"))) return
         panel.evaluateJavascript(
-            "(()=>{const f=document.querySelector('#browserPair form');if(!f||!f.bpCode)return;" +
-                "f.bpCode.value='$code';f.bpName.value='Tableston';f.requestSubmit()})()", null,
+            "fetch('/agent/api/pair/browser',{method:'POST',cache:'no-store',credentials:'same-origin'," +
+                "headers:{'Content-Type':'application/json','X-PhoneBox-Panel':'1'},body:JSON.stringify({code:'$code',name:'Tableston'})})" +
+                ".then(r=>{if(r.ok)location.reload();else window.__tablestonNo=r.status}).catch(()=>{window.__tablestonNo='no answer'});0", null,
         )
     }
 
@@ -548,12 +566,12 @@ class Shell(private val activity: Activity, private val root: FrameLayout, priva
         private const val TAG = "Tableston"
 
         /**
-         * Does the panel let us in? The answer to the question of the last round: "in", "out",
-         * or "code" when its pairing screen is open.
+         * Does the panel let us in? The answer to the question of the last round: "in" or "out",
+         * with the reason when the last code was refused; empty while there is none or it is old.
          */
-        private const val SESSION = "(()=>{if(document.getElementById('browserPair'))return 'code';" +
-            "const was=window.__tablestonIn||'';" +
+        private const val SESSION = "(()=>{const fresh=Date.now()-(window.__tablestonAt||0)<5000;const was=(fresh&&window.__tablestonIn||'')+(window.__tablestonNo?'|'+window.__tablestonNo:'');" +
+            "window.__tablestonNo='';" +
             "fetch('/agent/api/browser/session',{cache:'no-store',credentials:'same-origin',headers:{'X-PhoneBox-Panel':'1'}})" +
-            ".then(r=>{window.__tablestonIn=r.ok?'in':r.status===401?'out':''}).catch(()=>{window.__tablestonIn=''});return was})()"
+            ".then(r=>{window.__tablestonIn=r.ok?'in':r.status===401?'out':'';window.__tablestonAt=Date.now()}).catch(()=>{window.__tablestonIn=''});return was})()"
     }
 }

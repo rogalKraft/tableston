@@ -26,6 +26,8 @@
     <string name="make_home">Home screen</string>
     <string name="close">Close</string>
     <string name="panel_offline">The panel is waiting for the PC…</string>
+    <string name="panel_linking">Connecting the panel…</string>
+    <string name="panel_refused">The panel does not let the tablet in. Quit Tableston on the PC and start it again.</string>
     <string name="panel_setup">The panel is not linked to a PC yet</string>
     <string name="waiting">Waiting for the PC</string>
     <string name="waiting_detail">The picture appears by itself as soon as the PC connects.</string>

@@ -24,6 +24,8 @@
     <string name="make_home">Домашний экран</string>
     <string name="close">Закрыть</string>
     <string name="panel_offline">Панель ждёт компьютер…</string>
+    <string name="panel_linking">Подключаю панель…</string>
+    <string name="panel_refused">Панель не пускает планшет. Закройте Tableston на ПК и откройте снова.</string>
     <string name="panel_setup">Панель ещё не привязана к компьютеру</string>
 
     <string name="waiting">Жду компьютер</string>

@@ -301,19 +301,20 @@ async fn install(sh: &Shared, apk: &str) -> Result<()> {
     } else {
         update(sh, apk).await?;
     }
-    let newer = || async {
-        loop {
-            // created before the look, so that no message falls in between
-            let told = sh.version.notified();
-            if lock(&sh.cfg).version_code > old {
-                break;
-            }
+    // true: the new version is there; false: the tablet has come back with the old one
+    let back = || async {
+        // created before the look, so that no message falls in between
+        let told = sh.version.notified();
+        if lock(&sh.cfg).version_code <= old {
             told.await;
         }
+        lock(&sh.cfg).version_code > old
     };
+    let newer = || async { while !back().await {} };
     // Android 11 and Play Protect want the user to agree on the tablet. Older apps lose the
-    // question when they are not in front, so it is sent once more.
-    if timeout(Duration::from_secs(120), newer()).await.is_ok() {
+    // question when they are not in front, and often the first try only starts the app anew: so it
+    // is sent once more, at once when that has happened.
+    if timeout(Duration::from_secs(120), back()).await == Ok(true) {
         return Ok(());
     }
     if !cable(sh) {
