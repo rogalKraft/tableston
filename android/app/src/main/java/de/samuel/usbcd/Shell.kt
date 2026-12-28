@@ -127,7 +127,9 @@ class Shell(private val activity: Activity, private val root: FrameLayout, priva
         loadPanel()
         Look.onChange = { root.post { restyle() } }
         Bridge.onKeyboard = { root.post { showKeyboard(keyboard.view.visibility != View.VISIBLE) } }
-        Bridge.onPc = { pc -> root.post { changePc(pc) } }
+        // at once when it comes from an intent: takeConfig right after it must not be undone
+        Bridge.onPc = { if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) changePc() else root.post { changePc() } }
+        Bridge.onPanel = { root.post { knowPanel() } }
         Bridge.reportMode(mode.name)
         Bridge.onMode = { name -> Mode.entries.firstOrNull { it.name == name }?.let { root.post { setMode(it) } } }
     }
@@ -401,7 +403,7 @@ class Shell(private val activity: Activity, private val root: FrameLayout, priva
                 panelFailed = true
                 note(R.string.panel_offline)
                 root.removeCallbacks(retry)
-                root.postDelayed(retry, 5000)
+                root.postDelayed(retry, 2000)
             }
 
             override fun onPageFinished(v: WebView, url: String?) {
@@ -424,12 +426,14 @@ class Shell(private val activity: Activity, private val root: FrameLayout, priva
      * Панель другого ПК живёт по тому же адресу планшета: у неё другой сертификат и свой сеанс.
      * Сеанс прежнего ПК откладывается, чтобы не входить заново.
      */
-    private fun changePc(pc: Pc) {
+    private fun changePc() {
         val cookies = CookieManager.getInstance()
         val url = prefs.getString("url", null)
         val old = Bridge.pcs().firstOrNull { it.pin.isNotEmpty() && it.pin == prefs.getString("pin", null) }
         if (url != null && old != null) Bridge.change(old) { it.copy(cookies = cookies.getCookie(url).orEmpty()) }
         cookies.removeAllCookies {
+            // read only now: address and certificate may have come in meanwhile
+            val pc = Bridge.chosenPc() ?: return@removeAllCookies
             val to = pc.url.ifEmpty { url ?: return@removeAllCookies }
             pc.cookies.split("; ").filter { it.contains('=') }.forEach { cookies.setCookie(to, "$it; Path=/; Secure; HttpOnly") }
             cookies.flush()
@@ -485,6 +489,17 @@ class Shell(private val activity: Activity, private val root: FrameLayout, priva
         return u.scheme == own.scheme && u.authority == own.authority
     }
 
+    /** The chosen PC has told what its panel looks like. */
+    private fun knowPanel() {
+        val pc = Bridge.chosenPc()?.takeIf { it.pin.isNotEmpty() && it.url.isNotEmpty() } ?: return
+        val same = pc.pin == prefs.getString("pin", null) && pc.url == prefs.getString("url", null)
+        if (same && !panelFailed) return
+        prefs.edit().putString("url", pc.url).putString("pin", pc.pin).apply()
+        if (!same) panel.clearSslPreferences()
+        root.removeCallbacks(retry)
+        loadPanel()
+    }
+
     private fun loadPanel() {
         val url = prefs.getString("url", null)
         if (url == null) note(R.string.panel_setup) else panel.loadUrl(url)
@@ -503,6 +518,7 @@ class Shell(private val activity: Activity, private val root: FrameLayout, priva
         root.removeCallbacks(pair)
         Bridge.onPanelCode = null
         Bridge.onPc = null
+        Bridge.onPanel = null
         Bridge.onMode = null
         Bridge.onKeyboard = null
         Look.onChange = null

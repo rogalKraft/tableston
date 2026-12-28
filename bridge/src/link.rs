@@ -340,10 +340,13 @@ async fn panel_pin(port: u16) -> Result<String> {
 }
 
 /// Remembers the panel's certificate. true = it is another one than the tablet knows.
-async fn learn_panel(sh: &Shared) -> bool {
+async fn learn_panel(sh: &Shared, tries: u32) -> bool {
     let port = lock(&sh.cfg).panel_port;
-    // right after the first start PhoneBox may still be busy
-    for _ in 0..10 {
+    // right after the first start PhoneBox may still be busy, on a slow PC for long
+    for i in 0..tries {
+        if i > 0 {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
         if let Ok(p) = panel_pin(port).await {
             let mut c = lock(&sh.cfg);
             if c.panel_pin == p {
@@ -353,7 +356,6 @@ async fn learn_panel(sh: &Shared) -> bool {
             let _ = c.save();
             return true;
         }
-        tokio::time::sleep(Duration::from_secs(1)).await;
     }
     false
 }
@@ -534,7 +536,7 @@ async fn usb(sh: &Arc<Shared>, provisioned: &mut Option<Instant>) -> Result<()> 
             sh.trouble.store(true, SeqCst); // it did not help the last time
         }
         *provisioned = Some(Instant::now());
-        learn_panel(sh).await;
+        learn_panel(sh, 1).await; // not known yet: control() tells it later
         hand_over(sh).await?;
         sh.relearn.store(true, SeqCst);
         log("key handed to the tablet over the cable");
@@ -567,6 +569,11 @@ async fn wifi(sh: &Arc<Shared>) -> Result<()> {
         Err(_) => Err(anyhow::anyhow!("address unknown")),
     };
     let Err(e) = first else { return Ok(()) };
+    if e.to_string().contains("another PC") {
+        // found, only not ours at the moment: no search, and soon again
+        tokio::time::sleep(Duration::from_millis(700)).await;
+        return Err(e);
+    }
     let found = search().await.with_context(|| format!("{e:#}"))?;
     if found.ip().to_string() == ip {
         return Err(e);
@@ -602,11 +609,19 @@ async fn control(sh: &Arc<Shared>, via: Via, addr: SocketAddr) -> Result<()> {
     send(crate::theme::line());
     send(crate::language::line());
     send(format!("pc {}", std::env::var("COMPUTERNAME").unwrap_or_default()));
-    if via == Via::Usb {
+    {
         let sh = sh.clone();
         tokio::spawn(async move {
-            if learn_panel(&sh).await && hand_over(&sh).await.is_ok() {
-                log("the panel's new certificate handed to the tablet");
+            let new = learn_panel(&sh, 60).await;
+            let pin = lock(&sh.cfg).panel_pin.clone();
+            if pin.len() == 64 {
+                send(format!("panel {pin}"));
+            } else {
+                log("the panel does not answer");
+            }
+            // apps before 1028 do not know this line
+            if new && via == Via::Usb && lock(&sh.cfg).version_code < 1028 {
+                let _ = hand_over(&sh).await;
             }
         });
     }

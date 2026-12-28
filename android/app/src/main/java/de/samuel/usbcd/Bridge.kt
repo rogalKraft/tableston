@@ -29,7 +29,7 @@ import kotlin.concurrent.thread
  *
  * ПК всегда звонит сам: TLS на порт [PORT], сертификат планшета ПК запомнил по кабелю.
  * Каждое соединение начинается с ключа (32 байта), типа и номера; ответ – байт 1.
- *   C – управление: строки ping, start <token>, mode <режим>, theme <цвета>, lang <ru|en>, pc <имя>, keyboard; отсюда уходят app <номер сборки> <устройство>, kind <phone|tablet>, version <версия>, mode <режим>, pong, ok, pair, panel <номер>, host <номер>, run <команда>, key <Ctrl…> <клавиша> <символ>
+ *   C – управление: строки ping, start <token>, mode <режим>, theme <цвета>, lang <ru|en>, pc <имя>, panel <отпечаток сертификата панели>, keyboard; отсюда уходят app <номер сборки> <устройство>, kind <phone|tablet>, version <версия>, mode <режим>, pong, ok, pair, panel <номер>, host <номер>, run <команда>, key <Ctrl…> <клавиша> <символ>
  *   V, A – картинка и звук: передаются локальному StreamServer
  *   P – ответ на panel <номер>: труба от WebView к PhoneBox на ПК
  *   R – ответ на voice <номер> и hear <номер> (без печати на ПК): длина (4 байта) и запись WAV; потом строка said или unsaid
@@ -150,12 +150,18 @@ object Bridge {
     /** Выбран другой ПК: Shell берёт адрес его панели и сеанс в ней */
     @Volatile var onPc: ((Pc) -> Unit)? = null
 
+    /** ПК назвал отпечаток своей панели */
+    @Volatile var onPanel: (() -> Unit)? = null
+    private const val PANEL_URL = "https://127.0.0.1:$PANEL_PORT/panel/"
+
     private val chosen get() = prefs.getString("key", null)
 
     /** Все известные; от версий, знавших один ПК, остался только ключ */
     fun pcs(): List<Pc> = Pc.read(prefs.getString("pcs", "").orEmpty()).ifEmpty { listOfNotNull(chosen?.let { Pc(it) }) }
 
     fun isChosen(pc: Pc) = pc.key == chosen
+
+    fun chosenPc() = pcs().firstOrNull { isChosen(it) }
 
     @Synchronized
     private fun change(key: String, how: (Pc) -> Pc) {
@@ -348,6 +354,10 @@ object Bridge {
                     line == "ping" -> c.send("pong")
                     line.startsWith("voice ") -> onVoice?.invoke(line.drop(6))
                     line.startsWith("pc ") -> changeChosen { it.copy(name = line.drop(3).take(40)) }
+                    line.startsWith("panel ") -> line.drop(6).takeIf { it.length == 64 }?.let { pin ->
+                        changeChosen { it.copy(url = PANEL_URL, pin = pin.lowercase()) }
+                        onPanel?.invoke()
+                    }
                     line.startsWith("code ") -> onPanelCode?.invoke(line.drop(5))
                     line == "keyboard" -> onKeyboard?.invoke()
                     line.startsWith("theme ") -> Look.take(line.drop(6))
