@@ -16,9 +16,25 @@ import java.io.InputStream
 object Updater {
     private const val TAG = "Tableston"
 
+    /** The question of Android that nobody has seen yet. */
+    private var question: Intent? = null
+
+    /**
+     * Android drops the question without a word when the app is not in front (display off, another
+     * app). So it is kept, and MainActivity asks for it whenever it comes to the front.
+     */
+    @Synchronized fun ask(activity: android.app.Activity) {
+        val q = question ?: return
+        question = null
+        runCatching { activity.startActivity(q) }.onFailure { Bridge.report("update: the question cannot be shown: $it") }
+    }
+
+    @Synchronized private fun keep(q: Intent?) { question = q }
+
     /** Принимает APK ровно в [size] байт и отдаёт его системе; ошибка – исключение. */
     fun install(context: Context, inp: InputStream, size: Long) {
         val installer = context.packageManager.packageInstaller
+        keep(null)
         // прежние попытки, которые так и ждут ответа, мешают новой
         installer.mySessions.forEach { runCatching { installer.abandonSession(it.sessionId) } }
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
@@ -59,7 +75,9 @@ object Updater {
             val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
             if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
                 @Suppress("DEPRECATION")
-                intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)?.let { context.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                keep(intent.getParcelableExtra(Intent.EXTRA_INTENT))
+                Bridge.report("update: Android wants a yes on the tablet")
+                MainActivity.askForUpdate()
             } else if (status != PackageInstaller.STATUS_SUCCESS) {
                 val why = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: "код $status"
                 Log.w(TAG, "update: $why")

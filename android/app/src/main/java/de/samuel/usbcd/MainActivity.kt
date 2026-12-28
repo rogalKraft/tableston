@@ -612,6 +612,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         applyWindowSettings()
         hideSystemBars()
         dnd.onResume()
+        Updater.ask(this)
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -673,5 +674,10 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         private var live: MainActivity? = null
         private const val TAG = "Tableston"
         private const val REQ_CAMERA = 7
+
+        /** In front: right away, otherwise onResume does it. */
+        fun askForUpdate() {
+            live?.let { it.runOnUiThread { if (it.inFront && !it.isDestroyed) Updater.ask(it) } }
+        }
     }
 }

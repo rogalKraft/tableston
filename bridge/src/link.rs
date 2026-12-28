@@ -298,7 +298,7 @@ async fn install(sh: &Shared, apk: &str) -> Result<()> {
     } else {
         update(sh, apk).await?;
     }
-    let newer = async {
+    let newer = || async {
         loop {
             // created before the look, so that no message falls in between
             let told = sh.version.notified();
@@ -308,8 +308,18 @@ async fn install(sh: &Shared, apk: &str) -> Result<()> {
             told.await;
         }
     };
-    // Android 11 and Play Protect want the user to agree on the tablet
-    timeout(Duration::from_secs(240), newer).await.context("the tablet did not come back with the new version")
+    // Android 11 and Play Protect want the user to agree on the tablet. Older apps lose the
+    // question when they are not in front, so it is sent once more.
+    if timeout(Duration::from_secs(120), newer()).await.is_ok() {
+        return Ok(());
+    }
+    if !cable(sh) {
+        log("update: no answer, sending it again");
+        if let Err(e) = update(sh, apk).await {
+            log(&format!("update: {e:#}"));
+        }
+    }
+    timeout(Duration::from_secs(120), newer()).await.context("the tablet did not come back with the new version")
 }
 
 /// SHA-256 of the certificate PhoneBox shows on its local HTTPS port; the tablet pins it.
