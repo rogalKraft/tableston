@@ -61,6 +61,7 @@ fn answer(r: &Value) -> Result<Value> {
         "sound" => crate::audio::choose_output(&config::current(), v == "tablet")?,
         "console" => crate::remote::hand_over()?,
         "test" => crate::bench::request()?,
+        "test-load" => crate::load::request(v == "game")?,
         "test-apply" => crate::bench::apply()?,
         "device" => {
             let serial = r["key"].as_str().filter(|s| crate::notify::valid_serial(s)).context("serial")?;
@@ -100,6 +101,7 @@ fn current() -> Value {
         "shown": crate::video::tablet_totals().map(|t| json!({ "frames": t.shown, "decoded": t.decoded, "decode_ns": t.decode_ns, "round_trip_us": crate::video::LAST_RTT_US.load(std::sync::atomic::Ordering::Relaxed) })),
         "remote": crate::remote::away(),
         "test": crate::bench::state(),
+        "load": crate::load::state(),
         "screen": crate::display::find_virtual_display(&c.display_match).map(|d| if crate::display::mirrored(&d) { "clone" } else { "extend" }),
         "sound": crate::audio::output_is_tablet(&c).map(|t| if t { "tablet" } else { "pc" }),
         "pending": pending.iter().map(|(serial, name)| json!({ "serial": serial, "name": name })).collect::<Vec<_>>(),

@@ -501,9 +501,10 @@ pub enum StreamEnd {
     Hidden,
 }
 
-/// Nobody looks at the picture: nothing to capture. The test needs it in any case.
+/// Nobody looks at the picture: nothing to capture. The test needs it in any case, and the
+/// measurement of the load wants it now one way, now the other.
 fn hidden(p: &StreamParams) -> bool {
-    !p.probe && !crate::session::LINK.visible() && !crate::bench::running()
+    !p.probe && !crate::load::wanted_picture().unwrap_or_else(|| crate::session::LINK.visible() || crate::bench::running())
 }
 
 /// Startet ffmpeg und schickt jedes fertige Bild an das Tablet. Kehrt mit
@@ -512,6 +513,7 @@ pub fn stream(cfg: &Config, p: &StreamParams, sock: &mut TcpStream) -> Result<St
     if hidden(p) {
         return Ok(StreamEnd::Hidden);
     }
+    crate::load::stream_is(p);
     let (mut child, rx) = start_ffmpeg(cfg, p)?;
 
     let mut splitter = AnnexBSplitter::new(p.codec);

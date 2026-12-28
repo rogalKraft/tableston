@@ -20,6 +20,7 @@ mod helper;
 mod i18n;
 mod input;
 mod ladder;
+mod load;
 mod log;
 mod nal;
 mod pcinfo;

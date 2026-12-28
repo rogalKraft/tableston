@@ -618,7 +618,7 @@ fn run_inner(cfg: &Config, adb: &Adb, serial: &str, launch: bool) -> Result<()> 
             StreamEnd::Restart => live.restart(&ctx, &mut sock)?,
             StreamEnd::Hidden => {
                 crate::log!("The tablet does not show the picture, capture stopped");
-                if video::no_picture(&mut sock, || LINK.visible())? {
+                if video::no_picture(&mut sock, || crate::load::wanted_picture().unwrap_or_else(|| LINK.visible()))? {
                     crate::log!("The picture is wanted again");
                     let now = display::hmonitor_for(&ctx.vd.device_name);
                     live.params.hmonitor = now.unwrap_or(live.params.hmonitor);

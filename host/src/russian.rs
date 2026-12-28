@@ -20,6 +20,8 @@ const TEXTS: &[(&str, &str)] = &[
     ("About Tableston …", "О программе …"),
     ("About Tableston", "О программе Tableston"),
     ("Quit Tableston", "Закрыть Tableston"),
+    ("Another test is running.", "Уже идёт другая проверка."),
+    ("Connect the tablet first.", "Сначала подключите планшет."),
     // --- обновления ---
     ("Tableston update available", "Вышло обновление Tableston"),
     ("Version {v} is available (installed: {i}).", "Версия {v}, у вас {i}."),

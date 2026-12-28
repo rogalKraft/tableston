@@ -4,7 +4,7 @@ import type { PageProps } from './pages';
 import { Card, Row } from './parts';
 import { t } from './text';
 
-const ISSUES = 'https://github.com/rogalKraft/tableston/issues/new';
+export const ISSUES = 'https://github.com/rogalKraft/tableston/issues/new';
 const QUALITY: Record<Quality, string> = { low: 'Экономное', auto: 'Обычное', high: 'Высокое', max: 'Максимум' };
 const name = (r: { codec: string; width: number; height: number }) => `${r.codec === 'hevc' ? 'HEVC' : 'H.264'} ${r.width}×${r.height}`;
 const delay = (r: Run) => (r.round_trip_ms === undefined || r.decode_ms === undefined ? undefined : r.round_trip_ms / 2 + r.decode_ms);
@@ -30,7 +30,7 @@ export function TestCard({ state, host, act }: PageProps) {
   const { running, step, of, error, report } = host.test;
   const [copied, setCopied] = useState(false);
   const [applied, setApplied] = useState(false);
-  const ready = host.connected && host.settings.monitor;
+  const ready = host.connected && host.settings.monitor && !host.load.running;
   const start = (label: string) => (
     <button type="button" disabled={!ready} onClick={() => { setCopied(false); setApplied(false); void act('test'); }}>{t(label)}</button>
   );
@@ -40,7 +40,7 @@ export function TestCard({ state, host, act }: PageProps) {
     <Card title={t('Проверка связки ПК и планшета')} note={t('Две-три минуты планшет показывает тестовую картинку, а Tableston пробует все кодеки, размеры и качество и предлагает лучшее. Результат остаётся на этом ПК, пока вы сами его не отправите.')}>
       {error && <p className="error" role="alert">{error}</p>}
       {running ? <p className="status" role="status"><b>{t('Идёт проверка')}{of > 0 && ` ${step}/${of}`}.</b> {t('Не трогайте планшет, картинка вернётся сама.')}</p>
-        : !report && <Row label={ready ? '' : t(host.connected ? 'Проверяется картинка монитора. Включите его в разделе «Планшет».' : 'Сначала подключите планшет.')}>{start('Начать проверку')}</Row>}
+        : !report && <Row label={ready ? '' : t(host.load.running ? 'Уже идёт другая проверка.' : host.connected ? 'Проверяется картинка монитора. Включите его в разделе «Планшет».' : 'Сначала подключите планшет.')}>{start('Начать проверку')}</Row>}
       {report && !running && (
         <>
           {report.best && (

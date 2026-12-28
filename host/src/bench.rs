@@ -53,6 +53,9 @@ pub fn state() -> Value {
 
 /// The button.
 pub fn request() -> Result<()> {
+    if crate::load::running() {
+        bail!("{}", tr("Es läuft schon ein Test.", "Another test is running."));
+    }
     if crate::session::active_serial().is_none() || !crate::config::current().monitor {
         bail!("{}", tr("Erst das Tablet als Monitor verbinden.", "Connect the tablet as a monitor first."));
     }
@@ -527,7 +530,7 @@ fn live(cfg: &Config, p: &StreamParams, gen: u32, sock: &mut TcpStream, v: &mut 
 }
 
 /// Idle and all time of the processors so far.
-fn cpu_times() -> (u64, u64) {
+pub fn cpu_times() -> (u64, u64) {
     use windows_sys::Win32::Foundation::FILETIME;
     use windows_sys::Win32::System::Threading::GetSystemTimes;
     let mut t: [FILETIME; 3] = unsafe { std::mem::zeroed() };
@@ -538,12 +541,12 @@ fn cpu_times() -> (u64, u64) {
 }
 
 /// Percent.
-fn load(a: (u64, u64), b: (u64, u64)) -> u64 {
+pub fn load(a: (u64, u64), b: (u64, u64)) -> u64 {
     let (idle, all) = (b.0.saturating_sub(a.0), b.1.saturating_sub(a.1));
     (all.saturating_sub(idle) * 100).checked_div(all).unwrap_or(0)
 }
 
-fn windows_build() -> String {
+pub fn windows_build() -> String {
     use windows_sys::Win32::System::Registry::{RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ};
     let key = crate::win::wide(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion");
     let val = crate::win::wide("CurrentBuildNumber");
