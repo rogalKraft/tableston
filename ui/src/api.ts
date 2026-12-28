@@ -59,18 +59,22 @@ export interface Report {
   presses?: { median: number; min: number; max: number; count: number; of: number };
 }
 
+export type LoadKind = 'plain' | 'game' | 'scene' | '';
+
 export interface LoadRun {
-  situation: 'as-is' | 'still' | 'moving' | 'no-picture' | 'off' | 'again';
+  situation: 'as-is' | 'still' | 'moving' | 'no-picture' | 'copy' | 'off' | 'again';
+  /** our own scene: what holds it back, or that it is in a window */
+  scene?: 'graphics' | 'window' | 'processor';
   /** percent: `pc` of all cores, `ours` and `others` of one core */
   pc: number; ours: number; mb: number; others: { name: string; cpu: number }[];
   /** null: could not be read */
   encode: number | null; gpu: number | null; gpu_all: number | null; frames: number | null; round_trip_ms: number | null;
-  /** of the game, from RivaTuner */
-  fps: number | null;
+  /** of the game, from RivaTuner, or of our scene; `low`: of the slowest hundredth */
+  fps: number | null; low?: number;
 }
 
 export interface LoadReport {
-  version: string; windows: string; game: boolean; copy: boolean;
+  version: string; windows: string; kind: LoadKind; copy: boolean;
   pc: Report['pc'];
   /** how the picture was sent */
   stream: string;
@@ -78,7 +82,7 @@ export interface LoadReport {
 }
 
 export interface Host {
-  load: { running: boolean; game: boolean; step: number; of: number; error: string; report: LoadReport | null };
+  load: { running: boolean; kind: LoadKind; step: number; of: number; error: string; report: LoadReport | null };
   test: { running: boolean; step: number; of: number; error: string; report: Report | null };
   version: string;
   /** a newer one that is out */

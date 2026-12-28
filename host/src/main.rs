@@ -30,6 +30,7 @@ mod press;
 mod proto;
 mod remote;
 mod russian;
+mod scene;
 mod services;
 mod session;
 mod state;
@@ -64,6 +65,7 @@ fn admin_log(name: &str) {
 fn admin_command(args: &[String]) -> bool {
     let first = args.first().map(String::as_str);
     match first {
+        Some(scene::ARG) => std::process::exit(scene::main(&args[1..])),
         Some("--service") => {
             admin_log("helper.log");
             std::process::exit(helper::run_service());

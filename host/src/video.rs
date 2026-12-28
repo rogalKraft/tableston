@@ -80,6 +80,7 @@ crate::text_choice!(CodecSetting {
     Avc = "avc",
 });
 
+#[derive(Clone)]
 pub struct StreamParams {
     pub hmonitor: u64,
     pub width: u32,

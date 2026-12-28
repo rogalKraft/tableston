@@ -61,7 +61,7 @@ fn answer(r: &Value) -> Result<Value> {
         "sound" => crate::audio::choose_output(&config::current(), v == "tablet")?,
         "console" => crate::remote::hand_over()?,
         "test" => crate::bench::request()?,
-        "test-load" => crate::load::request(v == "game")?,
+        "test-load" => crate::load::request(v.as_str().unwrap_or(""))?,
         "test-apply" => crate::bench::apply()?,
         "device" => {
             let serial = r["key"].as_str().filter(|s| crate::notify::valid_serial(s)).context("serial")?;

@@ -1,5 +1,5 @@
-//! What Tableston costs this PC (window, "Program"): processor, graphics and, with RivaTuner
-//! Statistics Server, the frames of a game. It is measured in a few situations, the last of them
+//! What Tableston costs this PC (window, "Program"): processor, graphics and the frames of a
+//! game: of the one that runs, with RivaTuner Statistics Server, or of our own scene (scene.rs). It is measured in a few situations, the last of them
 //! with the tablet switched off, and compared. The result stays on this PC (load.json).
 //!
 //! It runs beside the usual session and only asks it for a situation: `wanted_picture()` for the
@@ -7,10 +7,11 @@
 //! Measuring with Tableston closed needs somebody outside: tools/load.ps1.
 
 use crate::i18n::tr;
+use crate::scene::{Kind, Scene};
 use crate::state;
 use crate::video;
 use crate::win::wide;
-use anyhow::{bail, Result};
+use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, AtomicU8, AtomicUsize, Ordering};
@@ -28,7 +29,7 @@ const RECONNECT: Duration = Duration::from_secs(60);
 #[derive(Default)]
 struct State {
     running: bool,
-    game: bool,
+    kind: &'static str,
     step: usize,
     of: usize,
     error: String,
@@ -38,7 +39,7 @@ struct State {
 static STATE: Mutex<Option<State>> = Mutex::new(None);
 /// 0: as the tablet says, 1: send the picture in any case, 2: send none.
 static PICTURE: AtomicU8 = AtomicU8::new(0);
-static STREAM: Mutex<String> = Mutex::new(String::new());
+static STREAM: Mutex<Option<video::StreamParams>> = Mutex::new(None);
 
 fn with<T>(f: impl FnOnce(&mut State) -> T) -> T {
     let mut g = STATE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -47,7 +48,7 @@ fn with<T>(f: impl FnOnce(&mut State) -> T) -> T {
 
 /// For the window.
 pub fn state() -> Value {
-    with(|s| json!({ "running": s.running, "game": s.game, "step": s.step, "of": s.of, "error": s.error, "report": s.report }))
+    with(|s| json!({ "running": s.running, "kind": s.kind, "step": s.step, "of": s.of, "error": s.error, "report": s.report }))
 }
 
 pub fn running() -> bool {
@@ -66,8 +67,16 @@ pub fn wanted_picture() -> Option<bool> {
 /// How the usual picture is sent, for the report.
 pub fn stream_is(p: &video::StreamParams) {
     if let Ok(mut g) = STREAM.lock() {
-        *g = format!("{} by {}, {}x{} @ {}", p.codec.name(), crate::bench::encoder_name(p.encoder), p.width, p.height, p.fps);
+        *g = Some(p.clone());
     }
+}
+
+fn stream() -> Option<video::StreamParams> {
+    STREAM.lock().ok().and_then(|g| g.clone())
+}
+
+fn describe(p: &video::StreamParams) -> String {
+    format!("{} by {}, {}x{} @ {}", p.codec.name(), crate::bench::encoder_name(p.encoder), p.width, p.height, p.fps)
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -76,6 +85,8 @@ enum Situation {
     Still,
     Moving,
     NoPicture,
+    /// besides, the screen of the PC is captured, as when the tablet shows a copy of it
+    Copy,
     Off,
     Again,
 }
@@ -87,6 +98,7 @@ impl Situation {
             Situation::Still => "still",
             Situation::Moving => "moving",
             Situation::NoPicture => "no-picture",
+            Situation::Copy => "copy",
             Situation::Off => "off",
             Situation::Again => "again",
         }
@@ -106,8 +118,25 @@ fn plan(game: bool, monitor: bool, own_screen: bool) -> Vec<Situation> {
     }
 }
 
-/// The buttons.
-pub fn request(game: bool) -> Result<()> {
+/// With our own scene. Off comes in between, so that a PC that gets slower with the heat shows it.
+fn scene_plan(monitor: bool, own_screen: bool) -> Vec<(Kind, Situation)> {
+    use Situation::*;
+    if !monitor {
+        return vec![(Kind::Graphics, AsIs), (Kind::Processor, AsIs), (Kind::Processor, Off), (Kind::Graphics, Off), (Kind::Graphics, Again)];
+    }
+    // a copy already captures the screen the scene is on
+    let busy = if own_screen { Moving } else { Still };
+    let mut v = vec![(Kind::Graphics, Still)];
+    if own_screen {
+        v.extend([(Kind::Graphics, Moving), (Kind::Graphics, Copy)]);
+    }
+    v.extend([(Kind::Window, busy), (Kind::Processor, busy), (Kind::Processor, Off), (Kind::Window, Off), (Kind::Graphics, Off), (Kind::Graphics, Again)]);
+    v
+}
+
+/// The buttons: "plain", "game" or "scene".
+pub fn request(kind: &str) -> Result<()> {
+    let kind = ["plain", "game", "scene"].into_iter().find(|k| *k == kind).context("plain, game or scene")?;
     if crate::bench::running() {
         bail!("{}", tr("Es läuft schon ein Test.", "Another test is running."));
     }
@@ -117,7 +146,7 @@ pub fn request(game: bool) -> Result<()> {
     let new = with(|s| {
         let new = !s.running;
         if new {
-            *s = State { running: true, game, ..State::default() };
+            *s = State { running: true, kind, ..State::default() };
         }
         new
     });
@@ -125,7 +154,7 @@ pub fn request(game: bool) -> Result<()> {
         std::thread::spawn(move || {
             let r = {
                 let _restore = Restore;
-                run(game)
+                if kind == "scene" { run_scene() } else { run(kind == "game") }
             };
             with(|s| {
                 s.running = false;
@@ -151,11 +180,123 @@ impl Drop for Restore {
     }
 }
 
+/// The tablet monitor, and whether it is one of its own (not a copy of the PC screen).
+fn monitor(cfg: &crate::config::Config) -> (Option<crate::display::VirtualDisplay>, bool) {
+    let vd = crate::display::find_virtual_display(&cfg.display_match).filter(|_| cfg.monitor);
+    let own_screen = vd.as_ref().is_some_and(|d| !crate::display::mirrored(d));
+    (vd, own_screen)
+}
+
+/// Brings a situation about; the window ends with what is returned.
+fn arrange(what: Situation, vd: Option<&crate::display::VirtualDisplay>) -> Result<Option<Movement>> {
+    let off = what == Situation::Off;
+    PICTURE.store(
+        match what {
+            Situation::Still | Situation::Moving => 1,
+            Situation::NoPicture => 2,
+            _ => 0,
+        },
+        Ordering::SeqCst,
+    );
+    state::set_paused(off);
+    if !off {
+        connected()?;
+    }
+    Ok(vd.filter(|_| what == Situation::Moving).and_then(crate::display::current_placement).map(Movement::open))
+}
+
+fn still_there(what: Situation) -> Result<()> {
+    if what != Situation::Off && crate::session::active_serial().is_none() {
+        bail!("{}", tr("Die Verbindung zum Tablet ist abgebrochen.", "The connection to the tablet broke off."));
+    }
+    Ok(())
+}
+
+fn report(cfg: &crate::config::Config, kind: &str, copy: bool, runs: Vec<Value>) -> Value {
+    let pc = crate::pcinfo::read(cfg);
+    json!({
+        "version": env!("CARGO_PKG_VERSION"),
+        "windows": crate::bench::windows_build(),
+        "kind": kind,
+        "pc": { "cpu": pc.cpu, "cores": pc.cores, "threads": pc.threads, "ram": pc.ram_gb, "gpus": pc.gpus },
+        "stream": stream().map(|p| describe(&p)).unwrap_or_default(),
+        "copy": copy,
+        "runs": runs,
+    })
+}
+
+fn run_scene() -> Result<Value> {
+    let cfg = crate::config::current();
+    let (vd, own_screen) = monitor(&cfg);
+    let list = scene_plan(vd.is_some(), own_screen);
+    with(|s| s.of = list.len());
+    let mut scene: Option<(Kind, Scene)> = None;
+    // the same work in every situation
+    let mut work: HashMap<&str, u32> = HashMap::new();
+    let mut runs = Vec::new();
+    for (i, &(kind, what)) in list.iter().enumerate() {
+        with(|s| s.step = i + 1);
+        let window = arrange(what, vd.as_ref())?;
+        if scene.as_ref().is_none_or(|s| s.0 != kind) {
+            drop(scene.take());
+            scene = Some((kind, Scene::start(kind, work.get(kind.name()).copied())?));
+        }
+        let (_, s) = scene.as_mut().context("scene")?;
+        let copy = if what == Situation::Copy { stream().and_then(|p| Capture::start(&cfg, &p)) } else { None };
+        wait(SETTLE)?;
+        if what == Situation::Copy && copy.is_none() {
+            continue;
+        }
+        let started = Instant::now();
+        let mut v = measure(window.as_ref(), Some(s.pid()))?;
+        still_there(what)?;
+        if !s.runs() {
+            bail!("{}", tr("Die Testszene wurde beendet.", "The test scene was ended."));
+        }
+        if let Some(n) = s.work() {
+            work.insert(kind.name(), n);
+        }
+        if let Some((fps, low)) = s.since(started) {
+            (v["fps"], v["low"]) = (json!(fps.round()), json!(low.round()));
+        }
+        (v["situation"], v["scene"]) = (what.name().into(), kind.name().into());
+        crate::log!("Load: {v}");
+        runs.push(v);
+    }
+    Ok(report(&cfg, "scene", vd.is_some() && !own_screen, runs))
+}
+
+/// Captures and encodes the main screen like the tablet picture; the result is thrown away.
+struct Capture(std::process::Child);
+
+impl Capture {
+    fn start(cfg: &crate::config::Config, now: &video::StreamParams) -> Option<Self> {
+        use windows_sys::Win32::Foundation::POINT;
+        use windows_sys::Win32::Graphics::Gdi::{MonitorFromPoint, MONITOR_DEFAULTTOPRIMARY};
+        let mut p = now.clone();
+        p.hmonitor = unsafe { MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY) } as u64;
+        p.pixel_exact = false;
+        p.native = false;
+        let mut cmd = crate::process::command(&cfg.ffmpeg_exe);
+        cmd.args(video::ffmpeg_args(cfg, &p)).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null());
+        let mut child = crate::process::spawn_stream(&mut cmd, cfg.stream_priority).ok()?;
+        let mut out = child.stdout.take()?;
+        std::thread::spawn(move || std::io::copy(&mut out, &mut std::io::sink()));
+        Some(Capture(child))
+    }
+}
+
+impl Drop for Capture {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
 fn run(game: bool) -> Result<Value> {
     let cfg = crate::config::current();
-    let vd = crate::display::find_virtual_display(&cfg.display_match);
-    let own_screen = vd.as_ref().is_some_and(|d| !crate::display::mirrored(d));
-    let list = plan(game, cfg.monitor && vd.is_some(), own_screen);
+    let (vd, own_screen) = monitor(&cfg);
+    let list = plan(game, vd.is_some(), own_screen);
     with(|s| s.of = list.len());
     if game {
         wait(TO_THE_GAME)?;
@@ -163,31 +304,13 @@ fn run(game: bool) -> Result<Value> {
     let mut runs = Vec::new();
     for (i, &what) in list.iter().enumerate() {
         with(|s| s.step = i + 1);
-        let off = what == Situation::Off;
-        PICTURE.store(
-            match what {
-                Situation::Still | Situation::Moving => 1,
-                Situation::NoPicture => 2,
-                _ => 0,
-            },
-            Ordering::SeqCst,
-        );
-        state::set_paused(off);
-        if !off {
-            connected()?;
-        }
+        let window = arrange(what, vd.as_ref())?;
         if game {
             beeps(i + 1);
         }
-        let window = match &vd {
-            Some(d) if what == Situation::Moving => crate::display::current_placement(d).map(Movement::open),
-            _ => None,
-        };
         wait(SETTLE)?;
-        let mut v = measure(window.as_ref())?;
-        if !off && crate::session::active_serial().is_none() {
-            bail!("{}", tr("Die Verbindung zum Tablet ist abgebrochen.", "The connection to the tablet broke off."));
-        }
+        let mut v = measure(window.as_ref(), None)?;
+        still_there(what)?;
         v["situation"] = what.name().into();
         crate::log!("Load: {v}");
         runs.push(v);
@@ -195,16 +318,7 @@ fn run(game: bool) -> Result<Value> {
     if game {
         beeps(1);
     }
-    let pc = crate::pcinfo::read(&cfg);
-    Ok(json!({
-        "version": env!("CARGO_PKG_VERSION"),
-        "windows": crate::bench::windows_build(),
-        "game": game,
-        "pc": { "cpu": pc.cpu, "cores": pc.cores, "threads": pc.threads, "ram": pc.ram_gb, "gpus": pc.gpus },
-        "stream": STREAM.lock().map(|g| g.clone()).unwrap_or_default(),
-        "copy": vd.is_some() && !own_screen,
-        "runs": runs,
-    }))
+    Ok(report(&cfg, if game { "game" } else { "plain" }, vd.is_some() && !own_screen, runs))
 }
 
 fn go_on() -> Result<()> {
@@ -323,9 +437,11 @@ fn round(x: f64) -> f64 {
     (x * 10.0).round() / 10.0
 }
 
-fn measure(window: Option<&Movement>) -> Result<Value> {
+/// `scene`: a process of ours that plays a game.
+fn measure(window: Option<&Movement>, scene: Option<u32>) -> Result<Value> {
     let mut gpu = Gpu::open();
-    let before = processes();
+    let list = || processes().into_iter().filter(|p| Some(p.pid) != scene).collect::<Vec<_>>();
+    let before = list();
     let (cpu, totals, start) = (crate::bench::cpu_times(), video::tablet_totals(), Instant::now());
     let window_before = window.map_or(0, Movement::time);
     video::take_round_trips();
@@ -344,7 +460,7 @@ fn measure(window: Option<&Movement>) -> Result<Value> {
     }
     let secs = start.elapsed().as_secs_f64();
     let cpu = crate::bench::load(cpu, crate::bench::cpu_times());
-    let after = processes();
+    let after = list();
     ours.extend(family(&after, std::process::id()));
     let old: HashMap<u32, u64> = before.iter().map(|p| (p.pid, p.time)).collect();
     // percent of one core, comparable between PCs with few and with many
@@ -637,6 +753,17 @@ mod tests {
     }
 
     #[test]
+    fn the_scene_always_has_something_to_compare_with() {
+        for (m, o) in [(true, true), (true, false), (false, false)] {
+            let l = scene_plan(m, o);
+            for (kind, _) in &l {
+                assert!(l.contains(&(*kind, Situation::Off)), "{kind:?}");
+            }
+            assert!(o || !l.iter().any(|x| matches!(x.1, Situation::Moving | Situation::Copy)));
+        }
+    }
+
+    #[test]
     fn who_belongs_to_us() {
         let p = |pid, parent| Process { pid, parent, name: String::new(), time: 0, mb: 0 };
         let all = [p(9, 5), p(1, 0), p(5, 3), p(3, 1), p(7, 1)];
@@ -676,6 +803,6 @@ mod tests {
     #[test]
     #[ignore]
     fn measures() {
-        println!("{:#}", measure(None).unwrap());
+        println!("{:#}", measure(None, None).unwrap());
     }
 }

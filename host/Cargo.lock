@@ -274,7 +274,7 @@ dependencies = [
 
 [[package]]
 name = "tableston-host"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "anyhow",
  "getrandom",
@@ -284,6 +284,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "toml 0.8.23",
+ "windows",
  "windows-sys",
  "windows-targets",
  "winresource",

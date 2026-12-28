@@ -20,6 +20,7 @@ const TEXTS: &[(&str, &str)] = &[
     ("About Tableston …", "О программе …"),
     ("About Tableston", "О программе Tableston"),
     ("Quit Tableston", "Закрыть Tableston"),
+    ("The test scene was ended.", "Тестовую сцену закрыли."),
     ("Another test is running.", "Уже идёт другая проверка."),
     ("Connect the tablet first.", "Сначала подключите планшет."),
     // --- обновления ---
