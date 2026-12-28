@@ -31,7 +31,9 @@ const icon = (name) => { const s = el('span', 'icon'); s.innerHTML = `<svg viewB
 
 let L = TEXT.en, link = null, data = null, tab = 'voice', visible = true, busy = '';
 let chat = null, choosing = false, guild = '', sounds = null, share = null;
-const unfolded = new Map(); // server -> open?, only what the user has touched
+/** server -> open?, only what the user has touched; the page may be loaded anew at any time */
+const unfolded = new Map((() => { try { return JSON.parse(localStorage.getItem('open')) || []; } catch { return []; } })());
+function unfold(id, on) { unfolded.set(id, on); try { localStorage.setItem('open', JSON.stringify([...unfolded])); } catch { /* only until the next load */ } }
 
 function away(title, text) { $('#app').hidden = true; $('#away').hidden = false; $('#away h1').textContent = title; $('#away p').textContent = text; }
 let noteTimer;
@@ -162,22 +164,35 @@ function drawChannels(s) {
   for (const c of s.channels || []) { const id = c.guildId || c.guild || ''; if (!servers.has(id)) servers.set(id, []); servers.get(id).push(c); }
   const open = (id, list) => unfolded.get(id) ?? (servers.size === 1 || list.some((c) => c.id === s.channelId));
   watch([...servers].filter(([id, l]) => open(id, l)).map(([id]) => id));
-  side([s.channels, s.channelId, [...unfolded], busy, data.control, data.joinControl], () => (servers.size ? [...servers].map(([id, list]) => {
+  // who speaks changes all the time and is only a class
+  const still = (s.channels || []).map((c) => (c.people?.length ? { ...c, people: c.people.map(({ speaking, ...m }) => m) } : c));
+  side([still, s.channelId, [...unfolded], busy, data.control, data.joinControl], () => (servers.size ? [...servers].map(([id, list]) => {
     const g = list[0], on = open(id, list), people = list.reduce((n, c) => n + (c.people?.length || c.count || 0), 0);
     const head = el('button', 'server', face('guild', g.guildId, g.guildIcon, g.guild), el('b', null, g.guild || L.other), people ? el('small', null, String(people)) : null, icon('back'));
     head.setAttribute('aria-expanded', String(on));
-    head.onclick = () => { unfolded.set(id, !on); draw(); };
+    head.onclick = () => { unfold(id, !on); draw(); };
     const box = el('div', `block${on ? ' open' : ''}`, head);
     if (on) box.append(...list.map((c) => {
       const here = c.id === s.channelId, n = c.people?.length || c.count || 0;
       const b = el('button', `channel${here ? ' here' : ''}${busy === `join${c.id}` ? ' busy' : ''}`, icon('voice'), el('span', null, c.name), here ? el('small', null, L.now) : n ? el('small', null, String(n)) : null);
       b.disabled = here || !(data.joinControl ?? data.control) || !!busy;
       b.onclick = () => order(`/join?channel=${encodeURIComponent(c.id)}`, `join${c.id}`);
-      return b;
-    }));
+      return c.people?.length ? [b, inside(c.people)] : [b];
+    }).flat());
     return box;
   }) : empty(L.noChannels)));
+  for (const c of s.channels || []) for (const m of c.people || []) for (const e of document.querySelectorAll(`.guest[data-id="${CSS.escape(String(m.id))}"]`)) e.classList.toggle('speaking', !!m.speaking);
 }
+
+/** Who sits in a channel. */
+const inside = (people) => {
+  const box = el('ul', 'inside', ...people.map((m) => {
+    const p = el('li', `guest${m.deafened ? ' deaf' : m.muted ? ' muted' : ''}`, face('user', m.id, m.avatar, m.name, 'little'), el('span', 'who', m.name), m.deafened || m.muted ? icon(m.deafened ? 'earOff' : 'micOff') : null);
+    p.dataset.id = m.id;
+    return p;
+  }));
+  return box;
+};
 
 const time = (ms) => { const d = new Date(ms), day = d.toDateString() === new Date().toDateString() ? '' : d.toLocaleDateString(document.documentElement.lang, { day: 'numeric', month: 'short' }) + ' '; return ms ? day + d.toLocaleTimeString(document.documentElement.lang, { hour: '2-digit', minute: '2-digit' }) : ''; };
 

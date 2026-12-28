@@ -172,6 +172,14 @@ async fn serve(mut s: TcpStream, rx: watch::Receiver<Facts>) -> Result<()> {
     if path == "/discord" && widget.plugins.contains("Discordprovider") {
         let method = head.split(' ').next().unwrap_or("");
         let ask = rest.strip_prefix("p=").and_then(decode).filter(|p| is_discord(method, p));
+        if let Some(ids) = ask.as_deref().and_then(|p| p.strip_prefix("/watch?guilds=")) {
+            let ids = ids.to_string();
+            tokio::spawn(async move {
+                if let Err(e) = crate::discord::name_people(&ids).await {
+                    crate::link::log(&format!("Discord, who is in the channels: {e:#}"));
+                }
+            });
+        }
         let answer = match ask {
             Some(p) => panel(method, &format!("/api/discord{p}"), "X-PhoneBox-Panel: 1\r\n", b"").await,
             None => Err(anyhow::anyhow!("no such request")),

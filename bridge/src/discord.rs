@@ -12,6 +12,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::windows::named_pipe::{ClientOptions, NamedPipeClient};
 
 pub const HELPER: &str = "tableston-discord";
+const BLOCK: &str = "tableston-discord-block";
 const PIPE_BUSY: i32 = 231;
 
 /// For the window. The secret itself never leaves the PC program.
@@ -117,6 +118,43 @@ async fn connect(id: &str, secret: &str) -> Result<()> {
     }).await
 }
 
+/// PhoneBox tells who is in a voice channel only for favourite servers of a Discord block, for the
+/// others just how many. So the servers opened in our widget become favourites of the helper, where
+/// nobody sees them. `ids`: what the widget watches now.
+pub async fn name_people(ids: &str) -> Result<()> {
+    static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _one = ONE.lock().await;
+    for _ in 0..6 {
+        let cfg = tokio::task::spawn_blocking(crate::widget::panel_config).await??;
+        let Some((id, on)) = next_favourite(&cfg, ids) else { return Ok(()) };
+        let (_, body) = crate::host::panel("GET", "/api/config", "X-PhoneBox-Panel: 1\r\n", b"").await?;
+        let now: Value = serde_json::from_slice(&body).context("strange answer")?;
+        let version = now["version"].as_str().filter(|v| v.bytes().all(|b| b.is_ascii_alphanumeric())).context("no version")?;
+        let path = format!("/api/widget/{HELPER}/{BLOCK}/discord-favorite?kind=guild&id={id}&on={on}&version={version}");
+        let (status, _) = crate::host::panel("POST", &path, "X-PhoneBox-Panel: 1\r\n", b"").await?;
+        if status != 200 {
+            bail!("the panel answers {status}");
+        }
+    }
+    Ok(())
+}
+
+/// Discord is asked for every channel of a favourite again and again: only the servers opened last.
+const FAVOURITES: usize = 8;
+
+/// The next change: a server to add, or one too many to drop.
+fn next_favourite(cfg: &Value, ids: &str) -> Option<(String, bool)> {
+    let block = pages(cfg).iter().find(|p| p["id"] == HELPER)?["widgets"].as_array()?.iter().find(|w| w["id"] == BLOCK)?;
+    let has: Vec<&str> = block["options"]["favGuilds"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+    let wanted: Vec<&str> = ids.split(',').filter(|i| (15..=22).contains(&i.len()) && i.bytes().all(|b| b.is_ascii_digit())).take(FAVOURITES).collect();
+    let new = wanted.iter().find(|i| !has.contains(i));
+    if has.len() + usize::from(new.is_some()) > FAVOURITES {
+        let old = has.iter().find(|i| !wanted.contains(i))?;
+        return Some((old.to_string(), false));
+    }
+    new.map(|i| (i.to_string(), true))
+}
+
 async fn edit(work: impl FnOnce(&mut Value) -> Result<()> + Send + 'static) -> Result<()> {
     tokio::task::spawn_blocking(move || crate::widget::edit(&crate::widget::config(), work)).await?
 }
@@ -152,13 +190,20 @@ fn pages(cfg: &Value) -> &[Value] {
 /// The hidden page with PhoneBox' block: there while Discord is on, with the same rights.
 fn help(cfg: &mut Value) {
     let (on, control) = (cfg["discord"]["enabled"] == true, cfg["discord"]["allowControl"] == true);
-    let page = json!({ "id": HELPER, "title": "Discord", "icon": "", "enabled": true, "subPage": true, "widgets": [
-        { "id": "tableston-discord-block", "type": "discord", "x": 0, "y": 0, "w": 12, "h": 6, "options": { "channels": true, "notifications": false, "control": control } },
+    let mut page = json!({ "id": HELPER, "title": "Discord", "icon": "", "enabled": true, "subPage": true, "widgets": [
+        { "id": BLOCK, "type": "discord", "x": 0, "y": 0, "w": 12, "h": 6, "options": { "channels": true, "notifications": false, "control": control } },
     ] });
     let Some(pages) = cfg["pages"].as_array_mut() else { return };
     let at = pages.iter().position(|p| p["id"] == HELPER);
     match (at, on) {
-        (Some(i), true) => pages[i] = page,
+        (Some(i), true) => {
+            // see name_people
+            let known = pages[i]["widgets"][0]["options"]["favGuilds"].take();
+            if known.is_array() {
+                page["widgets"][0]["options"]["favGuilds"] = known;
+            }
+            pages[i] = page;
+        }
         (None, true) => pages.push(page),
         (Some(i), false) => {
             pages.remove(i);
@@ -287,6 +332,22 @@ mod tests {
         turn_off(&mut cfg);
         assert_eq!(cfg["pages"].as_array().unwrap().len(), 1);
         assert_eq!(cfg["discord"]["clientSecret"], "2");
+    }
+
+    #[test]
+    fn servers_opened_in_the_widget_become_favourites() {
+        let mut cfg = json!({ "discord": { "enabled": true }, "pages": [] });
+        let id = |n: usize| format!("{}", 100_000_000_000_000_000 + n);
+        assert_eq!(next_favourite(&cfg, &id(1)), None);
+        help(&mut cfg);
+        assert_eq!(next_favourite(&cfg, &format!("x,1&a=b,{}", id(1))), Some((id(1), true)));
+        cfg["pages"][0]["widgets"][0]["options"]["favGuilds"] = json!([id(1)]);
+        assert_eq!(next_favourite(&cfg, &id(1)), None);
+        help(&mut cfg);
+        assert_eq!(next_favourite(&cfg, &id(1)), None, "kept when the helper is renewed");
+        cfg["pages"][0]["widgets"][0]["options"]["favGuilds"] = (0..FAVOURITES).map(id).collect();
+        assert_eq!(next_favourite(&cfg, &format!("{},{}", id(0), id(50))), Some((id(1), false)));
+        assert_eq!(next_favourite(&cfg, &id(0)), None);
     }
 
     #[test]
