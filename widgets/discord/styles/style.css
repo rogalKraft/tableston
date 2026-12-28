@@ -53,7 +53,7 @@ button:disabled { cursor: default; }
 .block + .block { border-top: 1px solid var(--line); }
 .channel .icon { color: var(--soft); }
 .block .channel { padding-left: 22px; }
-.inside { list-style: none; margin: 0 0 8px; padding: 0 10px 0 56px; display: grid; gap: 4px; }
+.inside { list-style: none; margin: 0 0 8px; padding: 0 10px 0 56px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
 .guest { display: flex; align-items: center; gap: 10px; min-height: 34px; color: var(--soft); }
 .guest .who { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .guest .icon { opacity: .75; }
