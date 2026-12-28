@@ -11,7 +11,7 @@ android {
         applicationId = "app.tableston"
         minSdk = 29
         targetSdk = 35
-        versionCode = 1028
+        versionCode = 1029
         // dieselbe Nummer wie die Ausgabe von Tableston, mit der sie gebaut wird
         versionName = Regex("(?m)^version\\s*=\\s*\"([^\"]+)\"").find(file("../../host/Cargo.toml").readText())!!.groupValues[1]
     }

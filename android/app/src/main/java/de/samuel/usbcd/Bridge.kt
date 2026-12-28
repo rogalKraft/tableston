@@ -61,6 +61,8 @@ object Bridge {
     @Volatile private var started = false
     @Volatile private var control: Control? = null
     private val waiting = ConcurrentHashMap<Int, Socket>()
+    /** Соединения панели и виджетов (местная половина) с выбранным ПК */
+    private val pages = ConcurrentHashMap.newKeySet<Socket>()
     /** Действующие потоки картинки и звука */
     private val streams = ConcurrentHashMap<Char, Pair<Socket, Socket>>()
     private val nextId = AtomicInteger(1)
@@ -180,6 +182,10 @@ object Bridge {
         change(key) { it }
         if (same) return
         prefs.edit().putString("key", key).apply()
+        // панель держит соединения открытыми: без этого она и дальше работала бы на прежнем ПК
+        waiting.clear()
+        pages.forEach { runCatching { it.close() } }
+        pages.clear()
         pcs().firstOrNull { it.key == key }?.let { onPc?.invoke(it) }
         thread(name = "bridge-switch") {
             runCatching { control?.socket?.close() }
@@ -316,9 +322,13 @@ object Bridge {
                 accept(out) // принято целиком; дальше решает система
             }
             'P' -> waiting.remove(id)?.use { web ->
-                accept(out)
-                s.soTimeout = 0
-                pipe(s, inp, out, web)
+                try {
+                    accept(out)
+                    s.soTimeout = 0
+                    pipe(s, inp, out, web)
+                } finally {
+                    pages.remove(web)
+                }
             }
         }
     }
@@ -418,11 +428,12 @@ object Bridge {
                 val web = ss.accept()
                 web.tcpNoDelay = true
                 val id = nextId.getAndIncrement()
+                pages.add(web)
                 waiting[id] = web
                 thread(name = "bridge-panel-wait", isDaemon = true) {
                     if (control?.send("$name $id") == true) Thread.sleep(5000)
                     // ПК не забрал соединение: пусть WebView попробует снова
-                    waiting.remove(id)?.let { runCatching { it.close() } }
+                    waiting.remove(id)?.let { pages.remove(it); runCatching { it.close() } }
                 }
             }
         }

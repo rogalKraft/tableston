@@ -407,6 +407,40 @@ fn receiver(v: &Value) -> Option<Receiver> {
     Some(Receiver::new(vd, (n("w")?, n("h")?)))
 }
 
+/// Started with administrator rights although the user has a desktop without them: the updater
+/// before 0.14.2 did that. Then touches from the tablet do not reach our own window. Starts
+/// Tableston anew through the shell, which has the usual rights; true = this one should end.
+pub fn step_down() -> bool {
+    use windows_sys::Win32::Security::{GetTokenInformation, TokenElevationType, TokenElevationTypeFull, TOKEN_QUERY};
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+    let mut kind = 0i32;
+    unsafe {
+        let mut token = std::ptr::null_mut();
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
+            return false;
+        }
+        let token = crate::win::Handle(token);
+        let mut len = 0;
+        if GetTokenInformation(token.0, TokenElevationType, (&raw mut kind).cast(), 4, &mut len) == 0 {
+            return false;
+        }
+    }
+    if kind != TokenElevationTypeFull {
+        return false; // usual rights, or a Windows that knows no difference
+    }
+    // the shell itself may have these rights: only one try
+    let mark = crate::config::data_dir().join("step-down");
+    let tried = std::fs::metadata(&mark).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|t| t < std::time::Duration::from_secs(60));
+    if tried || std::fs::write(&mark, "").is_err() {
+        return false;
+    }
+    // explorer hands no arguments on, the shortcut of the start menu brings "--show"
+    let link = std::env::var_os("ProgramData").map(|p| std::path::PathBuf::from(p).join(r"Microsoft\Windows\Start Menu\Programs\Tableston.lnk")).filter(|p| p.exists());
+    let Some(target) = link.or_else(|| std::env::current_exe().ok()) else { return false };
+    crate::log!("Started with administrator rights, starting anew without them");
+    crate::process::command("explorer.exe").arg(target).spawn().is_ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

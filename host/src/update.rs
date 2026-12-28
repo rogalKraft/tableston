@@ -794,31 +794,42 @@ fn download_and_run(r: &Release) -> anyhow::Result<()> {
     }
 }
 
-/// Startet das geprüfte Setup mit Administratorrechten (Windows fragt nach).
-/// Err(true) = Abfrage abgelehnt.
+/// Starts the checked setup and waits: it asks for administrator rights itself and closes
+/// Tableston when it installs. Started with "runas" it would not know the user any more, and the
+/// new Tableston and its window would keep the rights of an administrator: touches from the
+/// tablet do not reach such a window. Err(true) = the question of Windows was declined.
 #[cfg(windows)]
 fn run_setup(setup: &Path) -> Result<(), bool> {
     use windows_sys::Win32::UI::Shell::{
-        ShellExecuteExW, SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW,
+        ShellExecuteExW, SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW,
     };
-    let verb = crate::win::wide("runas");
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject, INFINITE};
+    let verb = crate::win::wide("open");
     let file = crate::win::wide(&setup.to_string_lossy());
     // /SILENT: nur Fortschritt; Aufgaben und Sprache übernimmt Inno von der letzten Installation
     let params = crate::win::wide("/SILENT /SP-");
     unsafe {
         let mut info: SHELLEXECUTEINFOW = std::mem::zeroed();
         info.cbSize = std::mem::size_of::<SHELLEXECUTEINFOW>() as u32;
-        info.fMask = SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI;
+        info.fMask = SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI | SEE_MASK_NOCLOSEPROCESS;
         info.lpVerb = verb.as_ptr();
         info.lpFile = file.as_ptr();
         info.lpParameters = params.as_ptr();
         info.nShow = windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-        if ShellExecuteExW(&mut info) != 0 {
-            Ok(())
-        } else {
-            const ERROR_CANCELLED: i32 = 1223;
-            Err(std::io::Error::last_os_error().raw_os_error() == Some(ERROR_CANCELLED))
+        if ShellExecuteExW(&mut info) == 0 {
+            return Err(false);
         }
+        if info.hProcess.is_null() {
+            return Ok(());
+        }
+        let mut code = 0;
+        WaitForSingleObject(info.hProcess, INFINITE);
+        GetExitCodeProcess(info.hProcess, &mut code);
+        CloseHandle(info.hProcess);
+        crate::log!("Updates: setup ended with {code}");
+        // usually we are gone by now
+        if code == 0 { Ok(()) } else { Err(true) }
     }
 }
 

@@ -50,6 +50,8 @@ struct Shared {
     trouble: AtomicBool,
     /// the tablet knows us, but another PC is the chosen one
     elsewhere: AtomicBool,
+    /// it has gone to another PC: the panel must not go on working on this one
+    gone: Notify,
     /// what the tablet shows: PANEL, MONITOR or BOTH; empty while unknown
     mode: Mutex<String>,
     /// the app told its version (after a connection)
@@ -145,6 +147,7 @@ async fn serve() -> Result<()> {
         relearn: AtomicBool::new(false),
         trouble: AtomicBool::new(false),
         elsewhere: AtomicBool::new(false),
+        gone: Notify::new(),
         mode: Mutex::default(),
         version: Notify::new(),
         version_name: Mutex::new(String::new()),
@@ -729,7 +732,7 @@ async fn control(sh: &Arc<Shared>, via: Via, addr: SocketAddr) -> Result<()> {
                     tokio::spawn(async move {
                         let Ok(local) = TcpStream::connect(("127.0.0.1", port)).await else { return };
                         if let Ok(remote) = dial(&sh, addr, b'P', id).await {
-                            join(local, remote, false).await;
+                            tokio::select! { () = join(local, remote, false) => {} () = sh.gone.notified() => {} }
                         }
                     });
                 }
@@ -813,6 +816,7 @@ async fn dial(sh: &Shared, addr: SocketAddr, kind: u8, id: u32) -> Result<TlsStr
     timeout(Duration::from_secs(5), s.read_exact(&mut ok)).await.context("no answer")??;
     sh.elsewhere.store(ok[0] == 2, SeqCst);
     if ok[0] == 2 {
+        sh.gone.notify_waiters();
         bail!("the tablet is with another PC");
     }
     if ok[0] != 1 {

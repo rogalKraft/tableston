@@ -307,8 +307,28 @@ begin
   end;
 end;
 
+// "Quit" of the menu next to the clock: Tableston gives sound and monitor back before it ends
+procedure QuitTableston;
+var
+  I: Integer;
+  Wnd: HWND;
+begin
+  Wnd := FindWindowByClassName('Tableston_Tray');
+  if Wnd = 0 then
+    exit;
+  PostMessage(Wnd, $0111, 5, 0);
+  for I := 1 to 40 do
+  begin
+    if FindWindowByClassName('Tableston_Tray') = 0 then
+      break;
+    Sleep(200);
+  end;
+  Sleep(500);
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
+  QuitTableston;
   // what ran from the user's folder before this setup existed, and our own running parts
   RunQuiet(ExpandConstant('{sys}\taskkill.exe'), '/F /IM Tableston.exe /IM tableston-window.exe');
   RunQuiet(PowerShell, '-NoProfile -Command "Get-Process PhoneBoxAgent,tableston-panel -ErrorAction SilentlyContinue | Where-Object Path -like ''*\Tableston\*'' | Stop-Process -Force"');

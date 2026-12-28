@@ -427,6 +427,9 @@ class Shell(private val activity: Activity, private val root: FrameLayout, priva
      * Сеанс прежнего ПК откладывается, чтобы не входить заново.
      */
     private fun changePc() {
+        // nobody may press a key of the previous PC any more
+        note(R.string.panel_offline)
+        panel.stopLoading()
         val cookies = CookieManager.getInstance()
         val url = prefs.getString("url", null)
         val old = Bridge.pcs().firstOrNull { it.pin.isNotEmpty() && it.pin == prefs.getString("pin", null) }
@@ -439,7 +442,7 @@ class Shell(private val activity: Activity, private val root: FrameLayout, priva
             cookies.flush()
             prefs.edit().putString("url", to).putString("pin", pc.pin).apply()
             panel.clearSslPreferences()
-            note(R.string.panel_offline)
+            panel.clearCache(true) // the same addresses, but widgets and pictures of another PC
             loadPanel()
         }
     }

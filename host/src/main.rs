@@ -225,6 +225,10 @@ fn main() {
         return;
     }
 
+    if admin::step_down() {
+        return;
+    }
+
     // nur eine Instanz je Anmeldung; ein zweiter Start (z. B. über das Startmenü)
     // bittet die laufende Instanz, ihre Info-Blase zu zeigen
     if !single_instance() {
